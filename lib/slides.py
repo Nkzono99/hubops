@@ -427,12 +427,14 @@ def agenda_blocks(sections: list[dict], pages: list[dict]) -> list[str]:
 
 
 def agenda_columns(full: list[float], half: list[float]) -> tuple[list[list[int]], bool]:
-    """Which blocks go in which column, and whether they fit: one column when it fits, else the
-    split into two (in order) whose taller column is the shortest."""
+    """Which blocks go in which column, and whether they fit: one column for a single section, else
+    the split into two (in order) whose taller column is the shortest. Two columns even when one
+    would fit (2026-11-26 user: the list reads better in two columns, and the one-column estimate
+    had let the last section run off the page)."""
     room = BOTTOM - AGENDA_Y
     tall = lambda hs: sum(hs) + AGENDA_GAP * max(0, len(hs) - 1)
     n = len(full)
-    if tall(full) <= room or n < 2:
+    if n < 2:
         return [list(range(n))], tall(full) <= room
     k = min(range(1, n), key=lambda k: max(tall(half[:k]), tall(half[k:])))
     return [list(range(k)), list(range(k, n))], max(tall(half[:k]), tall(half[k:])) <= room

@@ -180,7 +180,8 @@ class SlidesTest(unittest.TestCase):
     def test_a_long_list_of_what_was_done_goes_into_two_columns(self) -> None:
         s = self.slides
         room = s.BOTTOM - s.AGENDA_Y
-        self.assertEqual(s.agenda_columns([100.0, 100.0], [110.0, 110.0]), ([[0, 1]], True))
+        self.assertEqual(s.agenda_columns([100.0], [110.0]), ([[0]], True))
+        self.assertEqual(s.agenda_columns([100.0, 100.0], [110.0, 110.0]), ([[0], [1]], True))
         columns, fits = s.agenda_columns([200.0, 120.0, 150.0, 90.0], [200.0, 130.0, 150.0, 100.0])
         self.assertEqual((columns, fits), ([[0, 1], [2, 3]], True))      # 340 / 260 beats 200 / 400
         self.assertFalse(s.agenda_columns([room, room, room], [room, room, room])[1])
