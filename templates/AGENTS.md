@@ -111,14 +111,22 @@ project の追加・作成、runops の準備、以後の操作は agent が行�
 
 `./hub auto` のループは、`auto/config.toml` で有効にした project を一定間隔で `runo sync` し、完了・失敗から
 しばらくたっても記録の無い run があれば、project ごとに `codex exec` を起動して解析させ、明らかに必要な継続と
-小さい派生を週の予算内で投入させる（seed の繰り返しと定常・収束の確認は、投稿の論文のための run だけ）。
-仕事が無い回は agent を起動しない。設定・状態・記録はすべて `auto/` にある。
+小さい派生、人が承認した分岐を週の予算内で投入させる（seed の繰り返しと定常・収束の確認は、投稿の論文のための run だけ）。
+仕事が無い回は agent を起動しない。設定・状態・記録はすべて `auto/` にある。何をしたかは `./hub auto usage`。
 
-- **有効にする project は人が決める。** `./hub auto enable NAME [--no-continue] [--no-derive]` / `disable NAME`。
+- **有効にする project は人が決める。** `./hub auto enable NAME [--no-continue] [--no-derive] [--no-branch]` / `disable NAME`。
 - **auto の枠内の投入は承認済み。** 有効な project で `hub auto submit` の検査（`auto/config.toml` の予算、継続の条件、
-  重複）を通った投入は、事前確認の規則の例外とする。枠を超えるものは提案に積まれ、`./hub auto approve N` で投入する。
-- **作業 agent は auto の予約を避ける。** `./hub status` と `./hub auto status` に出る claim の run には触らない。
-  急ぐなら `./hub auto release PROJECT/RUN`、触らせたくない run・project は `./hub auto hold TARGET`。
+  重複、承認済みの分岐の上限）を通った投入は、事前確認の規則の例外とする。枠を超えるものは提案に積まれ、
+  `./hub auto approve N` で投入する。
+- **作業 agent は auto の予約を避け、自分の予約は最小にする。** `./hub status` と `./hub auto status` に出る claim の run には
+  触らない。急ぐなら `./hub auto release PROJECT/RUN`。run を作った直後にまとめて claim しない。auto に解析を誤られそうな
+  run は、claim ではなく `why` か `runo note` に解析の手順（使う script・README・注意する列）を書く。claim は、この session で
+  自分が記録する run だけに `--why` を付けて使う（run の終了から 12 時間で切れ、session が終われば run の終了で切れる）。
+- **承認済みの分岐は印を付けて残す。** 投入の確認で分岐の条件と上限が承認されたら
+  `runo note RUN "分岐（承認 YYYY-MM-DD、上限 N core-h）: <条件と投入するもの>"` と書く。session が先に終わっても、
+  auto が条件を確かめて上限の中で投入する。
+- **hold は理由を付けて、範囲を選ぶ。** 方針を変えた系列で古い入力からの投入だけを止めるなら
+  `./hub auto hold TARGET --submits-only --why ...`（解析は続く）。auto に一切触らせないなら `--submits-only` なし。
 - **止める・再開する**: `./hub auto pause [--now]`、`resume`、`stop [--now]`。どの ssh session・login node からでも効く。
 
 ## Skills

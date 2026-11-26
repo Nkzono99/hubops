@@ -24,7 +24,8 @@
   論文（papers）、hub の file、他の project には書かない（読むのはよい）。git の commit はしない（tick の後に hub auto が、
   この tick で変わった file をまとめて commit する）。
 - **予約**: 仕事の一覧の run はこの tick が予約している。それ以外の run、特に人が作業中の run や、
-  人が `created` のまま置いている run には触らない。
+  人が `created` のまま置いている run には触らない（例外は下の「承認済みの分岐」の run だけ）。
+- **投入の hold**: $hold_state
 - **食い違い**: run の `why` や LOG に書かれた依頼と入力の値が食い違っていたら、その run から先へは進めない
   （継続も派生も提案もしない）。`$hub_auto defer RUN --why "質問: ..."` で人に回し、報告の「質問」に書く。
   人の判断が要る問いも同じく defer する。
@@ -35,6 +36,11 @@
 
 各 run（同じ系列はまとめてよい）について:
 
+- 先に、その run がすでに解析されていないかを確かめる。LOG に範囲（`R20261122-0001〜0003`、`0004〜0018`）や
+  本数（「27 本を測定」）で書かれていたり、解析の README（`analysis/<topic>/<比較>/README.md` など）にまとめられて
+  いたりすることがある。済んでいれば計算し直さず、LOG に「[auto] 既存の解析: <場所>」の 1 行と各 run の note を
+  書いて終える（指標を確かめ直すのは、記録と出力が食い違って見えるときだけ）。
+- run の `why` と `notes` に、解析の手順（使う script、README、注意する列）が書かれていれば、それに従う。
 - 出力を確かめ、`why` の問いに答える指標と図を作る。作った図は開いて確かめる。
 - 結論を `LOG.md` に追記する。見出しは `## YYYY-MM-DD — [auto] <主題>`。本文に run id、指標の定義、結論、
   限界（単一 seed、定常前、平均区間が短いなど）、図と script の path を書く。
@@ -44,8 +50,9 @@
 ## 2. 次の一手
 
 各 run について次のどれかを選ぶ。迷ったら軽い方（何もしない、提案）にする。
-run の `why` や note に事前に決めた分岐（「こうなったらこうする」）があれば、それに従って選ぶ。分岐の計算でも、
-投入するのは下の継続と小さい派生の枠に入るものだけで、超えるものは提案に回し、提案の why に分岐の文と承認の日付を書く。
+run の `why` や note に事前に決めた分岐（「こうなったらこうする」）があれば、それに従って選ぶ。人が承認の印
+（`分岐（承認 YYYY-MM-DD、上限 N core-h）: …`、または `branch (approved YYYY-MM-DD, cap N core-h): …`）を付けた分岐は、
+下の「承認済みの分岐」で投入できる。印の無い分岐は、継続と小さい派生の枠に入るものだけを投入し、超えるものは提案に回す。
 
 - **何もしない**: 問いに答えが出た、または次の判断に人の考えが要る。
 - **継続**（$continue_state）: `why` の目標（到達時刻、準定常の判定など）に届いておらず、同じ入力のまま
@@ -56,11 +63,19 @@ run の `why` や note に事前に決めた分岐（「こうなったらこう
   seed の繰り返しと定常・収束の確認は、run が答える論文の区分が「投稿」のときだけ派生にする。区分が「進捗」の論文のための
   run と、どの論文にも使わない run では投入せず、LOG に「投稿前」として書く（区分は hub の AGENTS.md の論文の表にある。
   どの論文のための run かは `why` と LOG で確かめる）。
+- **承認済みの分岐**（$branch_state）: 仕事の一覧の `approved_branches`（その run の承認）や
+  `created_runs_waiting_on_it`（人が作って置いている次の run と、その承認）に当たる分岐。条件の当否を、分岐の文の
+  基準（合否の幅、比べる run、窓）どおりに確かめ、当たったときだけ投入する。当否がはっきりしないとき、基準が
+  文から読み取れないとき、上限を超えるときは投入せず、`defer` で人に回す。人が `created` のまま置いている run は、
+  分岐の文か run の `why` が名指ししているものだけを投入する。新しく作るなら `runo new ... --created-by hub-auto` で作る。
 - **提案**: 上の枠を超えるもの、判断が要るもの、新しい問い。
 
 run は `runo new ... --created-by hub-auto --tag auto --why "[auto $tick] <根拠の run・図・LOG の見出し>。<この run で答える問い>"`
 で作る（投入はしない）。作ったら、
-`$hub_auto submit RUN... --kind continue|derive --basis "<根拠を 1 行>"` で投入する。
+`$hub_auto submit RUN... --kind continue|derive --basis "<根拠を 1 行>"` で投入する。承認済みの分岐は
+`$hub_auto submit RUN... --kind branch --branch-of <承認の印がある run> --basis "<分岐の条件と、当たった値>"`
+（承認の印が投入する run 自身の `why` にあるなら `--branch-of` は要らない）。gate は承認の日付と上限
+（cores × walltime の合計、これまでの分岐の投入を含む）、週の枠、hold、claim を確かめる。
 この command は予算・重複・継続の条件を調べ、通らなければ理由を出して何も投入しない。そのときは理由を読み、
 条件に合うように作り直すか、提案に回す。`--check` を付けると投入せずに検査だけする。
 
@@ -82,6 +97,8 @@ $accepted
 ## 仕事の一覧
 
 完了または失敗してから $quiet_hours 時間以上たち、LOG・note・解析の file にまだ run id が出てこない run。
+`notes` は run の note の最近の 5 件、`approved_branches` はその run の承認の印、`created_runs_waiting_on_it` は
+人が作って未投入のまま置いている run のうち、`why` か note がこの run を名指ししているもの。
 
 ```json
 $worklist
@@ -92,7 +109,7 @@ $worklist
 最後のメッセージは、人が読む報告として次の箇条書きだけを書く（見出しは付けない。日本語、事実だけ。無い項目は省く）。
 
 - 解析: run id — 結論 1 行（LOG の見出し）。図の path
-- 投入: run id（continue / derive、partition、コア × 時間 = core-h、job id）— 根拠
+- 投入: run id（continue / derive / branch、partition、コア × 時間 = core-h、job id）— 根拠（分岐なら条件と当たった値）
 - 提案: #番号 — 題
 - 質問: run id — 内容（defer したもの）
 - 気づき: hub auto・runops で困ったことや手で繰り返したこと

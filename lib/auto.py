@@ -74,6 +74,7 @@ HOST = socket.gethostname()
 DEFAULTS: dict = {
     "auto": {
         "interval_min": 120, "quiet_hours": 6, "claim_hours": 3, "agent_timeout_min": 90,
+        "claim_after_end_hours": 12, "claim_max_days": 7,
         "max_runs_per_project": 8, "max_auto_chain": 3, "give_up_after": 2,
         "pause_after_failures": 3, "runner": ["codex", "exec"], "runner_args": [],
         "sandbox": "workspace-write", "keep_tick_days": 30,
@@ -97,14 +98,21 @@ DEFAULTS: dict = {
     "projects": {},
 }
 
+MEMBER_NOTE_MARK = "- hub auto may visit this project"
 MEMBER_NOTE = (
-    "- hub auto may visit this project on a schedule: it analyses finished runs, appends\n"
-    "  `[auto]` entries to `LOG.md`, and submits the continuations and small follow-ups it\n"
-    "  creates (`--created-by hub-auto`, tag `auto`). Inside a tick, `hub auto submit` stands\n"
-    "  in for the confirmation before a submit. Leave the runs it has claimed alone (see\n"
-    "  `{hub}/hub auto status`), or free one with\n"
-    "  `./hub auto release PROJECT/RUN` in the hub; keep it away from a run or this project\n"
-    "  with `./hub auto hold`."
+    "- hub auto may visit this project on a schedule: it analyses finished runs that nothing\n"
+    "  records yet, appends `[auto]` entries to `LOG.md`, and submits the continuations, small\n"
+    "  follow-ups and approved branches it may (`--created-by hub-auto`, tag `auto`). Inside a\n"
+    "  tick, `hub auto submit` stands in for the confirmation before a submit. Leave the runs it\n"
+    "  has claimed alone (see `{hub}/hub auto status`), or free one with\n"
+    "  `./hub auto release PROJECT/RUN` in the hub. Do not claim runs when you create them: if\n"
+    "  auto could misread a run's output, write the analysis steps (script, README, columns to\n"
+    "  watch) in its `why` or a `runo note` instead. Claim (`--why` required) only runs you will\n"
+    "  write up in this session; the claim ends some hours after the run finishes. Write an\n"
+    "  approved branch as `runo note RUN \"branch (approved YYYY-MM-DD, cap N core-h): ...\"` so\n"
+    "  auto can carry it out if your session ends first. Stop auto's submissions with\n"
+    "  `./hub auto hold TARGET --submits-only --why ...` (it still analyses), or keep it away\n"
+    "  entirely with `./hub auto hold TARGET --why ...`."
 )
 
 USAGE = """usage: ./hub auto COMMAND [args]
@@ -118,10 +126,15 @@ for people (any login node; the state lives in auto/ on the shared file system)
   kick                         run the next tick now instead of at the next interval
   tick [--dry-run] [--project P] [--no-agent] [--no-sync]
                                one tick in this terminal (--dry-run: only show the worklist)
-  enable NAME [--no-analyze] [--no-continue] [--no-derive] [--total CORE_H]
+  usage [--days N] [--no-runs] what auto did: ticks, agents, submissions, questions, claims, and who
+                               wrote up the runs that finished (auto, people, nobody)
+  enable NAME [--no-analyze] [--no-continue] [--no-derive] [--no-branch] [--total CORE_H]
   disable NAME                 choose the projects auto works on (auto/config.toml)
-  hold TARGET [--why TEXT]     keep auto away from PROJECT or PROJECT/RUN;  unhold TARGET
-  claim PROJECT/RUN [--hours H]  hold one run for yourself for a while
+  hold TARGET --why TEXT [--submits-only]
+                               keep auto away from PROJECT or PROJECT/RUN (--submits-only: it still
+                               analyses and writes up, but submits nothing there);  unhold TARGET
+  claim PROJECT/RUN --why TEXT [--hours H] [--session TEXT]
+                               hold one run for yourself until H hours (default 12) after it finishes
   release PROJECT/RUN | --all  drop claims; also lets auto try a deferred or given-up run again
   proposals [--all]            proposals waiting for you
   approve N [--yes]            submit the runs of proposal N (or let the next tick make them)
@@ -131,7 +144,7 @@ for people (any login node; the state lives in auto/ on the shared file system)
   log [-f] [-n N]              the loop's own log
 
 for the agent inside a tick (run in its project)
-  submit RUN... --kind continue|derive|approved --basis TEXT [--proposal N] [--check]
+  submit RUN... --kind continue|derive|approved|branch --basis TEXT [--proposal N] [--branch-of RUN] [--check]
   propose --kind continue|derive|other --title TEXT --why TEXT [--run RUN]... [--core-h N]
   defer RUN... --why TEXT      leave runs to the person (a question); release lifts it
 """
@@ -257,18 +270,22 @@ def load_config() -> dict:
 def project_settings(config: dict, name: str) -> dict | None:
     """What auto does in project NAME, or None when it is not enabled.
 
-    Keys left out of a hand-written table mean: analyse, but submit nothing. A project set aside
-    in the hub (./hub defer / archive) counts as not enabled until ./hub restore; its table stays.
+    Keys left out of a hand-written table mean: analyse, but submit nothing. ``branch`` (carry out
+    a branch the person approved in a run's note) follows ``continue`` or ``derive`` unless given.
+    A project set aside in the hub (./hub defer / archive) counts as not enabled until ./hub
+    restore; its table stays.
     """
     table = config["projects"].get(name)
     if not isinstance(table, dict) or not table.get("enabled", True) or name in shelved_projects(HUB):
         return None
-    return {
+    settings = {
         "analyze": bool(table.get("analyze", True)),
         "continue": bool(table.get("continue", False)),
         "derive": bool(table.get("derive", False)),
         "total": table.get("total"),
     }
+    settings["branch"] = bool(table.get("branch", settings["continue"] or settings["derive"]))
+    return settings
 
 
 def enabled(config: dict) -> list[str]:
@@ -472,7 +489,7 @@ def usage(config: dict, events: list[dict] | None = None) -> dict:
     since = now() - timedelta(days=float(config["budget"]["window_days"]))
     cache: dict = {}
     found = members()
-    total = derived = approved = 0.0
+    total = derived = approved = branch = 0.0
     partition: dict[str, float] = defaultdict(float)
     project: dict[str, float] = defaultdict(float)
     cores, active = 0, []
@@ -480,7 +497,7 @@ def usage(config: dict, events: list[dict] | None = None) -> dict:
         if event.get("event") != "submit":
             continue
         cost, running = outcome(event, cache, found)
-        if running and event.get("kind") in ("continue", "derive"):
+        if running and event.get("kind") in ("continue", "derive", "branch"):
             cores += int(event.get("cores", 0) or 0)
             active.append(event)
         at = parse_time(event.get("at", ""))
@@ -492,10 +509,12 @@ def usage(config: dict, events: list[dict] | None = None) -> dict:
         total += cost
         if event.get("kind") == "derive":
             derived += cost
+        if event.get("kind") == "branch":
+            branch += cost
         partition[event.get("partition", "")] += cost
         project[event.get("project", "")] += cost
     return {
-        "total": total, "derived": derived, "approved": approved, "partition": dict(partition),
+        "total": total, "derived": derived, "approved": approved, "branch": branch, "partition": dict(partition),
         "project": dict(project), "active_cores": cores, "active": active,
     }
 
@@ -527,38 +546,141 @@ def allocation(fresh: bool = True) -> dict | None:
 
 # ---------------------------------------------------------------- claims, holds, deferrals
 
+TICK_ID = re.compile(r"T\d{8}-\d{6}")
+
+
+def is_tick(holder: object) -> bool:
+    return bool(TICK_ID.fullmatch(str(holder or "")))
+
+
+def finish_time(data: dict) -> datetime | None:
+    """When the last attempt in a run's manifest finished; None while it waits or runs."""
+    attempts = data.get("job", {}).get("attempts") or [{}]
+    return parse_time(attempts[-1].get("finished_at", ""))
+
+
+def proc_stat(pid: int) -> list[str] | None:
+    """Fields of /proc/PID/stat after the command name: [state, ppid, ...]; None when gone."""
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return text.rsplit(")", 1)[1].split()
+
+
+def session_hint() -> dict:
+    """The agent session (a claude or codex process) this command runs under, if any."""
+    pid = os.getppid()
+    for _ in range(16):
+        fields = proc_stat(pid) if pid > 1 else None
+        if fields is None:
+            break
+        try:
+            comm = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8").strip()
+        except OSError:
+            break
+        if comm in ("claude", "codex"):
+            return {"host": HOST, "pid": pid, "agent": comm, "start": fields[19], "cwd": os.getcwd()}
+        pid = int(fields[1])
+    return {}
+
+
+def session_alive(info: dict) -> bool | None:
+    """Whether a claim's session still runs; None when this node cannot tell."""
+    if not isinstance(info, dict) or info.get("host") != HOST or not info.get("pid"):
+        return None
+    fields = proc_stat(int(info["pid"]))
+    return fields is not None and fields[19] == str(info.get("start"))
+
+
 def claim_file(project: str, run: str) -> Path:
     return AUTO / "claims" / project / f"{run}.json"
 
 
+def drop_claim(path: Path, data: object, why: str) -> None:
+    """Remove a claim that ended; a person's claim leaves a line in the ledger."""
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return  # someone else removed it first
+    if isinstance(data, dict) and not is_tick(data.get("holder")):
+        ledger_add(event="claim-ended", project=data.get("project", ""), run=data.get("run", ""),
+                   holder=data.get("holder", ""), why=why)
+
+
 def claims() -> list[dict]:
-    """Live claims; expired ones are removed on the way."""
+    """Live claims; the ones past their last hour are removed on the way."""
     found = []
     for path in sorted((AUTO / "claims").glob("*/*.json")):
         data = read_json(path, None)
         until = parse_time(data.get("until", "")) if isinstance(data, dict) else None
         if until is None or until < now():
-            path.unlink(missing_ok=True)
+            drop_claim(path, data, "past its last hour")
             continue
         found.append(data)
     return found
 
 
-def claim(project: str, run: str, holder: str, hours: float, why: str = "") -> None:
-    write_json(claim_file(project, run), {
-        "project": project, "run": run, "holder": holder, "at": stamp(),
-        "until": stamp(now() + timedelta(hours=hours)), "why": why,
-    })
+def claim(project: str, run: str, holder: str, hours: float, why: str = "", *,
+          after_end: bool = False, max_days: float = 7, session: dict | None = None) -> dict:
+    """Hold PROJECT/RUN for HOLDER.
+
+    Without ``after_end`` the claim lasts HOURS from now (a tick's own claims). With it, the claim
+    lasts until HOURS after the run finishes (or after the claim, if that is later), and at most
+    MAX_DAYS from now; a claim whose session has ended on this node ends with the run.
+    """
+    data = {"project": project, "run": run, "holder": holder, "at": stamp(), "why": why}
+    if after_end:
+        data.update(until=stamp(now() + timedelta(days=max_days)), after_end_hours=hours)
+    else:
+        data["until"] = stamp(now() + timedelta(hours=hours))
+    if session:
+        data["session"] = session
+    write_json(claim_file(project, run), data)
+    return data
 
 
-def claimed_by_other(project: str, run: str, holder: str) -> str:
-    data = read_json(claim_file(project, run), None)
-    if not isinstance(data, dict) or data.get("holder") == holder:
-        return ""
+def claim_end(data: dict, ended: datetime | None) -> tuple[datetime | None, str]:
+    """When a claim ends, given when its run finished (None: not yet), and why if it has ended."""
     until = parse_time(data.get("until", ""))
     if until is None or until < now():
+        return None, "past its last hour"
+    after = data.get("after_end_hours")
+    if after is None or ended is None:
+        return until, ""
+    if session_alive(data.get("session") or {}) is False:
+        return None, "the session that claimed it has ended and the run has finished"
+    start = max(ended, parse_time(data.get("at", "")) or ended)
+    end = min(until, start + timedelta(hours=float(after)))
+    return (end, "") if end > now() else (None, f"{float(after):g} h after the run finished")
+
+
+def claimed_by_other(project: str, run: str, holder: str, ended: datetime | None = None) -> str:
+    """Why RUN is someone else's for now; "" when it is free. A claim that has ended is removed."""
+    path = claim_file(project, run)
+    data = read_json(path, None)
+    if not isinstance(data, dict) or data.get("holder") == holder:
         return ""
-    return f"claimed by {data.get('holder')} until {hm(data.get('until'))}"
+    end, why = claim_end(data, ended)
+    if end is None:
+        drop_claim(path, data, why)
+        return ""
+    reason = f"claimed by {data.get('holder')} until {hm(stamp(end))}"
+    return reason + (f" ({data['why']})" if data.get("why") else "")
+
+
+def describe_claim(data: dict) -> str:
+    until = hm(data.get("until"))
+    if data.get("after_end_hours") is not None:
+        when = f"until {float(data['after_end_hours']):g} h after the run finishes (at most {until})"
+    else:
+        when = f"until {until}"
+    session = data.get("session") or {}
+    alive = session_alive(session)
+    who = data.get("holder", "?")
+    if session:
+        who += f" [{session.get('agent')} pid {session.get('pid')}{'' if alive is not False else ', ended'}]"
+    return f"{data.get('project')}/{data.get('run')} by {who} {when}" + (f": {data['why']}" if data.get("why") else "")
 
 
 def release(project: str = "", run: str = "", holder: str = "") -> int:
@@ -577,11 +699,21 @@ def holds() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def held(project: str, run: str = "") -> str:
+def held(project: str, run: str = "", submits: bool = False) -> str:
+    """Why auto leaves PROJECT (or PROJECT/RUN) alone; "" when it does not.
+
+    A hold with ``scope = "submits"`` only stops submissions: it counts when SUBMITS is true.
+    """
     found = holds()
     for key in (project, f"{project}/{run}" if run else ""):
-        if key and key in found:
-            return f"{key} is on hold ({found[key].get('why') or 'no reason given'})"
+        item = found.get(key) if key else None
+        if not isinstance(item, dict):
+            continue
+        only_submits = item.get("scope") == "submits"
+        if only_submits and not submits:
+            continue
+        what = "has its submissions on hold" if only_submits else "is on hold"
+        return f"{key} {what} ({item.get('why') or 'no reason given'})"
     return ""
 
 
@@ -789,8 +921,119 @@ def chain_depth(project: Path, by_id: dict[str, dict], run: dict) -> int:
     return depth
 
 
+# A branch the person approved, as the hub's rule has the agent write it in a run's note
+# (``分岐（承認 2026-11-21、上限 1,120 core-h）: ...``) or a run's why (``分岐承認 2026-11-21、上限 ...``).
+# Several caps after one approval (``上限 段2 1,120 core-h・段3 12,000 core-h``) add up.
+APPROVAL_RES = [
+    re.compile(r"分岐\s*[（(]?\s*承認\s*(\d{4}-\d{2}-\d{2})\s*[、,，;；]\s*上限([^）)\]:：]*)"),
+    re.compile(r"branch\s*\(\s*approved\s+(\d{4}-\d{2}-\d{2})\s*[,;]\s*cap([^)\]:]*)", re.I),
+]
+CAP_RE = re.compile(r"([\d,]+(?:\.\d+)?)\s*core-h")
+
+
+def approvals_in(rid: str, data: dict, before: datetime | None = None) -> list[dict]:
+    """Branches a person approved in the why or the notes of run RID.
+
+    Auto's own words do not count: notes by hub-auto, the why of a run hub-auto made, and, with
+    BEFORE (the start of the tick asking), anything written from then on.
+    """
+    def early(at: object) -> bool:
+        when = parse_time(at)
+        return before is None or (when is not None and when < before)
+
+    texts = []
+    if data.get("origin", {}).get("created_by") != CREATOR and early(data.get("run", {}).get("created_at")
+                                                                    or ("" if before else "x")):
+        texts.append(("why", data.get("run", {}).get("why", "") or ""))
+    for note in data.get("notes", []) or []:
+        if isinstance(note, dict) and note.get("by") != CREATOR and early(note.get("at")):
+            texts.append((f"note {hm(note.get('at'))}", note.get("text", "") or ""))
+    found = []
+    for where, text in texts:
+        for pattern in APPROVAL_RES:
+            for match in pattern.finditer(text):
+                caps = [float(c.replace(",", "")) for c in CAP_RE.findall(match.group(2)) if c.strip(",")]
+                if not caps:
+                    continue
+                found.append({"run": rid, "where": where, "date": match.group(1), "cap": sum(caps),
+                              "key": f"{match.group(1)}|{sum(caps):g}|{' '.join(match.group(0).split())}",
+                              "text": " ".join(text.split())[:600]})
+    return found
+
+
+def branch_problems(name: str, project: Path, by_id: dict[str, dict], run_ids: list[str], branch_of: str,
+                    holder: str, before: datetime | None = None) -> tuple[dict | None, set[str], list[str]]:
+    """The approval a branch submission rests on, the runs it may submit though others made them, and problems.
+
+    The approval is looked for in ``--branch-of RUN`` first, then in the runs themselves (all of them
+    must carry the same one). Runs made by a person may go when they carry the approval or are named
+    in the why or notes of the branch-of run.
+    """
+    problems: list[str] = []
+    named: set[str] = set()
+    found: list[dict] = []
+    if branch_of:
+        source = by_id.get(branch_of)
+        if source is None:
+            return None, named, [f"--branch-of {branch_of}: no such run in {name}"]
+        data = manifest(project, source.get("run_dir", ""))
+        found = [dict(a, key=f"{branch_of}|{a['key']}") for a in approvals_in(branch_of, data, before)]
+        texts = [data.get("run", {}).get("why", "") or ""] + [
+            n.get("text", "") for n in data.get("notes", []) or [] if isinstance(n, dict) and n.get("by") != CREATOR]
+        mentioned = set().union(*(hubstatus.run_ids_in(t) for t in texts))  # also ranges such as 0003〜0006
+        named = {rid for rid in run_ids if rid in mentioned
+                 or any(re.search(rf"(?<![\w-]){re.escape(rid)}(?![\w-])", t) for t in texts)}
+        problems += [f"{branch_of}: {p}" for p in [held(name, branch_of, submits=True),
+                                                    claimed_by_other(name, branch_of, holder, finish_time(data))] if p]
+    own = {rid: approvals_in(rid, manifest(project, by_id[rid].get("run_dir", "")), before)
+           for rid in run_ids if rid in by_id}
+    if not found:
+        # An approval the runs carry themselves is one cap for every run that carries the same words.
+        keys = {a["key"] for items in own.values() for a in items}
+        if not own or any(not items for items in own.values()):
+            where = f"{branch_of} or the runs" if branch_of else "the runs (or give --branch-of RUN)"
+            return None, named, problems + [
+                f"no approved branch in the why or notes of {where}: the person writes it as "
+                "分岐（承認 YYYY-MM-DD、上限 N core-h）: … (or branch (approved YYYY-MM-DD, cap N core-h): …)"]
+        if len(keys) != 1:
+            return None, named, problems + ["the runs carry different approvals; submit them one approval at a time"]
+        found = [dict(a, key=f"own|{a['key']}") for a in next(iter(own.values()))]
+    named |= {rid for rid, items in own.items() if items}
+    approval = found[-1]  # the latest note wins over the why and earlier notes
+    if approval["date"] > now().strftime("%Y-%m-%d"):
+        problems.append(f"the approval is dated {approval['date']}, after today")
+    approval["spent_runs"] = spent_under(project, by_id, set(run_ids), approval, branch_of)
+    return approval, named, problems
+
+
+def spent_under(project: Path, by_id: dict[str, dict], asked: set[str], approval: dict, branch_of: str) -> dict[str, float]:
+    """Runs already sent under an approval, by anyone, with their cores × walltime.
+
+    They are the runs auto submitted under it (the ledger), and the runs that were submitted since
+    and either name the branch-of run in their why or notes, or carry the same approval words.
+    """
+    spent: dict[str, float] = {}
+    for event in ledger():
+        if event.get("event") == "submit" and event.get("approval_key") == approval["key"]:
+            spent[event.get("run", "")] = spent.get(event.get("run", ""), 0.0) + float(event.get("reserved_core_h") or 0)
+    words = approval["key"].split("|", 1)[1]
+    for rid, run in by_id.items():
+        if rid in asked or rid in spent or rid == branch_of or run.get("status") in ("created", "cancelled"):
+            continue
+        data = manifest(project, run.get("run_dir", ""))
+        made = (data.get("run", {}).get("created_at", "") or "")[:10]
+        if made and made < approval["date"]:
+            continue  # older than the approval: not part of it
+        texts = [data.get("run", {}).get("why", "") or ""] + [
+            n.get("text", "") or "" for n in data.get("notes", []) or [] if isinstance(n, dict)]
+        names_source = bool(branch_of) and any(branch_of in hubstatus.run_ids_in(t) for t in texts)
+        if names_source or words in {a["key"] for a in approvals_in(rid, data)}:
+            spent[rid] = reserved(data.get("job", {}))
+    return spent
+
+
 def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
-         number: int | None = None, holder: str = "") -> tuple[list[dict], list[str]]:
+         number: int | None = None, holder: str = "", branch_of: str = "") -> tuple[list[dict], list[str]]:
     """The submissions RUN_IDS would make, and every reason they may not. Submits nothing."""
     problems: list[str] = []
     settings = project_settings(config, name)
@@ -798,14 +1041,14 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
         problems.append(f"{name} is set aside in the hub (./hub shelf); ./hub restore {name} first")
     elif settings is None:
         problems.append(f"{name} is not enabled in auto/config.toml")
-    elif kind in ("continue", "derive") and not settings[kind]:
+    elif kind in ("continue", "derive", "branch") and not settings[kind]:
         problems.append(f"{kind} is off for {name} in auto/config.toml; propose it instead")
-    if kind not in ("continue", "derive", "approved"):
+    if kind not in ("continue", "derive", "approved", "branch"):
         problems.append(f"unknown kind {kind!r}")
     want = control()["want"]
     if want != "run":
         problems.append(f"hub auto is {want}")
-    problems += [p for p in [held(name)] if p]
+    problems += [p for p in [held(name, submits=True)] if p]
     wanted = None
     if kind == "approved":
         if number is None:
@@ -818,6 +1061,11 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
     runs = list_runs(project)
     by_id = {r["id"]: r for r in runs}
     budget = config["budget"]
+    approval, named = None, set()
+    if kind == "branch":
+        approval, named, more = branch_problems(name, project, by_id, run_ids, branch_of, holder,
+                                                before=tick_time(holder) if is_tick(holder) else None)
+        problems += more
     plans = []
     for rid in run_ids:
         run = by_id.get(rid)
@@ -830,12 +1078,19 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
         parent = run.get("parent_run", "") or ""
         if run.get("status") != "created":
             problems.append(f"{rid} is {run.get('status')}; only created runs are submitted")
-        if data.get("origin", {}).get("created_by") != CREATOR:
+        if data.get("origin", {}).get("created_by") != CREATOR and not (kind == "branch" and rid in named):
             problems.append(f"{rid} was created by {data.get('origin', {}).get('created_by') or '?'}; "
-                            f"auto submits only runs made with runo new --created-by {CREATOR}")
+                            f"auto submits only runs made with runo new --created-by {CREATOR}"
+                            + (" (or, for a branch, runs that carry the approval or that the branch-of run names)"
+                               if kind == "branch" else ""))
         if hours <= 0:
             problems.append(f"{rid} has no walltime")
-        problems += [f"{rid}: {p}" for p in [held(name, rid), parent and held(name, parent)] if p]
+        problems += [f"{rid}: {p}" for p in [held(name, rid, submits=True), parent and held(name, parent, submits=True)]
+                     if p]
+        if kind == "branch":
+            other = claimed_by_other(name, rid, holder)
+            if other:
+                problems.append(f"{rid} is {other}")
         twins = [o["id"] for o in runs if o["id"] != rid and run.get("input_hash")
                  and o.get("input_hash") == run.get("input_hash") and o.get("status") in ACTIVE | {"completed"}]
         if twins:
@@ -850,7 +1105,7 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
                         and o.get("status") in ACTIVE]
                 if busy:
                     problems.append(f"{rid}: {parent} already has a waiting or running child ({', '.join(busy)})")
-                other = claimed_by_other(name, parent, holder)
+                other = claimed_by_other(name, parent, holder, finish_time(parent_data))
                 if other:
                     problems.append(f"{rid}: its parent {parent} is {other}")
                 limit = float(budget["continue_per_run"])
@@ -866,16 +1121,29 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
                                     f"(max_auto_chain {config['auto']['max_auto_chain']}); propose it")
         elif kind == "derive" and cost > float(budget["derived_per_run"]):
             problems.append(f"{rid}: {cost:,.0f} core-h is over derived_per_run {budget['derived_per_run']:,}")
-        plans.append({
+        plan = {
             "project": name, "run": rid, "run_dir": run.get("run_dir", ""), "kind": kind,
             "partition": job.get("partition", ""), "cores": cores, "walltime_h": round(hours, 3),
             "reserved_core_h": round(cost, 1), "parent": parent,
-        })
+        }
+        if approval is not None:
+            plan.update(branch_of=branch_of or approval["run"], approval_key=approval["key"],
+                        approval=f"{approval['run']} {approval['where']}: approved {approval['date']}, "
+                                 f"cap {approval['cap']:,.0f} core-h")
+        plans.append(plan)
     adding = sum(p["reserved_core_h"] for p in plans)
     if kind == "approved" and wanted is not None and wanted.get("core_h"):
         if adding > 1.2 * float(wanted["core_h"]):
             problems.append(f"{adding:,.0f} core-h is over 1.2 × the {wanted['core_h']:,.0f} core-h of proposal #{number}")
-    if kind in ("continue", "derive") and plans:
+    if approval is not None:
+        spent = approval["spent_runs"]
+        before = sum(spent.values())
+        if before + adding > approval["cap"]:
+            shown = ", ".join(sorted(spent)[:6]) + (", ..." if len(spent) > 6 else "")
+            problems.append(f"the branch would reach {before + adding:,.0f} core-h (cores × walltime; "
+                            f"{before:,.0f} already sent under it{': ' + shown if spent else ''}) "
+                            f"of its approved cap {approval['cap']:,.0f}; ask the person")
+    if kind in ("continue", "derive", "branch") and plans:
         spent = usage(config)
         if spent["total"] + adding > budget["total"]:
             problems.append(f"the week's total would reach {spent['total'] + adding:,.0f} of {budget['total']:,} core-h")
@@ -1193,37 +1461,76 @@ def worklist(config: dict, name: str, project: Path, runs: list[dict], events: l
         data = manifest(project, run.get("run_dir", ""))
         last = (data.get("job", {}).get("attempts") or [{}])[-1]
         ended = parse_time(last.get("finished_at", ""))
-        reason = ""
+        why = ""
         if ended is not None and now() - ended < quiet:
-            reason = f"finished {ago(ended)} ago (quiet_hours {limits['quiet_hours']})"
-        reason = (reason or held(name, rid) or claimed_by_other(name, rid, holder)
-                  or (f"deferred: {waiting[rid].get('why', '')}" if rid in waiting else "")
-                  or (f"{count[rid]} ticks did not write it up; ./hub auto release {name}/{rid} to retry"
-                      if count[rid] >= int(limits["give_up_after"]) else "")
-                  or ("" if settings["analyze"] else "analyze is off"))
-        if reason:
-            skipped.append({"id": rid, "reason": reason})
+            why = ("quiet", f"finished {ago(ended)} ago (quiet_hours {limits['quiet_hours']})")
+        for kind, text in [
+            ("hold", held(name, rid)), ("claim", claimed_by_other(name, rid, holder, ended)),
+            ("deferred", f"deferred: {waiting[rid].get('why', '')}" if rid in waiting else ""),
+            ("given-up", f"{count[rid]} ticks did not write it up; ./hub auto release {name}/{rid} to retry"
+             if count[rid] >= int(limits["give_up_after"]) else ""),
+            ("analyze-off", "" if settings["analyze"] else "analyze is off"),
+        ]:
+            if why:
+                break
+            if text:
+                why = (kind, text)
+        if why:
+            skipped.append({"id": rid, "kind": why[0], "reason": why[1]})
             continue
+        notes = [n for n in data.get("notes", []) or [] if isinstance(n, dict)]
         items.append({
             "id": rid, "status": run.get("status"), "label": run.get("label", ""), "case": run.get("case", ""),
             "run_dir": run.get("run_dir", ""), "finished_at": last.get("finished_at", ""),
             "slurm_state": last.get("slurm_state", ""), "why": data.get("run", {}).get("why", ""),
+            "notes": [{"at": n.get("at", ""), "by": n.get("by", ""), "text": (n.get("text", "") or "")[:800]}
+                      for n in notes[-5:]],
+            "approved_branches": [{k: a[k] for k in ("where", "date", "cap")} for a in approvals_in(rid, data)],
             "created_by": data.get("origin", {}).get("created_by", ""), "tags": run.get("tags", []),
             "parent_run": run.get("parent_run", ""),
             "children": [{"id": c["id"], "status": c.get("status"), "label": c.get("label", "")} for c in children[rid]],
             "resources": run.get("resources", {}), "walltime_used": run.get("walltime_used", ""),
             "core_h_used": round(used(data), 1),
+            **({"submit_hold": held(name, rid, submits=True)} if held(name, rid, submits=True) else {}),
         })
     items.sort(key=lambda item: item["finished_at"])
     most = int(limits["max_runs_per_project"])
-    skipped += [{"id": item["id"], "reason": "over max_runs_per_project; next tick"} for item in items[most:]]
+    skipped += [{"id": item["id"], "kind": "later", "reason": "over max_runs_per_project; next tick"}
+                for item in items[most:]]
+    items = items[:most]
+    if items:
+        waiting_runs = waiting_on(project, runs, {item["id"] for item in items})
+        for item in items:
+            item["created_runs_waiting_on_it"] = waiting_runs.get(item["id"], [])
     stalled = [
         {"id": r["id"], "label": r.get("label", ""), "stalled_hours": r["progress"]["stalled_hours"]}
         for r in runs if r.get("status") == "running" and (r.get("progress") or {}).get("stalled_hours")
     ]
     accepted = [p for p in proposals() if p.get("project") == name and p.get("status") == "accepted"]
-    return {"project": name, "dir": str(project), "runs": items[:most], "skipped": skipped,
+    work = {"project": name, "dir": str(project), "runs": items, "skipped": skipped,
             "stalled": stalled, "proposals": accepted}
+    if held(name, submits=True):
+        work["submit_hold"] = held(name, submits=True)
+    return work
+
+
+def waiting_on(project: Path, runs: list[dict], ids: set[str]) -> dict[str, list[dict]]:
+    """Runs a person left created whose why or notes name one of IDS: the next step after that result."""
+    found: dict[str, list[dict]] = defaultdict(list)
+    for run in runs:
+        if run.get("status") != "created":
+            continue
+        data = manifest(project, run.get("run_dir", ""))
+        if data.get("origin", {}).get("created_by") == CREATOR:
+            continue
+        texts = [data.get("run", {}).get("why", "") or ""] + [
+            n.get("text", "") or "" for n in data.get("notes", []) or [] if isinstance(n, dict)]
+        named = {rid for rid in ids if any(rid in hubstatus.run_ids_in(t) for t in texts)}
+        for rid in named:
+            found[rid].append({"id": run["id"], "label": run.get("label", ""), "why": texts[0][:600],
+                               "approved_branches": [{k: a[k] for k in ("where", "date", "cap")}
+                                                     for a in approvals_in(run["id"], data)]})
+    return found
 
 
 # ---------------------------------------------------------------- tick
@@ -1239,7 +1546,7 @@ def reconcile(name: str, runs: list[dict], events: list[dict]) -> list[str]:
             last[event.get("run", "")] = event
     notes = []
     keep = ("tick", "project", "run", "run_dir", "kind", "partition", "cores", "walltime_h",
-            "reserved_core_h", "parent", "basis", "proposal")
+            "reserved_core_h", "parent", "basis", "proposal", "branch_of", "approval_key", "approval")
     for rid, event in last.items():
         if event["event"] not in ("planned", "submit-unknown") or not rid:
             continue
@@ -1306,6 +1613,7 @@ def budget_text(config: dict, name: str) -> str:
         "- partition ごと: " + ", ".join(
             f"{p} {spent['partition'].get(p, 0):,.0f} / {cap:,}" for p, cap in budget["partition"].items()
         ) + "（ここに無い partition には投入できない）",
+        f"- 承認済みの分岐: 承認に書かれた上限まで（上の合計・partition・コアの枠にも入る）。これまでの分岐 {spent['branch']:,.0f}",
         f"- auto が投入して待機・実行中のコア: {spent['active_cores']} / {budget['max_cores']}",
     ]
     if settings.get("total"):
@@ -1322,12 +1630,17 @@ def build_prompt(config: dict, work: dict, tick: str) -> str:
         for p in work["proposals"]
     ) or "なし"
     off = "この project では無効。必要なら提案に回す"
+    hold = work.get("submit_hold", "")
+    if hold:
+        off = f"投入は hold 中（{hold}）。解析と記録は進め、継続・派生・分岐は作らない。hold の理由に反しない提案と質問はよい"
     mapping = {
         "project": work["project"], "project_dir": work["dir"], "tick": tick,
         "today": now().strftime("%Y-%m-%d"), "hub_auto": f"{HUB}/hub auto",
         "analysis_limit": f"{'/'.join(limits['partitions'])}、{limits['max_cores']} コア以内、{limits['max_hours']:g} 時間以内",
-        "continue_state": "この project では有効" if settings.get("continue") else off,
-        "derive_state": "この project では有効" if settings.get("derive") else off,
+        "continue_state": "この project では有効" if settings.get("continue") and not hold else off,
+        "derive_state": "この project では有効" if settings.get("derive") and not hold else off,
+        "branch_state": "この project では有効" if settings.get("branch") and not hold else off,
+        "hold_state": hold or "なし",
         "derived_per_run": f"{config['budget']['derived_per_run']:,}", "continue_keys": keys,
         "window_days": f"{config['budget']['window_days']:g}", "budget": budget_text(config, work["project"]),
         "accepted": accepted, "quiet_hours": f"{config['auto']['quiet_hours']:g}",
@@ -1519,7 +1832,7 @@ def print_worklist(config: dict, works: list[dict], notes: list[str]) -> None:
         print(f"!! {note}")
     for work in works:
         settings = project_settings(config, work["project"]) or {}
-        flags = ", ".join(k for k in ("analyze", "continue", "derive") if settings.get(k)) or "nothing"
+        flags = ", ".join(k for k in ("analyze", "continue", "derive", "branch") if settings.get(k)) or "nothing"
         start = "an agent would start" if work["runs"] or work["proposals"] else "no agent"
         print(f"===== {work['project']} ({flags}): {start}")
         for run in work["runs"]:
@@ -1584,22 +1897,27 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
     events = ledger()
     notes: list[str] = []
     works: list[dict] = []
+    on_hold: list[str] = []
+    synced, sync_failed = 0, 0
     for name in names:
         path = found.get(name)
         if path is None:
             notes.append(f"{name}: not a member project; skipped")
             continue
-        hold = held(name)
-        if hold:
-            notes.append(hold)
+        if held(name):
+            on_hold.append(name)  # in the tick's summary line; not a note that makes a report every tick
             continue
         beat(state="sync", project=name, tick=tick)
         if sync:
             try:
                 res = runo(path, "sync", timeout=900)
                 if res.returncode != 0:
+                    sync_failed += 1
                     notes.append(f"{name}: runo sync failed (exit {res.returncode}): {res.stderr.strip()[-200:]}")
+                else:
+                    synced += 1
             except (OSError, subprocess.TimeoutExpired) as exc:
+                sync_failed += 1
                 notes.append(f"{name}: runo sync: {exc}")
         try:
             runs = list_runs(path)
@@ -1610,13 +1928,22 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
             notes += reconcile(name, runs, events)
             notes += cancel_duplicates(config, name, path, runs, events)
         works.append(worklist(config, name, path, runs, ledger() if not dry_run else events, tick))
+    summary = {
+        "projects": len(names), "synced": synced, "sync_failed": sync_failed, "held": on_hold,
+        "runs": sum(len(w["runs"]) for w in works),
+        "left": dict(Counter(s.get("kind", "other") for w in works for s in w["skipped"])),
+        "stalled": sum(len(w["stalled"]) for w in works),
+    }
     if dry_run:
+        for name in on_hold:
+            print(f"-- {held(name)}")
         print_worklist(config, works, notes)
-        return {"result": "dry-run", "tick": tick, "works": works}
+        return {"result": "dry-run", "tick": tick, "works": works, "summary": summary}
     busy = [w for w in works if w["runs"] or w["proposals"]]
-    if busy or notes:
+    if busy or notes or any(w["skipped"] for w in works):
         tick_dir.mkdir(parents=True, exist_ok=True)
-        write_json(tick_dir / "worklist.json", {"tick": tick, "host": HOST, "notes": notes, "works": works})
+        write_json(tick_dir / "worklist.json", {"tick": tick, "host": HOST, "notes": notes, "held": on_hold,
+                                                "works": works})
     if busy:
         allocation(fresh=True)
     results: list[dict] = []
@@ -1642,6 +1969,8 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
                 before = git_changes(path)
                 result.update(run_agent(config, name, path, tick, tick_dir, prompt, should_stop, beat))
                 say(f"agent in {name} ended: exit {result['exit']} {result['reason']} ({result['minutes']} min)")
+                ledger_add(event="agent", tick=tick, project=name, runs=len(ids), exit=result["exit"],
+                           reason=result["reason"], minutes=result["minutes"])
                 result["commit"] = commit_agent_changes(path, tick, before)
                 if result["commit"]:
                     say(f"{name}: {result['commit']}")
@@ -1662,14 +1991,35 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
     failures = sum(1 for r in results if r.get("reason") == "timeout"
                    or (r.get("exit") not in (0, None) and r.get("reason") not in stopped))
     last = {"tick": tick, "host": HOST, "started": stamp(started), "ended": stamp(ended),
-            "result": "interrupted" if stop_reason else "ok", "agents": len(results), "failures": failures}
+            "result": "interrupted" if stop_reason else "ok", "agents": len(results), "failures": failures,
+            "summary": summary}
     if busy or notes:
         report = tick_report(tick, started, ended, works, notes, results, stop_reason)
         (tick_dir / "report.md").write_text(report, encoding="utf-8")
         last["report"] = str(append_report(started, report))
     write_json(AUTO / "last_tick.json", last)
+    ledger_add(event="tick", tick=tick, host=HOST, started=stamp(started), ended=stamp(ended),
+               result=last["result"], agents=len(results), failures=failures, **summary)
     prune_ticks(config)
     return last
+
+
+def describe_summary(summary: dict) -> str:
+    """One line on what a tick found: synced projects, holds, runs for the agents and the runs left."""
+    if not summary:
+        return ""
+    parts = [f"synced {summary.get('synced', 0)}/{summary.get('projects', 0) - len(summary.get('held', []))}"
+             + (f" ({summary['sync_failed']} failed)" if summary.get("sync_failed") else "")]
+    if summary.get("held"):
+        parts.append("held: " + ", ".join(summary["held"]))
+    left = summary.get("left") or {}
+    text = f"{summary.get('runs', 0)} runs for agents"
+    if left:
+        text += " (left: " + ", ".join(f"{k} {v}" for k, v in sorted(left.items(), key=lambda kv: -kv[1])) + ")"
+    parts.append(text)
+    if summary.get("stalled"):
+        parts.append(f"{summary['stalled']} stalled")
+    return "; ".join(parts)
 
 
 # ---------------------------------------------------------------- the loop
@@ -1755,8 +2105,9 @@ def loop() -> int:
             if result.get("result") == "busy":
                 idle_until = now() + timedelta(minutes=5)
                 continue
+            line = describe_summary(result.get("summary") or {})
             log(f"tick {result.get('tick')}: {result.get('result')}, {result.get('agents', 0)} agents, "
-                f"{result.get('failures', 0)} failed")
+                f"{result.get('failures', 0)} failed" + (f"; {line}" if line else ""))
             if result.get("agents"):
                 failures = failures + 1 if result.get("failures") == result.get("agents") else 0
             if failures >= int(config["auto"]["pause_after_failures"]):
@@ -1810,7 +2161,7 @@ def cmd_status(_args) -> int:
               f"{last.get('host')}: {last.get('result')}, {last.get('agents', 0)} agents, {last.get('failures', 0)} failed")
     names = enabled(config)
     print("  projects: " + (", ".join(
-        f"{n} ({', '.join(k for k in ('analyze', 'continue', 'derive') if project_settings(config, n)[k]) or 'sync only'})"
+        f"{n} ({', '.join(k for k in ('analyze', 'continue', 'derive', 'branch') if project_settings(config, n)[k]) or 'sync only'})"
         for n in names) or "none (./hub auto enable NAME)"))
     spent = usage(config)
     budget = config["budget"]
@@ -1827,9 +2178,10 @@ def cmd_status(_args) -> int:
         print(f"  running: {event['project']}/{event['run']} {event.get('kind')} job {event.get('job_id')} "
               f"{event.get('cores')} cores × {float(event.get('walltime_h') or 0):g} h")
     for item in claims():
-        print(f"claim: {item['project']}/{item['run']} by {item['holder']} until {hm(item['until'])}")
+        print(f"claim: {describe_claim(item)}")
     for key, item in holds().items():
-        print(f"hold: {key} since {hm(item.get('at'))}: {item.get('why') or '-'}")
+        scope = " (submits only)" if item.get("scope") == "submits" else ""
+        print(f"hold{scope}: {key} since {hm(item.get('at'))}: {item.get('why') or '-'}")
     events = ledger()
     for name in sorted({e.get("project", "") for e in events if e.get("event") == "defer"}):
         for rid, event in deferred(events, name).items():
@@ -1854,7 +2206,7 @@ def summary_lines() -> list[str]:
                  f"projects: {', '.join(enabled(config)) or 'none'}"
                  + (f" (set aside, skipped: {', '.join(aside)})" if aside else ""))
     for item in claims():
-        lines.append(f"  claimed (leave alone): {item['project']}/{item['run']} by {item['holder']} until {hm(item['until'])}")
+        lines.append(f"  claimed (leave alone): {describe_claim(item)}")
     events = ledger()
     questions = sum(len(deferred(events, n)) for n in {e.get("project", "") for e in events})
     waiting = [p for p in proposals() if p.get("status") == "open"]
@@ -1970,14 +2322,22 @@ def cmd_tick(args) -> int:
 
 
 def add_member_note(path: Path) -> bool:
-    """Put the hub auto note into the member's ``## runops hub`` section (once)."""
+    """Put the hub auto note into the member's ``## runops hub`` section, or bring an older one up to date."""
     agents = path / "AGENTS.md"
     text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
-    # Look for the note itself: the hub section mentions hub auto in other rules too.
-    if "hub auto may visit this project" in text:
-        return False
     note = MEMBER_NOTE.format(hub=HUB)
     lines = text.splitlines()
+    # Look for the note itself: the hub section mentions hub auto in other rules too.
+    first = next((i for i, line in enumerate(lines) if line.startswith(MEMBER_NOTE_MARK)), None)
+    if first is not None:
+        last = first + 1
+        while last < len(lines) and lines[last].startswith("  ") and lines[last].strip():
+            last += 1
+        if lines[first:last] == note.splitlines():
+            return False
+        lines[first:last] = note.splitlines()
+        agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return True
     if "## runops hub" in lines:
         start = lines.index("## runops hub")
         end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
@@ -1994,6 +2354,7 @@ def add_member_note(path: Path) -> bool:
 def cmd_enable(args) -> int:
     path = member(args.name)
     table = {"analyze": not args.no_analyze, "continue": not args.no_continue, "derive": not args.no_derive}
+    table["branch"] = not args.no_branch and (table["continue"] or table["derive"])
     if args.total:
         table["total"] = args.total
     set_project_table(args.name, table)
@@ -2014,15 +2375,22 @@ def cmd_hold(args, on: bool) -> int:
     project, run = split_target(args.target)
     member(project)
     key = f"{project}/{run}" if run else project
+    by = f"{os.environ.get('USER', '?')}@{HOST}"
+    if on and not args.why.strip():
+        raise AutoError("hold needs --why TEXT: the reason is what the next person and the tick's agent read")
     with Locked("holds.lock"):
         found = holds()
         if on:
-            found[key] = {"at": stamp(), "why": args.why, "by": f"{os.environ.get('USER', '?')}@{HOST}"}
+            found[key] = {"at": stamp(), "why": args.why, "by": by,
+                          **({"scope": "submits"} if args.submits_only else {})}
         elif found.pop(key, None) is None:
             print(f"{key} was not on hold")
             return 1
         write_json(AUTO / "holds.json", found)
-    print(f"{'holding' if on else 'released hold on'} {key}")
+    ledger_add(event="hold" if on else "unhold", project=project, run=run, by=by,
+               **({"why": args.why, "scope": "submits" if args.submits_only else "all"} if on else {}))
+    what = "holding the submissions of" if on and args.submits_only else "holding" if on else "released hold on"
+    print(f"{what} {key}")
     return 0
 
 
@@ -2030,9 +2398,21 @@ def cmd_claim(args) -> int:
     project, run = split_target(args.target)
     if not run:
         raise AutoError("claim takes PROJECT/RUN")
+    if not args.why.strip():
+        raise AutoError("claim needs --why TEXT (what you will do with the run in this session). If auto could "
+                        "misread its output, write the analysis steps in its why or a runo note instead")
     member(project)
-    claim(project, run, f"{os.environ.get('USER', '?')}@{HOST}", args.hours, args.why)
-    print(f"claimed {project}/{run} for {args.hours:g} h")
+    config = load_config()
+    session = session_hint()
+    if args.session:
+        session = {**session, "name": args.session}
+    holder = f"{os.environ.get('USER', '?')}@{HOST}"
+    hours = args.hours if args.hours is not None else float(config["auto"]["claim_after_end_hours"])
+    data = claim(project, run, holder, hours, args.why, after_end=True,
+                 max_days=float(config["auto"]["claim_max_days"]), session=session)
+    ledger_add(event="claim", project=project, run=run, holder=holder, why=args.why, after_end_hours=hours,
+               until=data["until"], session=session)
+    print(f"claimed {describe_claim(data)}")
     return 0
 
 
@@ -2179,6 +2559,191 @@ def cmd_log(args) -> int:
     return 0
 
 
+def tick_time(tick: object) -> datetime | None:
+    try:
+        return datetime.strptime(str(tick), "T%Y%m%d-%H%M%S").astimezone()
+    except ValueError:
+        return None
+
+
+def reported_agents() -> dict[tuple[str, str], dict]:
+    """``(tick, project) -> {exit, reason, minutes}`` from the monthly reports (ticks before the ledger had them)."""
+    found: dict[tuple[str, str], dict] = {}
+    for path in sorted((AUTO / "reports").glob("*.md")):
+        tick = ""
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            head = re.match(r"## \S+ \S+ (T\d{8}-\d{6}) ", line)
+            if head:
+                tick = head.group(1)
+                continue
+            agent = re.match(r"### (\S+) — agent exit (\S+?)(?: \(([^)]*)\))?, ([\d.]+) min", line)
+            if agent and tick:
+                found[(tick, agent.group(1))] = {"exit": agent.group(2), "reason": agent.group(3) or "",
+                                                 "minutes": float(agent.group(4))}
+    return found
+
+
+def logged_ticks() -> dict[str, dict]:
+    """Ticks the loop's log closed (``tick T…: ok, N agents, M failed``), for ticks before the ledger had them."""
+    try:
+        text = (AUTO / "loop.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    return {m.group(1): {"result": m.group(2), "agents": int(m.group(3)), "failures": int(m.group(4))}
+            for m in re.finditer(r"tick (T\d{8}-\d{6}): (\w+), (\d+) agents, (\d+) failed", text)}
+
+
+def claimed_in_worklists(since: datetime) -> dict[tuple[str, str], str]:
+    """Runs a person's claim kept from a tick since SINCE, with the holder, from the saved worklists."""
+    found: dict[tuple[str, str], str] = {}
+    for path in (AUTO / "ticks").glob("T*/worklist.json"):
+        when = tick_time(path.parent.name)
+        if when is None or when < since:
+            continue
+        data = read_json(path, {})
+        for work in data.get("works", []) if isinstance(data, dict) else []:
+            for item in work.get("skipped", []):
+                match = re.match(r"claimed by (\S+)", item.get("reason", ""))
+                if match and not is_tick(match.group(1)):
+                    found[(work.get("project", ""), item.get("id", ""))] = match.group(1)
+    return found
+
+
+def who_wrote_up(config: dict, since: datetime, cut: datetime, handed: set[tuple[str, str]],
+                 claimed: set[tuple[str, str]]) -> list[dict]:
+    """For each member project: the runs that finished between SINCE and CUT, by who wrote them up."""
+    rows = []
+    for name, path in sorted(members().items()):
+        if name in shelved_projects(HUB):
+            continue
+        try:
+            runs = list_runs(path)
+        except AutoError as exc:
+            rows.append({"project": name, "error": str(exc)})
+            continue
+        done = []
+        for run in runs:
+            if run.get("status") not in ("completed", "failed"):
+                continue
+            ended = finish_time(manifest(path, run.get("run_dir", "")))
+            if ended is not None and since <= ended <= cut:
+                done.append(run)
+        unwritten = {rid for _, rid in hubstatus.unconcluded(path, [dict(r, status="completed") for r in done])}
+        count: Counter = Counter()
+        for run in done:
+            key = (name, run["id"])
+            count["finished"] += 1
+            count["claimed"] += key in claimed
+            if key in handed:
+                count["auto"] += 1
+            elif run.get("status") == "failed":
+                count["failed"] += 1
+            elif run["id"] in unwritten:
+                count["nobody"] += 1
+            else:
+                count["people"] += 1
+        settings = project_settings(config, name)
+        mode = ("off" if settings is None else
+                ",".join(k for k in ("analyze", "continue", "derive", "branch") if settings[k]) or "sync")
+        if settings is not None and held(name):
+            mode += " (held)"
+        elif settings is not None and held(name, submits=True):
+            mode += " (submits held)"
+        rows.append({"project": name, "mode": mode, **count})
+    return rows
+
+
+def cmd_usage(args) -> int:
+    """What auto did in the last N days, and who wrote up the runs that finished meanwhile."""
+    if not AUTO.exists():
+        print("hub auto is not set up here")
+        return 0
+    config = load_config()
+    since = now() - timedelta(days=args.days)
+    events = [e for e in ledger() if (parse_time(e.get("at", "")) or since - timedelta(1)) >= since]
+    print(f"hub auto, last {args.days:g} days ({hm(stamp(since))} – {hm(stamp())})")
+    ticks = {t: v for t, v in logged_ticks().items() if (tick_time(t) or since) >= since}
+    ticks.update({e["tick"]: e for e in events if e.get("event") == "tick"})
+    work = [e for e in events if e.get("event") == "work"]
+    for event in work:  # a tick run by hand in a terminal leaves no line in the loop's log
+        ticks.setdefault(event.get("tick", ""), {"result": "by hand", "agents": 1, "failures": 0})
+    with_agents = {e.get("tick") for e in work}
+    results = Counter(v.get("result", "?") for v in ticks.values())
+    share = f", {len(with_agents) / len(ticks):.0%}" if ticks else ""
+    print(f"  ticks: {len(ticks)} ({', '.join(f'{k} {v}' for k, v in results.most_common()) or '-'}); "
+          f"an agent ran in {len(with_agents)}{share}")
+    reported = reported_agents()
+    agents = {(e.get("tick"), e.get("project")): e for e in events if e.get("event") == "agent"}
+    minutes, failed = 0.0, 0
+    for event in work:
+        key = (event.get("tick"), event.get("project"))
+        info = agents.get(key) or reported.get(key) or {}
+        minutes += float(info.get("minutes") or 0)
+        failed += str(info.get("exit", "0")) not in ("0", "None") or bool(info.get("reason"))
+    handed = {(e.get("project", ""), rid) for e in work for rid in e.get("runs", [])}
+    by_day: Counter = Counter()
+    for event in work:
+        by_day[hm(event.get("at"))[:5]] += len(event.get("runs", []))
+    print(f"  agents: {len(work)} ({minutes:.0f} min, {failed} failed or stopped); runs handed to them: {len(handed)}"
+          + (" (" + ", ".join(f"{d} {n}" for d, n in sorted(by_day.items())) + ")" if by_day else ""))
+    submits = [e for e in events if e.get("event") == "submit"]
+    kinds: dict[str, list[float]] = defaultdict(list)
+    for event in submits:
+        kinds[event.get("kind", "?")].append(float(event.get("reserved_core_h") or 0))
+    bad = sum(1 for e in events if e.get("event") in ("submit-failed", "submit-unknown"))
+    print("  submitted: " + ", ".join(
+        f"{k} {len(kinds.get(k, []))} ({sum(kinds.get(k, [])):,.0f} core-h)"
+        for k in ("analysis", "continue", "derive", "branch", "approved")) + (f"; {bad} failed" if bad else ""))
+    proposed = [e for e in events if e.get("event") == "propose"]
+    asked = [e for e in events if e.get("event") == "defer"]
+    questions: dict[tuple, float | None] = {}
+    everything = ledger()
+    for event in asked:
+        at = parse_time(event.get("at", "")) or now()
+        later = [t for t in (parse_time(e.get("at", "")) for e in everything
+                             if e.get("event") in ("release", "hold") and e.get("project") == event.get("project")
+                             and e.get("run") in ("", event.get("run"))) if t and t > at]
+        hours = (min(later) - at).total_seconds() / 3600 if later else None
+        key = (event.get("project"), event.get("why"))
+        if key not in questions or (hours is not None and (questions[key] is None or hours < questions[key])):
+            questions[key] = hours
+    answered = [h for h in questions.values() if h is not None]
+    print(f"  proposals: {len(proposed)}; questions: {len(questions)} ({len(asked)} runs)"
+          + (f", answered after {', '.join(f'{h:.0f} h' for h in answered)}" if answered else "")
+          + (f", {len(questions) - len(answered)} still waiting" if len(questions) > len(answered) else ""))
+    claimed_events = [e for e in events if e.get("event") == "claim"]
+    blocked = claimed_in_worklists(since)
+    claimed = {(e.get("project", ""), e.get("run", "")) for e in claimed_events} | set(blocked)
+    print(f"  claims by people: {len(claimed_events)} claim commands in the ledger; a person's claim kept "
+          f"{len(blocked)} runs from a tick" + (f"; live now: {len(claims())}" if claims() else ""))
+    for key, item in holds().items():
+        scope = "submits only" if item.get("scope") == "submits" else "all"
+        print(f"  hold ({scope}): {key} since {hm(item.get('at'))}: {item.get('why') or '-'}")
+    if args.no_runs:
+        return 0
+    quiet = float(config["auto"]["quiet_hours"])
+    cut = now() - timedelta(hours=quiet)
+    print(f"\nruns that finished {hm(stamp(since))} – {hm(stamp(cut))} (quiet_hours before now), and who wrote them up")
+    print("  people: a LOG entry, note or analysis file named it before auto took it up; nobody: nothing names it yet")
+    head = f"  {'project':<32} {'auto mode':<28} {'finished':>8} {'auto':>5} {'people':>6} {'nobody':>6} {'failed':>6} {'claimed':>7}"
+    print(head)
+    total: Counter = Counter()
+    for row in who_wrote_up(config, since, cut, handed, claimed):
+        if row.get("error"):
+            print(f"  {row['project']:<32} !! {row['error']}")
+            continue
+        counts = [row.get(k, 0) for k in ("finished", "auto", "people", "nobody", "failed", "claimed")]
+        if row["mode"] != "off":
+            total.update(dict(zip(("finished", "auto", "people", "nobody", "failed", "claimed"), counts)))
+        print(f"  {row['project']:<32} {row['mode']:<28} " + " ".join(
+            f"{v:>{w}}" for v, w in zip(counts, (8, 5, 6, 6, 6, 7))))
+    if total["finished"]:
+        print(f"  auto wrote up {total['auto']} of the {total['finished']} runs that finished in the projects "
+              f"it works on ({total['auto'] / total['finished']:.0%}); people {total['people']}, "
+              f"nobody {total['nobody']}, failed {total['failed']}")
+    return 0
+
+
 # ---------------------------------------------------------------- commands for the agent
 
 def cmd_submit(args) -> int:
@@ -2189,7 +2754,8 @@ def cmd_submit(args) -> int:
                         "or ./hub auto approve N (add --check to only check)")
     config = load_config()
     with Locked("budget.lock"):
-        plans, problems = gate(config, name, path, args.runs, args.kind, args.proposal, holder=tick)
+        plans, problems = gate(config, name, path, args.runs, args.kind, args.proposal, holder=tick,
+                               branch_of=args.branch_of)
         for plan in plans:
             print(f"  {plan['run']} {plan['kind']}: {plan['partition']} {plan['cores']} cores × "
                   f"{plan['walltime_h']:g} h = {plan['reserved_core_h']:,.0f} core-h")
@@ -2270,6 +2836,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--no-analyze", action="store_true")
     p.add_argument("--no-continue", action="store_true")
     p.add_argument("--no-derive", action="store_true")
+    p.add_argument("--no-branch", action="store_true")
     p.add_argument("--total", type=float, default=0)
     p = sub.add_parser("disable")
     p.add_argument("name")
@@ -2277,10 +2844,16 @@ def parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name)
         p.add_argument("target")
         p.add_argument("--why", default="")
+        if name == "hold":
+            p.add_argument("--submits-only", action="store_true")
     p = sub.add_parser("claim")
     p.add_argument("target")
-    p.add_argument("--hours", type=float, default=24)
+    p.add_argument("--hours", type=float, default=None)
     p.add_argument("--why", default="")
+    p.add_argument("--session", default="")
+    p = sub.add_parser("usage")
+    p.add_argument("--days", type=float, default=7)
+    p.add_argument("--no-runs", action="store_true")
     p = sub.add_parser("release")
     p.add_argument("target", nargs="?", default="")
     p.add_argument("--all", action="store_true")
@@ -2301,9 +2874,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("-n", type=int, default=40)
     p = sub.add_parser("submit")
     p.add_argument("runs", nargs="+")
-    p.add_argument("--kind", required=True, choices=["continue", "derive", "approved"])
+    p.add_argument("--kind", required=True, choices=["continue", "derive", "approved", "branch"])
     p.add_argument("--basis", default="")
     p.add_argument("--proposal", type=int)
+    p.add_argument("--branch-of", default="")
     p.add_argument("--project", default="")
     p.add_argument("--check", action="store_true")
     p = sub.add_parser("propose")
@@ -2339,7 +2913,7 @@ def main(argv: list[str]) -> int:
         "disable": cmd_disable, "hold": lambda a: cmd_hold(a, True), "unhold": lambda a: cmd_hold(a, False),
         "claim": cmd_claim, "release": cmd_release, "proposals": cmd_proposals, "approve": cmd_approve,
         "reject": cmd_reject, "cancel": cmd_cancel, "report": cmd_report, "log": cmd_log,
-        "submit": cmd_submit, "propose": cmd_propose, "defer": cmd_defer,
+        "submit": cmd_submit, "propose": cmd_propose, "defer": cmd_defer, "usage": cmd_usage,
     }
     try:
         return commands[args.command](args)

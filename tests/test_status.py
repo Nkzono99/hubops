@@ -41,6 +41,30 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(len(ids("R20261104-0004/0005/0006")), 3)
         self.assertEqual(ids("R20261104-0016, job 9037039"), {"R20261104-0016"})
 
+    def test_a_bare_range_after_a_full_id_in_the_same_line_counts(self) -> None:
+        ids = self.status.run_ids_in
+        line = "- `runs/a`（R20261122-0001〜0003、逐次投入）、`runs/b`（0004〜0018、振動 0〜14 µm）"
+        self.assertEqual(len(ids(line)), 18)
+        # not without a full id before it, not values without the leading zero, not across lines
+        self.assertEqual(ids("（0004〜0018）"), set())
+        self.assertEqual(ids("R20261121-0001 の s=900–1450 m"), {"R20261121-0001"})
+        self.assertEqual(ids("R20261121-0001\n（0004〜0018）"), {"R20261121-0001"})
+        self.assertEqual(ids("R20261121-0001、範囲 0.0004〜0.0018"), {"R20261121-0001"})
+
+    def test_a_readme_in_a_comparison_directory_counts_as_written_up(self) -> None:
+        run = finished_run(self.project, "R20261122-0005", "2026-11-22")
+        deep = self.project / "analysis" / "shapes" / "levelset-comparison"
+        deep.mkdir(parents=True)
+        (deep / "README.md").write_text("| R20261122-0005 | 0.52 |\n", encoding="utf-8")
+        self.log("# Log\n\n## 2026-11-01 — setup\n")
+        self.assertEqual(self.status.unconcluded(self.project, [run]), [])
+        # but not a data table there, nor anything in a skipped directory
+        (deep / "README.md").unlink()
+        (deep / "table.csv").write_text("R20261122-0005\n", encoding="utf-8")
+        (self.project / "analysis" / "shapes" / "logs").mkdir()
+        (self.project / "analysis" / "shapes" / "logs" / "job.md").write_text("R20261122-0005", encoding="utf-8")
+        self.assertEqual(len(self.status.unconcluded(self.project, [run])), 1)
+
     def test_a_completed_run_nobody_mentions_is_listed(self) -> None:
         run = finished_run(self.project, "R20261105-0001", "2026-11-06")
         self.log("# Log\n\n## 2026-11-01 — setup\n\ncreated R20261105-0001\n")

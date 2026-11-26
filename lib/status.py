@@ -38,6 +38,14 @@ RECORD_LIMIT = 5_000_000  # bytes; large tables and data-URI reports hold no run
 RUN_RE = re.compile(r"R(\d{8})-(\d{4})((?:\s*[〜～~–/,、・]\s*\d{4}(?!\d))*)")
 RUN_BRACE_RE = re.compile(r"R(\d{8})-(\d{0,3})\{(\d+)\.\.(\d+)\}")
 RUN_MORE_RE = re.compile(r"([〜～~–/,、・])\s*(\d{4})")
+# A range of run numbers without the date part, read as the day of the last full id before it in
+# the same line. The numbers keep their leading zero (0004〜0018), which values like 900–1450 lack.
+BARE_RANGE_RE = re.compile(r"(?<![\w.\-/])(0\d{3})\s*[〜～~–]\s*(0\d{3})(?![\d])(?!\.\d)")
+MAX_BARE_RANGE = 500
+# Report directories below an analysis topic that are read for their Markdown files, down to
+# analysis/<topic>/<a>/<b>/. Deeper files and other suffixes there are left out (outputs, tables).
+REPORT_DEPTH = 3
+SKIP_DIRS = {".venv", "__pycache__", "node_modules", ".git", "logs", "lib"}
 LOG_ENTRY_RE = re.compile(r"^## (\d{4}-\d{2}-\d{2})(.*)$", re.MULTILINE)
 
 
@@ -117,6 +125,19 @@ def run_ids_in(text: str) -> set[str]:
             first = current + 1 if sep in "〜～~–" else last
             found.update(f"R{day}-{i:04d}" for i in range(first, last + 1))
             current = last
+    # A bare range later in the same line, after a full id: "（R20261122-0001〜0003、…）、`…`（0004〜0018、…）".
+    for line in text.splitlines():
+        ids = list(RUN_RE.finditer(line))
+        if not ids:
+            continue
+        for match in BARE_RANGE_RE.finditer(line):
+            if any(m.start() <= match.start() < m.end() for m in ids):
+                continue
+            before = [m for m in ids if m.end() <= match.start()]
+            low, high = int(match.group(1)), int(match.group(2))
+            if before and low <= high <= low + MAX_BARE_RANGE:
+                day = before[-1].group(1)
+                found.update(f"R{day}-{i:04d}" for i in range(low, high + 1))
     return found
 
 
@@ -151,7 +172,39 @@ def records_in(directory: Path) -> list[tuple[str, str]]:
 def project_records(member: Path) -> list[tuple[str, str]]:
     topics = [p for p in (member / "analysis").glob("*") if p.is_dir() and p.name != "lib"]
     directories = [member / "notes", *topics, *(topic / "out" for topic in topics)]
-    return [record for directory in directories for record in records_in(directory)]
+    records = [record for directory in directories for record in records_in(directory)]
+    for topic in topics:
+        records += markdown_below(topic)
+    return records
+
+
+def markdown_below(topic: Path) -> list[tuple[str, str]]:
+    """``(modification date, text)`` of the .md files in the subdirectories of an analysis topic.
+
+    A comparison often gets its own directory with a README (analysis/<topic>/<comparison>/README.md);
+    those count as records too. ``out/`` right under the topic is read by records_in already.
+    """
+    found: list[tuple[str, str]] = []
+    stack = [(topic, 0)]
+    while stack:
+        directory, depth = stack.pop()
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    if depth < REPORT_DEPTH - 1 and entry.name not in SKIP_DIRS and not entry.name.startswith("."):
+                        stack.append((Path(entry.path), depth + 1))
+                elif depth >= 1 and entry.name.endswith(".md") and not (depth == 1 and directory.name == "out"):
+                    info = entry.stat()
+                    if info.st_size <= RECORD_LIMIT:
+                        day = datetime.fromtimestamp(info.st_mtime).astimezone().date().isoformat()
+                        found.append((day, Path(entry.path).read_text(encoding="utf-8", errors="replace")))
+            except OSError:
+                continue
+    return found
 
 
 def near_records(member: Path, run: Path) -> list[tuple[str, str]]:

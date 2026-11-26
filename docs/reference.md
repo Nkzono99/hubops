@@ -96,7 +96,8 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 ## 定期実行の agent（`./hub auto`）
 
-完了した run の解析と、明らかに必要な追加計算（継続・小さい派生）の投入を、決まった間隔で agent に任せます。
+完了した run のうち誰も記録していないものの解析と、明らかに必要な追加計算（継続・小さい派生）、人が承認した分岐の投入を、
+決まった間隔で agent に任せます。対話の session が先に記録した run には手を出さない、取りこぼしを拾う役です。
 
 1 回分（tick）の流れ:
 
@@ -107,18 +108,33 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 2. **判断（agent）**: project ごとに run を予約（`auto/claims/`、期限付き）し、`codex exec` を project で起動します。
    sandbox は workspace-write で、書けるのは project と `auto/` だけです。指示は `templates/auto_tick.md`
    （`auto/ticks/ID/PROJECT.prompt.md` に実際の文面が残ります）。
-3. **投入（gate）**: agent は `hub auto submit RUN --kind continue|derive` で投入し、script が予算、継続の条件、重複、
-   hold、show_my_time の残りを調べてから `runo submit` します。通らないものは `hub auto propose` で提案になり、
+3. **投入（gate）**: agent は `hub auto submit RUN --kind continue|derive|branch` で投入し、script が予算、継続の条件、重複、
+   hold、claim、show_my_time の残りを調べてから `runo submit` します。`branch` は、人が run の note か why に
+   `分岐（承認 YYYY-MM-DD、上限 N core-h）: …`（英語なら `branch (approved YYYY-MM-DD, cap N core-h): …`）と書いた分岐で、
+   上限（cores × walltime の合計。同じ承認で auto が前に投入した分も数える）と週の枠の中なら通ります。人が作って
+   created のまま置いた run も、その承認を持つか、承認のある run（`--branch-of`）が名指ししていれば投入できます。通らないものは `hub auto propose` で提案になり、
    人が `./hub auto approve N` で投入します。tick の間は `auto/bin/sbatch`・`tssrun` が PATH の先頭にあり、
    解析 job の枠（`[analysis]`）を超える直接の投入を拒否します。
 4. **後処理（script）**: 予約を外し、agent の最後のメッセージと台帳の出来事を `auto/reports/YYYY-MM.md` に追記します。
+   tick の要約（同期できた project、hold、agent に渡した run、見送った run の理由別の数）は台帳と `loop.log` の終了行に残ります。
+
+人の側の予約と hold:
+
+- `./hub auto claim PROJECT/RUN --why TEXT [--hours H]` は、この session で自分が記録する run だけに使います。
+  予約は run が終わってから H 時間（既定 `claim_after_end_hours` = 12）で切れ、最長 `claim_max_days`（7 日）です。
+  予約した session（claude・codex の process）がこの node で終わっていれば、run が終わった時点で切れます。
+  予約と期限切れは台帳に残ります。auto に解析を誤られそうな run は、予約ではなく why か note に解析の手順を書きます。
+- `./hub auto hold TARGET --why TEXT --submits-only` は投入だけを止めます（解析と記録は続く）。`--submits-only` が無ければ
+  auto はその project・run に触りません。
+- `./hub auto usage [--days N]` は、tick・agent・投入・質問・予約の数と、その間に終わった run を誰が記録したか
+  （auto、対話の session、まだ誰も）を project ごとに出します。
 
 | file（`auto/` の下） | 中身 |
 |---|---|
 | `config.toml` | 間隔、予算、解析 job の枠、継続とみなす key、対象の project（`enable`・`disable` が書き換える） |
 | `control.json` | 人の指示（run・paused・stopped、`now`、`kick`）。ループは `POLL`（10 秒）ごとに読む |
 | `heartbeat.json` | ループの host・pid・状態。`status` はこれと `loop.lock` の flock から生死を判断する |
-| `ledger.jsonl` | 投入（planned → submit / submit-failed）、解析 job、提案、defer、release、取り消し |
+| `ledger.jsonl` | 投入（planned → submit / submit-failed）、解析 job、提案、defer、release、取り消し、tick と agent の要約、人の claim・hold とその期限切れ |
 | `claims/`、`holds.json`、`proposals/` | 予約（期限付き）、触らせない対象、提案 |
 | `reports/`、`ticks/`、`loop.log` | tick ごとの報告、tick の作業 file（`keep_tick_days` 日で消える）、ループのログ |
 

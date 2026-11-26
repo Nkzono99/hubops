@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 import os
 import subprocess
@@ -58,19 +59,21 @@ class AutoTest(unittest.TestCase):
 
     def add_run(self, rid: str, status: str = "created", parent: str = "", by: str = "hub-auto",
                 params: dict | None = None, job: dict | None = None, attempts: list | None = None,
-                input_hash: str = "", adapter: str = "beach") -> dict:
+                input_hash: str = "", adapter: str = "beach", why: str = "", notes: list | None = None) -> dict:
         run_dir = f"runs/{rid}"
         job = {"partition": "gr20001a", "walltime": "1:00:00", "processes": 8, "threads": 14, "cores": 14,
                **(job or {})}
         if attempts:
             job["attempts"] = attempts
         data = {
-            "run": {"id": rid, "status": status, "why": f"why {rid}"},
+            "run": {"id": rid, "status": status, "why": why or f"why {rid}"},
             "origin": {"parent_run": parent, "created_by": by},
             "simulator": {"adapter": adapter},
             "job": job,
             "params": params or {"run.batch_count": 100},
         }
+        if notes:
+            data["notes"] = notes
         (self.project / run_dir).mkdir(parents=True)
         (self.project / run_dir / "manifest.toml").write_text(
             "".join(f"{k} = {inline(v)}\n" for k, v in data.items()), encoding="utf-8")
@@ -476,6 +479,193 @@ class AutoTest(unittest.TestCase):
         self.assertEqual(loop.wait(timeout=30), 0)
         self.assertEqual(self.auto.heartbeat()["state"], "stopped")
         self.assertFalse(self.auto.loop_alive())
+
+    # ------------------------------------------------------------ branches, claims, holds, usage
+
+    def approval(self, text: str = "上限 段2 100 core-h・段3 150 core-h", day: str = "") -> str:
+        return f"分岐（承認 {day or self.auto.now().strftime('%Y-%m-%d')}、{text}）: 合格なら R2 と R3 を投入する"
+
+    def test_a_branch_the_person_approved_goes_within_its_cap(self) -> None:
+        self.add_run("P", status="completed", by="human", attempts=self.finished(10),
+                     notes=[{"at": "2026-01-01T00:00:00+09:00", "by": "agent", "text": self.approval()}])
+        self.add_run("R1")                  # auto made it: 112 core-h
+        self.add_run("R2", by="agent")      # a person made it; the approval names it
+        self.add_run("R4", by="agent")      # a person made it; nothing names it
+        plans, problems = self.auto.gate(self.config, "demo", self.project, ["R1"], "branch", branch_of="P")
+        self.assertEqual(problems, [])
+        self.assertIn("cap 250 core-h", plans[0]["approval"])
+        plans, problems = self.auto.gate(self.config, "demo", self.project, ["R1", "R2"], "branch", branch_of="P")
+        self.assertEqual(problems, [])  # 2 × 112 = 224 of 250
+        _, problems = self.auto.gate(self.config, "demo", self.project, ["R4"], "branch", branch_of="P")
+        self.assertTrue(any("created by agent" in p for p in problems), problems)
+        # what went before under the same approval counts against the cap
+        self.auto.ledger_add(event="submit", kind="branch", project="demo", run="X", reserved_core_h=200,
+                             approval_key=plans[0]["approval_key"])
+        _, problems = self.auto.gate(self.config, "demo", self.project, ["R1"], "branch", branch_of="P")
+        self.assertTrue(any("312" in p and "approved cap 250" in p for p in problems), problems)
+
+    def test_a_branch_counts_what_was_sent_under_it_and_ignores_words_from_the_tick(self) -> None:
+        day = self.auto.now().strftime("%Y-%m-%d")
+        old = self.auto.stamp(self.auto.now() - timedelta(hours=5))
+        self.add_run("R20990101-0001", status="completed", by="human", attempts=self.finished(10),
+                     notes=[{"at": old, "by": "agent", "text": self.approval("上限 200 core-h")}])
+        self.add_run("R1")
+        # the session already sent a run under it (its why names the run with the approval)
+        sent = self.add_run("S", status="running", by="agent", why="R20990101-0001 が合格したので段2")
+        manifest = self.project / sent["run_dir"] / "manifest.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+            '"status" = "running"', f'"status" = "running", "created_at" = "{day}T00:00:00+09:00"'), encoding="utf-8")
+        _, problems = self.auto.gate(self.config, "demo", self.project, ["R1"], "branch", branch_of="R20990101-0001")
+        self.assertTrue(any("224" in p and "S" in p for p in problems), problems)
+        # an approval written after the tick began is the tick's own word
+        self.runs.pop(-1)
+        tick = f"T{self.auto.now() - timedelta(hours=1):%Y%m%d-%H%M%S}"
+        _, problems = self.auto.gate(self.config, "demo", self.project, ["R1"], "branch", holder=tick,
+                                     branch_of="R20990101-0001")
+        self.assertEqual(problems, [])
+        later = f"T{self.auto.now() - timedelta(hours=6):%Y%m%d-%H%M%S}"
+        _, problems = self.auto.gate(self.config, "demo", self.project, ["R1"], "branch", holder=later,
+                                     branch_of="R20990101-0001")
+        self.assertTrue(any("no approved branch" in p for p in problems), problems)
+
+    def test_a_branch_needs_a_persons_approval_and_branch_on(self) -> None:
+        self.add_run("P", status="completed", by="human", attempts=self.finished(10),
+                     notes=[{"at": "x", "by": "hub-auto", "text": self.approval()}])  # auto's own words
+        self.add_run("R1")
+        _, problems = self.auto.gate(self.config, "demo", self.project, ["R1"], "branch", branch_of="P")
+        self.assertTrue(any("no approved branch" in p for p in problems), problems)
+        # the approval may sit in the why of a run a person made and left created
+        self.add_run("R2", by="agent", why=f"段3（{self.approval('上限 500 core-h')}）")
+        plans, problems = self.auto.gate(self.config, "demo", self.project, ["R2"], "branch")
+        self.assertEqual(problems, [])
+        self.assertEqual(plans[0]["branch_of"], "R2")
+        # runs that carry the same approval in their why share its cap
+        self.auto.ledger_add(event="submit", kind="branch", project="demo", run="R2", reserved_core_h=400,
+                             approval_key=plans[0]["approval_key"])
+        self.add_run("R3", by="agent", why=f"段3（{self.approval('上限 500 core-h')}）")
+        _, problems = self.auto.gate(self.config, "demo", self.project, ["R3"], "branch")
+        self.assertTrue(any("512" in p and "approved cap 500" in p for p in problems), problems)
+        self.auto.set_project_table("demo", {"analyze": True, "continue": False, "derive": False})
+        config = self.auto.load_config()
+        self.assertFalse(self.auto.project_settings(config, "demo")["branch"])
+        _, problems = self.auto.gate(config, "demo", self.project, ["R2"], "branch")
+        self.assertTrue(any("branch is off" in p for p in problems), problems)
+
+    def test_a_submits_only_hold_lets_auto_analyse_but_not_submit(self) -> None:
+        self.write_log()
+        self.add_run("done", status="completed", attempts=self.finished(30))
+        self.add_run("R1")
+        self.auto.write_json(self.auto.AUTO / "holds.json", {"demo": {"why": "old inputs", "scope": "submits"}})
+        self.assertEqual(self.auto.held("demo"), "")
+        work = self.auto.worklist(self.config, "demo", self.project, self.runs, [], "T1")
+        self.assertEqual([r["id"] for r in work["runs"]], ["done"])
+        self.assertIn("old inputs", work["submit_hold"])
+        self.assertIn("投入は hold 中", self.auto.build_prompt(self.config, work, "T1"))
+        _, problems = self.auto.gate(self.config, "demo", self.project, ["R1"], "derive")
+        self.assertTrue(any("submissions on hold (old inputs)" in p for p in problems), problems)
+
+    def test_a_persons_claim_ends_after_the_run_finishes_or_with_its_session(self) -> None:
+        holder = "me@node"
+        self.auto.claim("demo", "R1", holder, 12, "writing it up", after_end=True)
+        self.assertIn("writing it up", self.auto.claimed_by_other("demo", "R1", "T1"))  # still running
+        ended = self.auto.now() - timedelta(hours=1)
+        self.assertIn("claimed by me@node", self.auto.claimed_by_other("demo", "R1", "T1", ended))
+        # a claim made long before the run ended lasts 12 h from the end, not from the claim
+        data = self.auto.read_json(self.auto.claim_file("demo", "R1"), {})
+        data["at"] = self.auto.stamp(self.auto.now() - timedelta(days=3))
+        self.auto.write_json(self.auto.claim_file("demo", "R1"), data)
+        self.assertEqual(self.auto.claimed_by_other("demo", "R1", "T1", self.auto.now() - timedelta(hours=13)), "")
+        self.assertFalse(self.auto.claim_file("demo", "R1").exists())
+        self.assertEqual([e["event"] for e in self.auto.ledger()], ["claim-ended"])
+        # the session that claimed it has ended (this node can tell): the claim ends with the run
+        gone = {"host": self.auto.HOST, "pid": 999999999, "agent": "claude", "start": "1"}
+        self.auto.claim("demo", "R2", holder, 12, "mine", after_end=True, session=gone)
+        self.assertIn("claimed", self.auto.claimed_by_other("demo", "R2", "T1"))
+        self.assertEqual(self.auto.claimed_by_other("demo", "R2", "T1", ended), "")
+
+    def test_claim_and_hold_need_a_reason_and_leave_a_ledger_line(self) -> None:
+        quiet = open(os.devnull, "w")
+        self.addCleanup(quiet.close)
+        with unittest.mock.patch("sys.stdout", quiet), unittest.mock.patch("sys.stderr", quiet):
+            self.assertEqual(self.auto.main(["claim", "demo/R1"]), 2)
+            self.assertEqual(self.auto.main(["hold", "demo"]), 2)
+            self.assertEqual(self.auto.main(["claim", "demo/R1", "--why", "analysing now", "--hours", "6"]), 0)
+            self.assertEqual(self.auto.main(["hold", "demo", "--why", "old inputs", "--submits-only"]), 0)
+        events = self.auto.ledger()
+        self.assertEqual([e["event"] for e in events], ["claim", "hold"])
+        self.assertEqual((events[0]["after_end_hours"], events[1]["scope"]), (6, "submits"))
+        self.assertEqual(self.auto.holds()["demo"]["scope"], "submits")
+
+    def test_the_worklist_names_why_runs_are_left_and_what_waits_on_a_result(self) -> None:
+        self.write_log()
+        self.add_run("fresh", status="completed", attempts=self.finished(1))
+        self.add_run("check", status="completed", attempts=self.finished(30), by="agent",
+                     notes=[{"at": "2026-01-01T00:00:00+09:00", "by": "agent", "text": self.approval()}])
+        self.add_run("next", by="agent", why=f"check の結果を見てから（{self.approval('上限 900 core-h')}）。R1-placeholder")
+        self.auto.write_json(self.auto.AUTO / "holds.json", {})
+        # the waiting run names check by its id
+        data = (self.project / "runs/next/manifest.toml").read_text(encoding="utf-8")
+        (self.project / "runs/next/manifest.toml").write_text(data.replace("R1-placeholder", "R20990101-0001"),
+                                                              encoding="utf-8")
+        self.runs[1]["id"] = "R20990101-0001"
+        work = self.auto.worklist(self.config, "demo", self.project, self.runs, [], "T1")
+        self.assertEqual({s["id"]: s["kind"] for s in work["skipped"]}, {"fresh": "quiet"})
+        item = work["runs"][0]
+        self.assertEqual(item["approved_branches"][0]["cap"], 250)
+        self.assertEqual([w["id"] for w in item["created_runs_waiting_on_it"]], ["next"])
+        self.assertEqual(item["created_runs_waiting_on_it"][0]["approved_branches"][0]["cap"], 900)
+
+    def test_a_tick_records_its_summary_and_a_held_project_makes_no_report(self) -> None:
+        self.write_log()
+        self.auto.write_json(self.auto.AUTO / "holds.json", {"demo": {"why": "mine"}})
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertNotIn("report", result)
+        self.assertEqual(result["summary"]["held"], ["demo"])
+        tick = [e for e in self.auto.ledger() if e["event"] == "tick"]
+        self.assertEqual((len(tick), tick[0]["held"], tick[0]["agents"]), (1, ["demo"], 0))
+        self.assertIn("held: demo", self.auto.describe_summary(result["summary"]))
+        self.auto.write_json(self.auto.AUTO / "holds.json", {})
+        self.add_run("ready", status="completed", attempts=self.finished(30))
+        self.add_run("fresh", status="completed", attempts=self.finished(1))
+        self.configure_fake_agent(sleep=0)
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertEqual(result["summary"]["left"], {"quiet": 1})
+        self.assertIn("1 runs for agents (left: quiet 1)", self.auto.describe_summary(result["summary"]))
+        agent = [e for e in self.auto.ledger() if e["event"] == "agent"]
+        self.assertEqual((agent[0]["project"], agent[0]["exit"]), ("demo", 0))
+
+    def test_usage_counts_what_auto_did_and_who_wrote_up_the_runs(self) -> None:
+        self.write_log()
+        self.add_run("ready", status="completed", attempts=self.finished(30))
+        self.add_run("mine", status="completed", attempts=self.finished(30))
+        (self.project / "LOG.md").write_text(
+            f"# Log\n\n## 2026-01-01 — start\n\n## {self.auto.now():%Y-%m-%d} — result\n\nmine は定常。\n", encoding="utf-8")
+        self.runs[1]["id"] = "R20990101-0002"
+        log = (self.project / "LOG.md").read_text(encoding="utf-8").replace("mine は", "R20990101-0002 は")
+        (self.project / "LOG.md").write_text(log, encoding="utf-8")
+        self.configure_fake_agent(sleep=0)
+        self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.auto.ledger_add(event="submit", kind="analysis", project="demo", reserved_core_h=2.5)
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):
+            self.assertEqual(self.auto.main(["usage", "--days", "3"]), 0)
+        text = out.getvalue()
+        self.assertIn("ticks: 1 (ok 1); an agent ran in 1, 100%", text)
+        self.assertIn("runs handed to them: 1", text)
+        self.assertIn("analysis 1 (2 core-h)", text)
+        self.assertIn("auto wrote up 1 of the 2 runs", text)
+        self.assertIn("people 1", text)
+
+    def test_an_older_member_note_is_brought_up_to_date(self) -> None:
+        agents = self.project / "AGENTS.md"
+        agents.write_text("# p\n\n## runops hub\n\n- rule\n- hub auto may visit this project on a schedule: old\n"
+                          "  text that\n  goes on\n- next rule\n", encoding="utf-8")
+        self.assertTrue(self.auto.add_member_note(self.project))
+        text = agents.read_text(encoding="utf-8")
+        self.assertNotIn("old\n", text)
+        self.assertIn("Do not claim runs when you create them", text)
+        self.assertTrue(text.endswith("- next rule\n"))
+        self.assertFalse(self.auto.add_member_note(self.project))
 
 
 if __name__ == "__main__":
