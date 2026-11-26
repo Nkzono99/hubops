@@ -42,6 +42,7 @@ packages = ["src/runops_hub"]
 "templates/member_section.md" = "runops_hub/_runtime/templates/member_section.md"
 "templates/auto_config.toml" = "runops_hub/_runtime/templates/auto_config.toml"
 "templates/auto_tick.md" = "runops_hub/_runtime/templates/auto_tick.md"
+"templates/auto_research.md" = "runops_hub/_runtime/templates/auto_research.md"
 "LICENSE" = "runops_hub/_runtime/LICENSE"
 
 [tool.hatch.build.targets.sdist]

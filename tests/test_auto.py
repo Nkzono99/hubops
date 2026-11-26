@@ -38,10 +38,15 @@ FAKE_AGENT = textwrap.dedent("""\
     with open(last, "w") as f:
         f.write("- 解析: fake agent was here\\n")
     time.sleep(float(os.environ.get("FAKE_AGENT_SLEEP", "0")))
+    if os.environ.get("FAKE_AGENT_TOUCH"):
+        with open(os.environ["FAKE_AGENT_TOUCH"], "a") as f:
+            f.write("changed by the agent\\n")
 """)
 
 
-class AutoTest(unittest.TestCase):
+class AutoBase(unittest.TestCase):
+    """A hub with one member project, demo, and runs written as manifests (no tests here)."""
+
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -59,7 +64,8 @@ class AutoTest(unittest.TestCase):
 
     def add_run(self, rid: str, status: str = "created", parent: str = "", by: str = "hub-auto",
                 params: dict | None = None, job: dict | None = None, attempts: list | None = None,
-                input_hash: str = "", adapter: str = "beach", why: str = "", notes: list | None = None) -> dict:
+                input_hash: str = "", adapter: str = "beach", why: str = "", notes: list | None = None,
+                tags: list | None = None) -> dict:
         run_dir = f"runs/{rid}"
         job = {"partition": "gr20001a", "walltime": "1:00:00", "processes": 8, "threads": 14, "cores": 14,
                **(job or {})}
@@ -78,7 +84,7 @@ class AutoTest(unittest.TestCase):
         (self.project / run_dir / "manifest.toml").write_text(
             "".join(f"{k} = {inline(v)}\n" for k, v in data.items()), encoding="utf-8")
         entry = {"id": rid, "status": status, "run_dir": run_dir, "parent_run": parent,
-                 "input_hash": input_hash or f"sha256:{rid}", "label": rid}
+                 "input_hash": input_hash or f"sha256:{rid}", "label": rid, "tags": tags or []}
         self.runs.append(entry)
         return entry
 
@@ -88,6 +94,18 @@ class AutoTest(unittest.TestCase):
         return [{"job_id": job_id, "started_at": self.auto.stamp(start), "finished_at": self.auto.stamp(end),
                  "slurm_state": "COMPLETED"}]
 
+    def write_log(self) -> None:
+        (self.project / "LOG.md").write_text("# Log\n\n## 2026-01-01 — start\n", encoding="utf-8")
+
+    def configure_fake_agent(self, sleep: float) -> None:
+        agent = Path(self.hub.parent) / "fake_agent.py"
+        agent.write_text(FAKE_AGENT, encoding="utf-8")
+        os.environ["FAKE_AGENT_SLEEP"] = str(sleep)
+        self.addCleanup(os.environ.pop, "FAKE_AGENT_SLEEP", None)
+        self.config["auto"]["runner"] = [sys.executable, str(agent)]
+
+
+class AutoTest(AutoBase):
     # ------------------------------------------------------------ core-hours and continuations
 
     def test_core_hours_follow_the_rsc_layout(self) -> None:
@@ -360,9 +378,6 @@ class AutoTest(unittest.TestCase):
 
     # ------------------------------------------------------------ worklist and tick
 
-    def write_log(self) -> None:
-        (self.project / "LOG.md").write_text("# Log\n\n## 2026-01-01 — start\n", encoding="utf-8")
-
     def test_the_worklist_waits_out_quiet_hours_and_skips_what_it_must_leave(self) -> None:
         self.write_log()
         self.add_run("fresh", status="completed", attempts=self.finished(1))
@@ -410,13 +425,6 @@ class AutoTest(unittest.TestCase):
         notes = self.auto.cancel_duplicates(self.config, "demo", self.project, self.runs, events)
         self.assertEqual(calls[0][:2], ("cancel", "A"))
         self.assertIn("another continuation of P", notes[0])
-
-    def configure_fake_agent(self, sleep: float) -> None:
-        agent = Path(self.hub.parent) / "fake_agent.py"
-        agent.write_text(FAKE_AGENT, encoding="utf-8")
-        os.environ["FAKE_AGENT_SLEEP"] = str(sleep)
-        self.addCleanup(os.environ.pop, "FAKE_AGENT_SLEEP", None)
-        self.config["auto"]["runner"] = [sys.executable, str(agent)]
 
     def test_an_agent_is_stopped_at_its_time_limit_or_on_pause_now(self) -> None:
         self.configure_fake_agent(sleep=30)
@@ -668,9 +676,6 @@ class AutoTest(unittest.TestCase):
         self.assertFalse(self.auto.add_member_note(self.project))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class AutoCommitTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -716,3 +721,348 @@ class AutoCommitTest(unittest.TestCase):
         self.assertEqual(self.auto.commit_agent_changes(plain, "T1", None), "")
         before = self.auto.git_changes(self.project)
         self.assertEqual(self.auto.commit_agent_changes(self.project, "T1", before), "")
+
+
+class ResearchTest(AutoBase):
+    """hub auto's research mode: the charter's table, the research gate, the triggers and the guards."""
+
+    TICK = "T20261127-010101"
+    BASE = "R20261120-0001"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.auto.set_project_table("demo", {"mode": "research", "analyze": True, "continue": True,
+                                             "derive": True, "branch": True})
+        self.base_config = (self.auto.AUTO / "config.toml").read_text(encoding="utf-8")
+        today = self.auto.now().date()
+        self.research(start=(today - timedelta(days=2)).isoformat(), end=(today + timedelta(days=20)).isoformat())
+        self.base_params = {"species": [{"wp": 2.0, "temperature_ev": 10.0}], "geometry": {"radius_um": 50},
+                            "jobcon": {"nstep": 1000}, "memo": {"note": "base"}}
+        self.add_run(self.BASE, status="completed", by="human", adapter="emses", params=self.base_params,
+                     attempts=self.finished(30))
+        (self.project / "LOG.md").write_text(f"# Log\n\n## {self.auto.now():%Y-%m-%d} — base run {self.BASE}\n",
+                                             encoding="utf-8")
+
+    def research(self, **changes) -> None:
+        table = {"base_run": self.BASE, "partitions": ["gr20001a"], "autonomy": 0.3, "week_core_h": 1000,
+                 "term_core_h": 3000, "per_run_core_h": 400, "per_tick_core_h": 0, "smoke_core_h": 20,
+                 "max_cores": 0, "plan_min_hours": 6, "weekly": "Mon 09:00", "agent_minutes_per_day": 240,
+                 **getattr(self, "table", {}), **changes}
+        self.table = table
+        fixed = table.pop("fixed", {"species.0.temperature_ev": 10.0})
+        ranges = table.pop("ranges", {"geometry.radius_um": [10, 200]})
+        body = "".join(f"{k} = {inline(v)}\n" for k, v in table.items())
+        text = (self.base_config.rstrip("\n") + "\n\n[research.demo]\n" + body
+                + "\n[research.demo.fixed]\n" + "".join(f'"{k}" = {inline(v)}\n' for k, v in fixed.items())
+                + "\n[research.demo.ranges]\n" + "".join(f'"{k}" = {inline(v)}\n' for k, v in ranges.items()))
+        table["fixed"], table["ranges"] = fixed, ranges
+        (self.auto.AUTO / "config.toml").write_text(text, encoding="utf-8")
+        self.config = self.auto.load_config()
+
+    def params(self, **changes) -> dict:
+        params = copy.deepcopy(self.base_params)
+        for key, value in changes.items():
+            node = params
+            parts = key.split(".")
+            for part in parts[:-1]:
+                node = node[int(part)] if isinstance(node, list) else node[part]
+            node[parts[-1]] = value
+        return params
+
+    def own(self, rid: str, why: str = "[research T] Q1。予想: 1〜2。判定: 1 を超えれば次。", core_h: float = 10,
+            **changes) -> dict:
+        return self.add_run(rid, adapter="emses", why=why, params=self.params(**changes),
+                            job={"processes": 1, "cores": 10, "threads": 10,
+                                 "walltime": f"{int(core_h // 10)}:{int(core_h % 10 * 6):02d}:00"},
+                            tags=changes.pop("tags", None) if "tags" in changes else None)
+
+    def problems(self, rids: list[str], kind: str = "research", smoke: str = "", holder: str = "") -> list[str]:
+        return self.auto.gate(self.config, "demo", self.project, rids, kind, holder=holder, smoke=smoke)[1]
+
+    # ------------------------------------------------------------ the table
+
+    def test_a_research_table_is_checked_before_anything_uses_it(self) -> None:
+        rs = self.auto.research_settings(self.config, "demo")
+        self.assertEqual(rs["autonomy"], 0.3)
+        self.assertEqual(rs["end_at"] - rs["start_at"], timedelta(days=23))
+        self.assertEqual(rs["weekly_at"], (0, 9, 0))
+        self.config["research"]["demo"].update(autonomy=2, weekly="Funday 9:00", partitions=[])
+        self.config["research"]["demo"]["ranges"] = {"geometry.radius_um": [200, 10]}
+        with self.assertRaises(self.auto.AutoError) as caught:
+            self.auto.research_settings(self.config, "demo")
+        for word in ("autonomy", "weekly", "partitions is required", "low end is above"):
+            self.assertIn(word, str(caught.exception))
+        del self.config["research"]["demo"]
+        with self.assertRaisesRegex(self.auto.AutoError, r"no \[research.demo\] table"):
+            self.auto.research_settings(self.config, "demo")
+        self.config["projects"]["demo"]["mode"] = "wild"
+        with self.assertRaisesRegex(self.auto.AutoError, "mode = 'wild'"):
+            self.auto.research_settings(self.config, "demo")
+        self.config["projects"]["demo"].pop("mode")
+        self.assertIsNone(self.auto.research_settings(self.config, "demo"))
+
+    def test_a_broken_table_skips_the_project_and_refuses_its_submits(self) -> None:
+        (self.auto.AUTO / "config.toml").write_text(self.base_config, encoding="utf-8")  # mode, but no table
+        self.config = self.auto.load_config()
+        self.own("R1")
+        self.assertTrue(any("no [research.demo] table" in p for p in self.problems(["R1"])))
+        result = self.auto.run_tick(self.config, sync=False, agents=False, say=lambda _: None)
+        self.assertEqual(result["agents"], 0)
+        self.assertIn("skipped until the table is fixed", Path(result["report"]).read_text(encoding="utf-8"))
+
+    # ------------------------------------------------------------ the research gate
+
+    def test_the_gate_holds_runs_to_the_charter(self) -> None:
+        self.own("R1", **{"geometry.radius_um": 120, "jobcon.nstep": 5000, "memo.note": "r120"})
+        self.assertEqual(self.problems(["R1"]), [])
+        self.own("R2", **{"species.0.temperature_ev": 0.1})
+        self.assertTrue(any("fixes species.0.temperature_ev = 10.0; the run has 0.1" in p for p in self.problems(["R2"])))
+        self.own("R3", **{"geometry.radius_um": 500})
+        self.assertTrue(any("outside the charter's range [10, 200]" in p for p in self.problems(["R3"])))
+        self.own("R4", **{"species.0.wp": 3.0})
+        self.assertTrue(any("outside [research.demo.ranges]: species.0.wp" in p for p in self.problems(["R4"])))
+        self.own("R5", why="[research T] Q1 の続き")
+        problems = self.problems(["R5"])
+        self.assertTrue(any("「予想」" in p for p in problems) and any("「判定」" in p for p in problems), problems)
+        self.own("R6", why="予想: 1。判定: 次")
+        self.assertTrue(any("names no question" in p for p in self.problems(["R6"])))
+        self.add_run("H1", by="human", adapter="emses", params=self.params(), why="Q1 予想 判定")
+        self.assertTrue(any("created by human" in p for p in self.problems(["H1"])))
+
+    def test_only_smoke_runs_go_before_the_base_run_is_set(self) -> None:
+        self.research(base_run="")
+        self.add_run("S1", adapter="emses", params=self.params(**{"species.0.wp": 9.0}), tags=["smoke"],
+                     why="[research T] smoke Q1。確かめる: 底面からの供給がゼロ",
+                     job={"processes": 1, "cores": 10, "threads": 10, "walltime": "1:00:00"})
+        self.assertEqual(self.problems(["S1"], kind="smoke"), [])
+        self.own("R1")
+        self.assertTrue(any("base_run is not set" in p for p in self.problems(["R1"])))
+
+    def test_a_smoke_is_small_tagged_and_says_what_it_checks(self) -> None:
+        self.add_run("S1", adapter="emses", params=self.params(), why="[research T] smoke Q1",
+                     job={"processes": 1, "cores": 10, "threads": 10, "walltime": "3:00:00"})
+        problems = self.problems(["S1"], kind="smoke")
+        for word in ("over smoke_core_h 20", "tag smoke", "「確かめる」"):
+            self.assertTrue(any(word in p for p in problems), (word, problems))
+
+    def test_a_run_larger_than_a_smoke_needs_a_smoke_that_passed(self) -> None:
+        self.own("R1", core_h=200)
+        self.assertTrue(any("name the smoke run that passed" in p for p in self.problems(["R1"])))
+        self.add_run("S1", status="completed", adapter="emses", params=self.params(), tags=["smoke"],
+                     attempts=self.finished(2))
+        problems = self.problems(["R1"], smoke="S1")
+        self.assertTrue(any("no hub-auto note 「smoke 合格" in p for p in problems), problems)
+        self.runs.pop()
+        self.add_run("S2", status="completed", adapter="emses", params=self.params(), tags=["smoke"],
+                     attempts=self.finished(2),
+                     notes=[{"at": self.auto.stamp(), "by": "hub-auto", "text": "[research T1] smoke 合格: 底面供給 0"}])
+        self.assertEqual(self.problems(["R1"], smoke="S2"), [])
+        self.own("R9", core_h=500)
+        self.assertTrue(any("over per_run_core_h 400" in p for p in self.problems(["R9"], smoke="S2")))
+
+    def test_the_autonomous_share_and_the_project_limits_follow_autonomy(self) -> None:
+        self.research(smoke_core_h=200)
+        self.own("R1", core_h=100)
+        at = self.auto.stamp()
+        self.auto.ledger_add(event="submit", project="demo", run="X1", kind="research", reserved_core_h=250,
+                             cores=10, partition="gr20001a", at=at)
+        self.assertTrue(any("autonomous share of the week would reach 350 of 300" in p for p in self.problems(["R1"])))
+        self.research(autonomy=0.5)
+        self.assertEqual(self.problems(["R1"]), [])
+        self.auto.ledger_add(event="submit", project="demo", run="X2", kind="approved", reserved_core_h=700,
+                             cores=10, partition="gr20001a", at=at)
+        problems = self.problems(["R1"])
+        self.assertEqual([p for p in problems if "autonomous" in p], [])  # approved proposals are outside the share
+        self.assertTrue(any("project's week would reach 1,050 of 1,000" in p for p in problems), problems)
+        self.research(autonomy=1.0, week_core_h=5000, per_tick_core_h=120)
+        self.auto.ledger_add(event="submit", project="demo", run="X3", kind="smoke", reserved_core_h=50,
+                             cores=10, partition="gr20001a", tick=self.TICK, at=at)
+        self.assertTrue(any("this tick would submit 150 of per_tick_core_h 120" in p
+                            for p in self.problems(["R1"], holder=self.TICK)))
+        self.assertTrue(any("research partitions" in p for p in self.problems(["R1"])) is False)
+
+    def test_the_term_and_the_partitions_bound_the_submits(self) -> None:
+        today = self.auto.now().date()
+        self.research(start=(today + timedelta(days=1)).isoformat(), end=(today + timedelta(days=9)).isoformat())
+        self.own("R1")
+        self.assertTrue(any("starts on" in p for p in self.problems(["R1"])))
+        self.research(start=(today - timedelta(days=9)).isoformat(), end=(today - timedelta(days=1)).isoformat())
+        self.assertTrue(any("ended on" in p for p in self.problems(["R1"])))
+        self.research(end=(today + timedelta(days=9)).isoformat(), partitions=["gr10451a"])
+        self.assertTrue(any("not in the research partitions" in p for p in self.problems(["R1"])))
+
+    def test_research_kinds_belong_to_research_projects(self) -> None:
+        self.config["projects"]["demo"].pop("mode")
+        self.own("R1")
+        self.assertTrue(any("for research-mode projects" in p for p in self.problems(["R1"])))
+
+    def test_the_gate_refuses_once_the_config_or_charter_changed_under_the_agent(self) -> None:
+        self.own("R1")
+        os.environ["HUB_AUTO_CONFIG_SHA"] = "0" * 64
+        self.addCleanup(os.environ.pop, "HUB_AUTO_CONFIG_SHA", None)
+        self.assertTrue(any("auto/config.toml changed since this agent started" in p for p in self.problems(["R1"])))
+
+    # ------------------------------------------------------------ why the agent wakes
+
+    def work(self) -> dict:
+        rs = self.auto.research_settings(self.config, "demo")
+        return self.auto.worklist(self.config, "demo", self.project, self.runs, self.auto.ledger(), "T1", research=rs)
+
+    def kinds(self) -> list[str]:
+        return [t["kind"] for t in self.work()["research"]["triggers"]]
+
+    def remember(self, minutes: float = 5) -> None:
+        self.auto.after_research_agent("demo", self.project, dict(self.work(), tick="T1"), minutes, self.auto.now())
+
+    def test_the_agent_plans_when_nothing_of_its_own_runs_and_then_waits(self) -> None:
+        self.assertEqual(self.kinds(), ["plan"])
+        self.remember()
+        self.assertEqual(self.kinds(), [])
+        self.research(autonomy=0.0)
+        state = self.auto.research_state("demo")
+        state["plan_at"] = self.auto.stamp(self.auto.now() - timedelta(hours=7))
+        self.auto.save_research_state("demo", state)
+        self.assertEqual(self.kinds(), [])  # no autonomous share left
+        self.research(autonomy=0.3)
+        self.add_run("A1", status="running", adapter="emses", params=self.params())
+        self.assertEqual(self.kinds(), [])  # its own run waits; PLAN.md has no queue
+        (self.project / "research").mkdir()
+        (self.project / "research" / "PLAN.md").write_text(
+            "# 計画\n\n## 次の実験\n\n| # | 問い |\n|---|---|\n| 1 | Q2 |\n\n## 今週の配分\n", encoding="utf-8")
+        self.assertEqual(self.kinds(), ["plan"])
+
+    def test_finished_runs_go_to_the_agent_at_once(self) -> None:
+        self.add_run("A1", status="completed", adapter="emses", params=self.params(), attempts=self.finished(0.1))
+        work = self.work()
+        self.assertEqual([r["id"] for r in work["runs"]], ["A1"])
+        self.assertIn("completed", [t["kind"] for t in work["research"]["triggers"]])
+
+    def test_the_weekly_review_the_inbox_and_the_end_of_the_term(self) -> None:
+        at = self.auto.now()
+        self.research(weekly=f"{self.auto.WEEKDAYS[at.weekday()].title()} 00:00")
+        self.assertIn("weekly", self.kinds())
+        inbox = self.project / "research" / "INBOX.md"
+        inbox.parent.mkdir()
+        inbox.write_text("# INBOX\n\n", encoding="utf-8")
+        self.assertNotIn("inbox", self.kinds())
+        with open(inbox, "a", encoding="utf-8") as handle:
+            handle.write("- 2026-11-27 半径 30 µm も見て\n")
+        self.assertIn("inbox", self.kinds())
+        self.remember()
+        self.assertNotIn("weekly", self.kinds())
+        self.assertNotIn("inbox", self.kinds())
+        inbox.write_text("# INBOX\n\n- 2026-11-27 半径 30 µm も見て → 済 T20261127-010101（PLAN に足した）\n"
+                         "- 2026-11-28 3D も 1 点\n", encoding="utf-8")
+        self.assertEqual(len(self.auto.inbox_open(inbox)), 1)
+        self.assertIn("inbox", self.kinds())
+        today = at.date()
+        self.research(start=(today - timedelta(days=9)).isoformat(), end=(today - timedelta(days=1)).isoformat())
+        self.assertEqual(sorted(self.kinds()), ["final", "inbox"])
+
+    def test_an_own_run_that_does_not_move_is_checked_once(self) -> None:
+        start = self.auto.stamp(self.auto.now() - timedelta(minutes=40))
+        self.add_run("A1", status="running", adapter="emses", params=self.params(),
+                     attempts=[{"job_id": "7", "started_at": start}])
+        self.assertIn("early", self.kinds())
+        self.remember()
+        self.assertNotIn("early", self.kinds())
+        self.runs.pop()
+        self.add_run("A2", status="running", adapter="emses", params=self.params(),
+                     attempts=[{"job_id": "8", "started_at": start, "progress": {"done": 300, "start": 0}}])
+        self.assertNotIn("early", self.kinds())
+
+    def test_spent_agent_minutes_keep_the_agent_asleep(self) -> None:
+        self.add_run("A1", status="completed", adapter="emses", params=self.params(), attempts=self.finished(0.1))
+        self.remember(minutes=300)
+        work = self.work()
+        self.assertEqual((work["runs"], work["research"]["triggers"]), ([], []))
+        self.assertIn("agent minutes are spent", work["research"]["notes"][0])
+
+    def test_the_plan_queue_counts_list_items_and_table_rows(self) -> None:
+        plan = self.project / "PLAN.md"
+        plan.write_text("## 次の実験\n\n1. Q1 半径 30\n- Q2 3D\n\n## 人の答え待ちの線\n- x\n", encoding="utf-8")
+        self.assertEqual(self.auto.plan_queue(plan), 2)
+        plan.write_text("## 次の実験\n\n| # | 問い |\n|---|---|\n\n## 今週\n", encoding="utf-8")
+        self.assertEqual(self.auto.plan_queue(plan), 0)
+
+    # ------------------------------------------------------------ the tick, the guards and the commands
+
+    def test_a_research_tick_uses_its_own_prompt_and_restores_the_charter(self) -> None:
+        charter = self.project / "research" / "CHARTER.md"
+        charter.parent.mkdir()
+        charter.write_text("# charter\n", encoding="utf-8")
+        self.configure_fake_agent(sleep=0)
+        os.environ["FAKE_AGENT_TOUCH"] = str(charter)
+        self.addCleanup(os.environ.pop, "FAKE_AGENT_TOUCH", None)
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertEqual(result["agents"], 1)
+        prompt = next((self.auto.AUTO / "ticks").glob("T*/demo.prompt.md")).read_text(encoding="utf-8")
+        self.assertIn("研究モード", prompt)
+        self.assertIn("plan（次の実験を計画して投入する", prompt)
+        self.assertIn("`species.0.temperature_ev` = 10.0", prompt)
+        self.assertNotIn("$research_budget", prompt)
+        self.assertEqual(charter.read_text(encoding="utf-8"), "# charter\n")
+        self.assertEqual(self.auto.control()["want"], "paused")
+        self.assertIn("changed by the agent", next((self.auto.AUTO / "ticks").glob("T*/demo.changed.CHARTER.md"))
+                      .read_text(encoding="utf-8"))
+        report = Path(result["report"]).read_text(encoding="utf-8")
+        self.assertIn("!! ", report)
+        self.assertEqual([e["event"] for e in self.auto.ledger() if e["event"] == "protected"], ["protected"])
+        self.assertIsNotNone(self.auto.research_state("demo").get("plan_at"))
+
+    def test_cancel_own_stops_only_auto_runs_that_wait_or_run(self) -> None:
+        calls = []
+        self.auto.runo = lambda project, *args, **kw: calls.append(args) or subprocess.CompletedProcess(args, 0, "", "")
+        self.add_run("A1", status="running", adapter="emses", params=self.params())
+        self.add_run("H1", status="running", by="human", adapter="emses", params=self.params())
+        self.add_run("A2", status="completed", adapter="emses", params=self.params())
+        quiet = open(os.devnull, "w")
+        self.addCleanup(quiet.close)
+        with unittest.mock.patch("sys.stdout", quiet):
+            self.assertEqual(self.auto.main(["cancel-own", "A1", "--why", "no progress", "--project", "demo"]), 0)
+            self.assertEqual(self.auto.main(["cancel-own", "H1", "--why", "x", "--project", "demo"]), 3)
+            self.assertEqual(self.auto.main(["cancel-own", "A2", "--why", "x", "--project", "demo"]), 3)
+        self.assertEqual([c[:2] for c in calls], [("cancel", "A1")])
+        self.assertEqual([(e["run"], e["own"]) for e in self.auto.ledger() if e["event"] == "cancel"], [("A1", True)])
+        self.config["projects"]["demo"].pop("mode")
+        self.auto.set_project_table("demo", {"analyze": True})
+        with unittest.mock.patch("sys.stderr", quiet):
+            self.assertEqual(self.auto.main(["cancel-own", "A1", "--why", "x", "--project", "demo"]), 2)
+
+    def test_enable_again_keeps_research_mode_and_only_research_agents_are_guarded(self) -> None:
+        quiet = open(os.devnull, "w")
+        self.addCleanup(quiet.close)
+        with unittest.mock.patch("sys.stdout", quiet):
+            self.assertEqual(self.auto.main(["enable", "demo", "--no-derive"]), 0)
+        config = self.auto.load_config()
+        self.assertEqual(config["projects"]["demo"]["mode"], "research")
+        self.assertEqual(len(self.auto.protected_paths(config, "demo", self.project)), 2)
+        config["projects"]["demo"].pop("mode")
+        self.assertEqual(self.auto.protected_paths(config, "demo", self.project), [])
+
+    def test_research_init_tell_status_and_usage(self) -> None:
+        (self.project / "AGENTS.md").write_text("# p\n\n## runops hub\n\n- rule\n", encoding="utf-8")
+        charter = self.project / "research" / "CHARTER.md"
+        charter.parent.mkdir()
+        charter.write_text("# mine\n", encoding="utf-8")
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):
+            self.assertEqual(self.auto.main(["research", "init", "demo"]), 0)
+            self.assertEqual(self.auto.main(["research", "init", "demo"]), 0)
+            self.assertEqual(self.auto.main(["tell", "demo", "半径 30 µm も"]), 0)
+            self.assertEqual(self.auto.main(["status"]), 0)
+            self.assertEqual(self.auto.main(["research", "status", "demo"]), 0)
+            self.assertEqual(self.auto.main(["usage", "--days", "3", "--no-runs"]), 0)
+        self.assertEqual(charter.read_text(encoding="utf-8"), "# mine\n")  # never overwritten
+        for name in ("PLAN.md", "INBOX.md", "weekly/.gitkeep"):
+            self.assertTrue((self.project / "research" / name).exists(), name)
+        self.assertIn("半径 30 µm も", self.auto.inbox_open(self.project / "research" / "INBOX.md")[0])
+        agents = (self.project / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(agents.count("research mode"), 1)
+        text = out.getvalue()
+        self.assertIn("research: demo (day 3 of 23, autonomy 0.3)", text)
+        self.assertIn("research mode:", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

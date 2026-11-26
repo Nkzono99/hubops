@@ -21,9 +21,13 @@ the same state and can pause, resume or stop the loop:
     holds.json          projects and runs auto leaves alone
     proposals/N.json    follow-ups beyond the automatic limits
     reports/YYYY-MM.md  what each tick did
+    research/NAME.json  a research project's state: last plan, weekly review, INBOX hash, agent minutes
     ticks/ID/           worklist, prompt, agent events and final message of one tick
     loop.log            the loop's own output
     bin/                sbatch and tssrun wrappers put first on the agent's PATH
+
+A project with ``mode = "research"`` (and a ``[research.NAME]`` table) is one where the agent
+leads the work within the person's charter: see the "research mode" section below.
 
 Run ``./hub auto help`` for the commands.
 """
@@ -86,6 +90,7 @@ DEFAULTS: dict = {
         "partition": {"gr20001a": 20000, "hpa": 30000, "gr10451a": 30000},
     },
     "analysis": {"partitions": ["gr10451a"], "max_cores": 32, "max_hours": 1.0},
+    "research": {},  # [research.NAME]: the limits of a project with mode = "research" (see research_settings)
     "continue": {
         "job_keys": ["walltime", "partition", "pre_commands", "memory", "job_name"],
         "keys": {
@@ -143,8 +148,15 @@ for people (any login node; the state lives in auto/ on the shared file system)
   report [-n N]                the last N tick reports
   log [-f] [-n N]              the loop's own log
 
+research mode (a project with mode = "research" and a [research.NAME] table in auto/config.toml)
+  research init NAME           make research/CHARTER.md (skeleton), PLAN.md, INBOX.md, weekly/ (never overwrites)
+  research status NAME         the project's research budget and state
+  tell NAME TEXT               add a dated line to NAME's research/INBOX.md; the next tick reads it
+
 for the agent inside a tick (run in its project)
-  submit RUN... --kind continue|derive|approved|branch --basis TEXT [--proposal N] [--branch-of RUN] [--check]
+  submit RUN... --kind continue|derive|approved|branch|research|smoke --basis TEXT [--proposal N]
+                [--branch-of RUN] [--smoke RUN] [--check]
+  cancel-own RUN... --why TEXT  stop auto's own waiting or running runs (research-mode projects)
   propose --kind continue|derive|other --title TEXT --why TEXT [--run RUN]... [--core-h N]
   defer RUN... --why TEXT      leave runs to the person (a question); release lifts it
 """
@@ -497,7 +509,7 @@ def usage(config: dict, events: list[dict] | None = None) -> dict:
         if event.get("event") != "submit":
             continue
         cost, running = outcome(event, cache, found)
-        if running and event.get("kind") in ("continue", "derive", "branch"):
+        if running and event.get("kind") in AUTONOMOUS_KINDS:
             cores += int(event.get("cores", 0) or 0)
             active.append(event)
         at = parse_time(event.get("at", ""))
@@ -1032,18 +1044,596 @@ def spent_under(project: Path, by_id: dict[str, dict], asked: set[str], approval
     return spent
 
 
+# ---------------------------------------------------------------- research mode
+#
+# A project with ``mode = "research"`` in ``[projects.NAME]`` is one where auto's agent leads the
+# work within a charter the person wrote (``research/CHARTER.md``) and the limits of
+# ``[research.NAME]``. The agent wakes for its own finished runs (no quiet hours), an early check
+# of a run that does not move, a plan when nothing of its own waits or runs (or PLAN.md has a
+# queue), the weekly review and a line the person wrote in INBOX.md. ``autonomy`` is the share of
+# the week's and the term's core-hours it may submit on its own; beyond that it proposes.
+
+RESEARCH_KINDS = ("research", "smoke")
+AUTONOMOUS_KINDS = ("continue", "derive", "branch", "research", "smoke")
+SUBMIT_KINDS = ("continue", "derive", "approved", "branch", "research", "smoke")
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+RESEARCH_DEFAULTS: dict = {
+    "charter": "research/CHARTER.md", "base_run": "", "start": "", "end": "", "partitions": [],
+    "autonomy": 0.3, "week_core_h": 0, "term_core_h": 0, "per_run_core_h": 0, "per_tick_core_h": 0,
+    "smoke_core_h": 20, "max_cores": 0, "plan_min_hours": 6, "weekly": "Mon 09:00",
+    "agent_minutes_per_day": 240, "early_check_min": 30, "free": ["memo", "memo.*"],
+    "fixed": {}, "ranges": {},
+}
+RESEARCH_NUMBERS = ("autonomy", "week_core_h", "term_core_h", "per_run_core_h", "per_tick_core_h", "smoke_core_h",
+                    "max_cores", "plan_min_hours", "agent_minutes_per_day", "early_check_min")
+SMOKE_PASS = re.compile(r"^\s*(?:\[[^\]]*\]\s*)?smoke\s*合格\s*[:：]")
+MISSING = object()
+
+
+def is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def same_value(a: object, b: object) -> bool:
+    if is_number(a) and is_number(b):
+        return a == b or abs(float(a) - float(b)) <= 1e-9 * max(abs(float(a)), abs(float(b)))
+    return a == b
+
+
+def range_rule(spec: object) -> tuple:
+    """``[lo, hi]`` (two numbers), ``{min, max}``, ``{values = [...]}`` or a list of allowed values."""
+    if isinstance(spec, dict):
+        if "values" in spec and isinstance(spec["values"], list) and spec["values"]:
+            return ("values", list(spec["values"]))
+        lo, hi = spec.get("min", float("-inf")), spec.get("max", float("inf"))
+        if not (is_number(lo) and is_number(hi)) or lo > hi:
+            raise ValueError("give {min = A, max = B} with numbers, A <= B, or {values = [...]}")
+        return ("range", lo, hi)
+    if isinstance(spec, list) and len(spec) == 2 and all(is_number(v) for v in spec):
+        if spec[0] > spec[1]:
+            raise ValueError(f"[{spec[0]}, {spec[1]}]: the low end is above the high end")
+        return ("range", spec[0], spec[1])
+    if isinstance(spec, list) and spec:
+        return ("values", list(spec))
+    raise ValueError("give [lo, hi], {min, max}, {values = [...]} or a non-empty list of allowed values")
+
+
+def rule_allows(rule: tuple, value: object) -> bool:
+    if rule[0] == "range":
+        return is_number(value) and rule[1] <= value <= rule[2]
+    return any(same_value(value, v) for v in rule[1])
+
+
+def describe_rule(rule: tuple) -> str:
+    return f"[{rule[1]:g}, {rule[2]:g}]" if rule[0] == "range" else "one of " + ", ".join(map(repr, rule[1]))
+
+
+def parse_day(value: object) -> datetime | None:
+    try:
+        day = datetime.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+    return day.astimezone() if day.tzinfo is None else day
+
+
+def research_settings(config: dict, name: str) -> dict | None:
+    """The research limits of project NAME, or None when it is not in research mode.
+
+    Raises AutoError with every problem of a bad table, so a tick skips the project and the gate
+    refuses rather than guessing.
+    """
+    table = config["projects"].get(name)
+    mode = table.get("mode", "") if isinstance(table, dict) else ""
+    if mode in ("", "safety-net"):
+        return None
+    if mode != "research":
+        raise AutoError(f"[projects.{name}] mode = {mode!r}: write \"research\" or leave it out")
+    given = config.get("research", {}).get(name)
+    if not isinstance(given, dict):
+        raise AutoError(f"{name} has mode = \"research\" but auto/config.toml has no [research.{name}] table")
+    problems = [f"unknown key {k}" for k in sorted(set(given) - set(RESEARCH_DEFAULTS))]
+    rs = {**RESEARCH_DEFAULTS, **given, "name": name}
+    for key in ("start", "end", "partitions", "week_core_h", "term_core_h", "per_run_core_h"):
+        if not rs[key]:
+            problems.append(f"{key} is required")
+    for key in RESEARCH_NUMBERS:
+        if not is_number(rs[key]) or rs[key] < 0:
+            problems.append(f"{key} must be a number >= 0 (it is {rs[key]!r})")
+    if is_number(rs["autonomy"]) and rs["autonomy"] > 1:
+        problems.append(f"autonomy is a share between 0 and 1 (it is {rs['autonomy']})")
+    if not isinstance(rs["partitions"], list) or not all(isinstance(p, str) for p in rs["partitions"]):
+        problems.append("partitions must be a list of partition names")
+    if not isinstance(rs["free"], list) or not all(isinstance(p, str) for p in rs["free"]):
+        problems.append("free must be a list of key patterns")
+    if not isinstance(rs["base_run"], str) or not isinstance(rs["charter"], str) or not rs["charter"]:
+        problems.append("base_run and charter are strings")
+    start, end = parse_day(rs["start"]), parse_day(rs["end"])
+    if rs["start"] and start is None:
+        problems.append(f"start {rs['start']!r} is not a date (YYYY-MM-DD)")
+    if rs["end"] and end is None:
+        problems.append(f"end {rs['end']!r} is not a date (YYYY-MM-DD)")
+    if start and end and end < start:
+        problems.append("end is before start")
+    match = re.fullmatch(r"\s*([A-Za-z]{3})[A-Za-z]*\s+(\d{1,2}):(\d{2})\s*", str(rs["weekly"]))
+    if not match or match.group(1).lower() not in WEEKDAYS or int(match.group(2)) > 23 or int(match.group(3)) > 59:
+        problems.append(f"weekly {rs['weekly']!r} is not like \"Mon 09:00\"")
+    else:
+        rs["weekly_at"] = (WEEKDAYS.index(match.group(1).lower()), int(match.group(2)), int(match.group(3)))
+    if not isinstance(rs["fixed"], dict):
+        problems.append("[research.NAME.fixed] must be a table of key = value")
+    rules = []
+    if not isinstance(rs["ranges"], dict):
+        problems.append("[research.NAME.ranges] must be a table of key = rule")
+    else:
+        for key, spec in rs["ranges"].items():
+            try:
+                rules.append((key, range_rule(spec)))
+            except ValueError as exc:
+                problems.append(f"ranges {key}: {exc}")
+    if problems:
+        raise AutoError(f"[research.{name}] in auto/config.toml: " + "; ".join(problems))
+    rs["rules"] = rules
+    rs["start_at"] = start
+    rs["end_at"] = end + timedelta(days=1)  # the end day is part of the term
+    return rs
+
+
+def research_or_note(config: dict, name: str) -> tuple[dict | None, str]:
+    try:
+        return research_settings(config, name), ""
+    except AutoError as exc:
+        return None, str(exc)
+
+
+def research_state(name: str) -> dict:
+    data = read_json(AUTO / "research" / f"{name}.json", {})
+    return data if isinstance(data, dict) else {}
+
+
+def save_research_state(name: str, data: dict) -> None:
+    write_json(AUTO / "research" / f"{name}.json", data)
+
+
+def file_sha(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def research_usage(config: dict, rs: dict, events: list[dict] | None = None, tick: str = "") -> dict:
+    """What the research project submitted: autonomous (auto's own kinds) and all (with approved proposals).
+
+    ``week_*`` counts the budget window, ``term_*`` the time since the term started; finished
+    jobs count what they used, the rest cores × walltime (as usage()). ``tick`` is what TICK
+    submitted, by reservation.
+    """
+    events = ledger() if events is None else events
+    week_from = now() - timedelta(days=float(config["budget"]["window_days"]))
+    out = {"week_auto": 0.0, "week_all": 0.0, "term_auto": 0.0, "term_all": 0.0, "tick": 0.0,
+           "active_cores": 0, "kinds": Counter(), "kind_core_h": defaultdict(float)}
+    cache: dict = {}
+    found = members()
+    for event in events:
+        if event.get("event") != "submit" or event.get("project") != rs["name"] or event.get("kind") == "analysis":
+            continue
+        cost, running = outcome(event, cache, found)
+        own = event.get("kind") in AUTONOMOUS_KINDS
+        if running:
+            out["active_cores"] += int(event.get("cores", 0) or 0)
+        if tick and own and event.get("tick") == tick:
+            out["tick"] += float(event.get("reserved_core_h") or 0)
+        at = parse_time(event.get("at", ""))
+        if at is None:
+            continue
+        if at >= rs["start_at"]:
+            out["term_all"] += cost
+            out["term_auto"] += cost if own else 0.0
+            out["kinds"][event.get("kind", "?")] += 1
+            out["kind_core_h"][event.get("kind", "?")] += cost
+        if at >= week_from:
+            out["week_all"] += cost
+            out["week_auto"] += cost if own else 0.0
+    return out
+
+
+def autonomous_left(rs: dict, spent: dict) -> float:
+    return min(rs["autonomy"] * rs["week_core_h"] - spent["week_auto"],
+               rs["autonomy"] * rs["term_core_h"] - spent["term_auto"])
+
+
+def charter_problems(config: dict, rs: dict, project: Path, by_id: dict[str, dict], data: dict, kind: str) -> list[str]:
+    """Where a run's input leaves the charter: fixed values, and keys changed from the base run outside the ranges."""
+    flat = flat_params(data.get("params", {}))
+    problems = []
+    for key, want in rs["fixed"].items():
+        if key not in flat:
+            problems.append(f"the charter fixes {key} = {want!r}, but the run's input has no {key}")
+        elif not same_value(flat[key], want):
+            problems.append(f"the charter fixes {key} = {want!r}; the run has {flat[key]!r}")
+    base_id = rs["base_run"]
+    if not base_id:
+        if kind != "smoke":
+            problems.append(f"base_run is not set in [research.{rs['name']}]; only smoke runs go until it is")
+        return problems
+    base = by_id.get(base_id)
+    if base is None:
+        return problems + [f"base_run {base_id} is not a run of {rs['name']}"]
+    base_data = manifest(project, base.get("run_dir", ""))
+    adapter = data.get("simulator", {}).get("adapter", "")
+    if adapter != base_data.get("simulator", {}).get("adapter", ""):
+        problems.append(f"the run uses {adapter or '?'}, the base run {base_data.get('simulator', {}).get('adapter') or '?'}")
+    keys = config["continue"]["keys"]
+    free = list(keys.get(adapter, keys.get("*", []))) + list(rs["free"])
+    base_flat = flat_params(base_data.get("params", {}))
+    outside = []
+    for key in sorted(set(flat) | set(base_flat)):
+        if same_value(flat.get(key, MISSING), base_flat.get(key, MISSING)):
+            continue
+        if any(fnmatch.fnmatchcase(key, p) for p in free):
+            continue
+        rule = next((r for pattern, r in rs["rules"] if fnmatch.fnmatchcase(key, pattern)), None)
+        if rule is None:
+            outside.append(key)
+        elif key not in flat:
+            problems.append(f"{key} is in the base run's input but not in the run's")
+        elif not rule_allows(rule, flat[key]):
+            problems.append(f"{key} = {flat[key]!r} is outside the charter's range {describe_rule(rule)}")
+    if outside:
+        shown = ", ".join(outside[:8]) + (f" and {len(outside) - 8} more" if len(outside) > 8 else "")
+        problems.append(f"differs from the base run {base_id} in keys outside [research.{rs['name']}.ranges]: {shown}")
+    return problems
+
+
+def why_problems(kind: str, why: str) -> list[str]:
+    """The run's why must say what it answers before it runs (doc §6)."""
+    problems = []
+    if not re.search(r"Q\d", why):
+        problems.append("its why names no question of the charter (Q1, Q2, ...)")
+    words = ("確かめる",) if kind == "smoke" else ("予想", "判定")
+    problems += [f"its why has no 「{w}」" for w in words if w not in why]
+    return problems
+
+
+def smoke_problems(rs: dict, project: Path, by_id: dict[str, dict], smoke: str, cost: float) -> list[str]:
+    """A run larger than a smoke needs a smoke run that passed (tag smoke, a hub-auto note 「smoke 合格:」)."""
+    if cost <= float(rs["smoke_core_h"]):
+        return []
+    if not smoke:
+        return [f"{cost:,.0f} core-h is over smoke_core_h {rs['smoke_core_h']:g}; name the smoke run that passed "
+                "with --smoke RUN"]
+    run = by_id.get(smoke)
+    if run is None:
+        return [f"--smoke {smoke}: no such run"]
+    problems = []
+    if run.get("status") != "completed":
+        problems.append(f"--smoke {smoke} is {run.get('status')}, not completed")
+    if "smoke" not in (run.get("tags") or []):
+        problems.append(f"--smoke {smoke} has no tag smoke")
+    notes = manifest(project, run.get("run_dir", "")).get("notes", []) or []
+    if not any(isinstance(n, dict) and n.get("by") == CREATOR and SMOKE_PASS.search(n.get("text", "") or "")
+               for n in notes):
+        problems.append(f"--smoke {smoke} has no hub-auto note 「smoke 合格: <what was checked and the values>」")
+    return problems
+
+
+def research_gate_problems(config: dict, rs: dict, project: Path, by_id: dict[str, dict], run: dict, data: dict,
+                           kind: str, cost: float, smoke: str) -> list[str]:
+    """The research limits on one run of a research-mode project."""
+    rid = run["id"]
+    job = data.get("job", {})
+    problems = []
+    if job.get("partition", "") not in rs["partitions"]:
+        problems.append(f"{rid}: partition {job.get('partition') or '(none)'} is not in the research partitions "
+                        f"({', '.join(rs['partitions'])})")
+    cap = float(rs["smoke_core_h"] if kind == "smoke" else rs["per_run_core_h"])
+    if cost > cap:
+        problems.append(f"{rid}: {cost:,.0f} core-h is over {'smoke_core_h' if kind == 'smoke' else 'per_run_core_h'} "
+                        f"{cap:,.0f}")
+    if kind == "smoke" and "smoke" not in (run.get("tags") or []):
+        problems.append(f"{rid}: a smoke run carries the tag smoke (runo new ... --tag smoke)")
+    if kind in ("research", "smoke", "derive", "branch"):
+        problems += [f"{rid}: {p}" for p in charter_problems(config, rs, project, by_id, data, kind)]
+    if kind in ("research", "smoke", "derive"):
+        problems += [f"{rid}: {p}" for p in why_problems(kind, data.get("run", {}).get("why", "") or "")]
+    if kind in ("research", "derive"):
+        problems += [f"{rid}: {p}" for p in smoke_problems(rs, project, by_id, smoke, cost)]
+    return problems
+
+
+def research_cap_problems(config: dict, rs: dict, plans: list[dict], holder: str) -> list[str]:
+    """The week, term, tick and core limits of a research project, with the autonomous share."""
+    at = now()
+    problems = []
+    if at < rs["start_at"]:
+        problems.append(f"the research term of {rs['name']} starts on {rs['start']}")
+    if at >= rs["end_at"]:
+        problems.append(f"the research term of {rs['name']} ended on {rs['end']}; write the final report")
+    spent = research_usage(config, rs, tick=holder if is_tick(holder) else "")
+    adding = sum(p["reserved_core_h"] for p in plans)
+    share = float(rs["autonomy"])
+    for label, used_, cap in (
+        ("the autonomous share of the week", spent["week_auto"], share * rs["week_core_h"]),
+        ("the autonomous share of the term", spent["term_auto"], share * rs["term_core_h"]),
+        ("the project's week", spent["week_all"], rs["week_core_h"]),
+        ("the project's term", spent["term_all"], rs["term_core_h"]),
+    ):
+        if used_ + adding > cap + 1e-6:
+            problems.append(f"{label} would reach {used_ + adding:,.0f} of {cap:,.0f} core-h"
+                            + ("; propose the rest (hub auto propose --run RUN ...)" if "autonomous" in label else ""))
+    if rs["per_tick_core_h"] and is_tick(holder) and spent["tick"] + adding > rs["per_tick_core_h"] + 1e-6:
+        problems.append(f"this tick would submit {spent['tick'] + adding:,.0f} of per_tick_core_h "
+                        f"{rs['per_tick_core_h']:,.0f} core-h")
+    cores = sum(p["cores"] for p in plans)
+    if rs["max_cores"] and spent["active_cores"] + cores > rs["max_cores"]:
+        problems.append(f"{rs['name']}'s waiting and running jobs would hold {spent['active_cores'] + cores} "
+                        f"of max_cores {rs['max_cores']:g} cores")
+    return problems
+
+
+def gate_config_problems(project: Path, rs: dict | None) -> list[str]:
+    """Inside an agent's run: auto/config.toml and the charter must be as they were when it started."""
+    problems = []
+    want = os.environ.get("HUB_AUTO_CONFIG_SHA", "")
+    if want and file_sha(AUTO / "config.toml") != want:
+        problems.append("auto/config.toml changed since this agent started; nothing goes until a person checks it")
+    want = os.environ.get("HUB_AUTO_CHARTER_SHA", "")
+    if want and rs is not None and file_sha(project / rs["charter"]) != want:
+        problems.append(f"{rs['charter']} changed since this agent started; the charter is the person's")
+    return problems
+
+
+def last_weekly(rs: dict, at: datetime) -> datetime:
+    weekday, hour, minute = rs["weekly_at"]
+    day = at - timedelta(days=(at.weekday() - weekday) % 7)
+    when = day.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return when if when <= at else when - timedelta(days=7)
+
+
+def plan_queue(path: Path) -> int:
+    """Entries under ``## 次の実験`` in PLAN.md: list items, or table rows below a header."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return 0
+    count, inside, rows = 0, False, 0
+    for line in text.splitlines():
+        if line.startswith("## "):
+            inside, rows = line[3:].strip().startswith("次の実験"), 0
+            continue
+        item = line.strip()
+        if not inside or not item or item.startswith("<!--"):
+            if not item:
+                rows = 0
+            continue
+        if item.startswith("|"):
+            cells = [c.strip() for c in item.strip("|").split("|")]
+            if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
+                continue
+            rows += 1
+            if rows > 1 and any(c and c not in ("なし", "-", "（なし）") for c in cells):
+                count += 1
+        elif re.match(r"(?:[-*]|\d+[.)])\s+\S", item) and item.lstrip("-*0123456789.) ") not in ("なし", "（なし）"):
+            count += 1
+    return count
+
+
+INBOX_DONE = re.compile(r"済\s*T\d{8}-\d{6}")
+
+
+def inbox_open(path: Path) -> list[str]:
+    """Lines the person wrote in INBOX.md that the agent has not marked 「済 T…」 yet."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [line for line in lines if line.startswith("- ") and not INBOX_DONE.search(line)]
+
+
+def early_runs(rs: dict, project: Path, runs: list[dict], state: dict, at: datetime) -> list[dict]:
+    """Auto's running runs that started early_check_min ago and have not moved yet (checked once per job)."""
+    seen = state.get("early", {}) if isinstance(state.get("early"), dict) else {}
+    found = []
+    for run in runs:
+        if run.get("status") != "running":
+            continue
+        data = manifest(project, run.get("run_dir", ""))
+        if data.get("origin", {}).get("created_by") != CREATOR:
+            continue
+        attempts = data.get("job", {}).get("attempts") or [{}]
+        last = attempts[-1]
+        job = str(last.get("job_id") or run.get("job_id") or "")
+        started = parse_time(last.get("started_at", ""))
+        if seen.get(run["id"]) == job or started is None or at - started < timedelta(minutes=float(rs["early_check_min"])):
+            continue
+        progress = last.get("progress") or run.get("progress") or {}
+        try:
+            moved = bool(progress) and float(progress.get("done", 0) or 0) > float(progress.get("start", 0) or 0)
+        except (TypeError, ValueError):
+            moved = False
+        if moved and not progress.get("stalled_hours"):
+            continue
+        found.append({"id": run["id"], "label": run.get("label", ""), "run_dir": run.get("run_dir", ""), "job_id": job,
+                      "started_at": last.get("started_at", ""), "progress": progress or None})
+    return found
+
+
+def research_triggers(config: dict, rs: dict, name: str, project: Path, runs: list[dict], items: list[dict],
+                      events: list[dict], at: datetime | None = None) -> tuple[list[dict], list[str]]:
+    """Why the research agent should wake this tick, and notes (e.g. today's agent minutes are spent)."""
+    at = at or now()
+    state = research_state(name)
+    triggers: list[dict] = []
+    in_term = rs["start_at"] <= at < rs["end_at"]
+    if items:
+        triggers.append({"kind": "completed", "why": f"{len(items)} runs finished and nothing records them yet"})
+    early = early_runs(rs, project, runs, state, at)
+    if early:
+        triggers.append({"kind": "early", "runs": early,
+                         "why": f"{len(early)} of auto's runs started {rs['early_check_min']:g} min ago or more "
+                                "and show no progress yet"})
+    weekly = last_weekly(rs, at)
+    done = parse_time(state.get("weekly_at", ""))
+    if rs["start_at"] <= weekly < rs["end_at"] and (done is None or done < weekly):
+        triggers.append({"kind": "weekly", "week": f"{weekly:%G-W%V}",
+                         "why": f"the weekly review of {weekly:%G-W%V} ({rs['weekly']})"})
+    if at >= rs["end_at"] and not state.get("final_at"):
+        triggers.append({"kind": "final", "why": f"the term ended on {rs['end']}: write the final report"})
+    inbox = project / "research" / "INBOX.md"
+    opened = inbox_open(inbox)
+    if opened and file_sha(inbox) != state.get("inbox_sha", ""):
+        triggers.append({"kind": "inbox", "lines": opened[-10:], "why": f"{len(opened)} open lines in research/INBOX.md"})
+    if in_term and not held(name, submits=True):
+        spent = research_usage(config, rs, events)
+        left = autonomous_left(rs, spent)
+        last_plan = parse_time(state.get("plan_at", ""))
+        due = last_plan is None or at - last_plan >= timedelta(hours=float(rs["plan_min_hours"]))
+        own_active = [r["id"] for r in runs if r.get("status") in ACTIVE
+                      and manifest(project, r.get("run_dir", "")).get("origin", {}).get("created_by") == CREATOR]
+        queue = plan_queue(project / "research" / "PLAN.md")
+        if left > 0 and due and (not own_active or queue):
+            triggers.append({"kind": "plan", "left_core_h": round(left, 1), "queue": queue, "active": own_active,
+                             "why": ("nothing of auto's own waits or runs" if not own_active else
+                                     f"PLAN.md has {queue} experiments queued")
+                                    + f"; {left:,.0f} core-h of the autonomous share left"})
+    notes = []
+    minutes = float((state.get("minutes") or {}).get(at.date().isoformat(), 0) or 0)
+    if triggers and minutes >= float(rs["agent_minutes_per_day"]):
+        notes.append(f"{name}: today's agent minutes are spent ({minutes:.0f} of {rs['agent_minutes_per_day']:g}); "
+                     f"{', '.join(t['kind'] for t in triggers)} wait for tomorrow")
+        triggers = []
+    return triggers, notes
+
+
+def after_research_agent(name: str, project: Path, work: dict, minutes: float, at: datetime) -> None:
+    """Remember what this agent was woken for, so the same reason does not wake the next tick."""
+    state = research_state(name)
+    kinds = {t["kind"] for t in work["research"]["triggers"]}
+    if "plan" in kinds:
+        state["plan_at"] = stamp(at)
+    if "weekly" in kinds:
+        state["weekly_at"] = stamp(at)
+    if "final" in kinds:
+        state["final_at"] = stamp(at)
+    for trigger in work["research"]["triggers"]:
+        for run in trigger.get("runs", []) if trigger["kind"] == "early" else []:
+            state.setdefault("early", {})[run["id"]] = run["job_id"]
+    state["inbox_sha"] = file_sha(project / "research" / "INBOX.md")
+    day = at.date().isoformat()
+    spent = {d: m for d, m in (state.get("minutes") or {}).items() if d >= (at.date() - timedelta(days=14)).isoformat()}
+    spent[day] = round(float(spent.get(day, 0) or 0) + minutes, 1)
+    state["minutes"] = spent
+    state["last_tick"] = work.get("tick", "")
+    save_research_state(name, state)
+
+
+def protected_paths(config: dict, name: str, project: Path) -> list[Path]:
+    """Files the agent of a research project may not change: auto/config.toml and its charter.
+
+    Only research agents are watched: a person who edits auto/config.toml while a safety-net
+    agent runs (./hub auto enable, a budget) keeps the edit.
+    """
+    rs, _ = research_or_note(config, name)
+    return [] if rs is None else [AUTO / "config.toml", project / rs["charter"]]
+
+
+def snapshot(paths: list[Path]) -> dict[Path, bytes | None]:
+    found = {}
+    for path in paths:
+        try:
+            found[path] = path.read_bytes()
+        except OSError:
+            found[path] = None
+    return found
+
+
+def restore_changed(saved: dict[Path, bytes | None], keep_dir: Path, name: str) -> list[str]:
+    """Put back protected files the agent's run changed; keep the changed copy beside the tick."""
+    lines = []
+    for path, before in saved.items():
+        try:
+            after = path.read_bytes()
+        except OSError:
+            after = None
+        if after == before:
+            continue
+        keep = keep_dir / f"{name}.changed.{path.name}"
+        if after is not None:
+            keep_dir.mkdir(parents=True, exist_ok=True)
+            keep.write_bytes(after)
+        if before is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(before)
+        lines.append(f"{path} changed while the agent in {name} ran; restored the earlier version"
+                     + (f" (the changed one is {keep}; if you edited it yourself meanwhile, copy it back)"
+                        if after is not None else ""))
+    return lines
+
+
+def research_budget_text(config: dict, rs: dict, tick: str = "") -> str:
+    spent = research_usage(config, rs, tick=tick)
+    share = float(rs["autonomy"])
+    days_left = max((rs["end_at"] - now()).total_seconds() / 86400, 0.0)
+    return "\n".join([
+        f"- 自律の枠（autonomy {share:g}）: 直近 {config['budget']['window_days']:g} 日 {spent['week_auto']:,.0f} / "
+        f"{share * rs['week_core_h']:,.0f}、期間 {spent['term_auto']:,.0f} / {share * rs['term_core_h']:,.0f}。"
+        f"残り {max(autonomous_left(rs, spent), 0):,.0f}。超える分は提案にする",
+        f"- この project の全体（承認された提案を含む）: 週 {spent['week_all']:,.0f} / {rs['week_core_h']:,.0f}、"
+        f"期間 {spent['term_all']:,.0f} / {rs['term_core_h']:,.0f}",
+        f"- 1 本の上限 {rs['per_run_core_h']:,.0f}（smoke は {rs['smoke_core_h']:g}）"
+        + (f"、1 回の tick {rs['per_tick_core_h']:,.0f}（この tick で投入済み {spent['tick']:,.0f}）"
+           if rs["per_tick_core_h"] else ""),
+        f"- partition: {', '.join(rs['partitions'])}。この project の待機・実行中のコア {spent['active_cores']}"
+        + (f" / {rs['max_cores']:g}" if rs["max_cores"] else ""),
+        f"- 期間: {rs['start']} 〜 {rs['end']}（残り {days_left:.1f} 日）",
+    ])
+
+
+def research_line(config: dict, name: str) -> str:
+    """One line on a research project for ./hub auto status."""
+    try:
+        rs = research_settings(config, name)
+    except AutoError as exc:
+        return f"research: {name}: !! {exc}"
+    if rs is None:
+        return ""
+    spent = research_usage(config, rs)
+    state = research_state(name)
+    share = float(rs["autonomy"])
+    at = now()
+    phase = ("before the term" if at < rs["start_at"] else "term ended" if at >= rs["end_at"] else
+             f"day {(at - rs['start_at']).days + 1} of {(rs['end_at'] - rs['start_at']).days}")
+    weekly = sorted((member(name) / "research" / "weekly").glob("*.md")) if name in members() else []
+    return (f"research: {name} ({phase}, autonomy {share:g}): autonomous week {spent['week_auto']:,.0f}/"
+            f"{share * rs['week_core_h']:,.0f}, term {spent['term_auto']:,.0f}/{share * rs['term_core_h']:,.0f}; "
+            f"all week {spent['week_all']:,.0f}/{rs['week_core_h']:,.0f}, term {spent['term_all']:,.0f}/"
+            f"{rs['term_core_h']:,.0f} core-h; cores {spent['active_cores']}"
+            + (f"/{rs['max_cores']:g}" if rs["max_cores"] else "")
+            + f"; last plan {hm(state.get('plan_at'))}, weekly {hm(state.get('weekly_at'))}"
+            + (f"; latest report {weekly[-1].name}" if weekly else "")
+            + ("" if rs["base_run"] else "; base_run not set (smoke only)"))
+
+
 def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
-         number: int | None = None, holder: str = "", branch_of: str = "") -> tuple[list[dict], list[str]]:
+         number: int | None = None, holder: str = "", branch_of: str = "",
+         smoke: str = "") -> tuple[list[dict], list[str]]:
     """The submissions RUN_IDS would make, and every reason they may not. Submits nothing."""
     problems: list[str] = []
     settings = project_settings(config, name)
+    rs, bad = research_or_note(config, name)
+    if bad:
+        problems.append(bad)
+    if kind in RESEARCH_KINDS and rs is None and not bad:
+        problems.append(f"--kind {kind} is for research-mode projects; {name} is not one (mode = \"research\")")
+    problems += gate_config_problems(project, rs)
     if settings is None and name in shelved_projects(HUB):
         problems.append(f"{name} is set aside in the hub (./hub shelf); ./hub restore {name} first")
     elif settings is None:
         problems.append(f"{name} is not enabled in auto/config.toml")
     elif kind in ("continue", "derive", "branch") and not settings[kind]:
         problems.append(f"{kind} is off for {name} in auto/config.toml; propose it instead")
-    if kind not in ("continue", "derive", "approved", "branch"):
+    if kind not in SUBMIT_KINDS:
         problems.append(f"unknown kind {kind!r}")
     want = control()["want"]
     if want != "run":
@@ -1121,6 +1711,8 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
                                     f"(max_auto_chain {config['auto']['max_auto_chain']}); propose it")
         elif kind == "derive" and cost > float(budget["derived_per_run"]):
             problems.append(f"{rid}: {cost:,.0f} core-h is over derived_per_run {budget['derived_per_run']:,}")
+        if rs is not None and kind in AUTONOMOUS_KINDS:
+            problems += research_gate_problems(config, rs, project, by_id, run, data, kind, cost, smoke)
         plan = {
             "project": name, "run": rid, "run_dir": run.get("run_dir", ""), "kind": kind,
             "partition": job.get("partition", ""), "cores": cores, "walltime_h": round(hours, 3),
@@ -1143,7 +1735,9 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
             problems.append(f"the branch would reach {before + adding:,.0f} core-h (cores × walltime; "
                             f"{before:,.0f} already sent under it{': ' + shown if spent else ''}) "
                             f"of its approved cap {approval['cap']:,.0f}; ask the person")
-    if kind in ("continue", "derive", "branch") and plans:
+    if rs is not None and kind in AUTONOMOUS_KINDS and plans:
+        problems += research_cap_problems(config, rs, plans, holder)
+    if kind in AUTONOMOUS_KINDS and plans:
         spent = usage(config)
         if spent["total"] + adding > budget["total"]:
             problems.append(f"the week's total would reach {spent['total'] + adding:,.0f} of {budget['total']:,} core-h")
@@ -1438,11 +2032,16 @@ def is_continuation(config: dict, project: Path, by_id: dict[str, dict], run: di
     )
 
 
-def worklist(config: dict, name: str, project: Path, runs: list[dict], events: list[dict], holder: str) -> dict:
-    """What a tick hands to the agent of one project."""
+def worklist(config: dict, name: str, project: Path, runs: list[dict], events: list[dict], holder: str,
+             research: dict | None = None) -> dict:
+    """What a tick hands to the agent of one project.
+
+    In a research-mode project (RESEARCH, its settings) nobody else writes the runs up, so they
+    go to the agent as soon as they finish, and the work also lists why the agent wakes.
+    """
     settings = project_settings(config, name) or {"analyze": False}
     limits = config["auto"]
-    quiet = timedelta(hours=float(limits["quiet_hours"]))
+    quiet = timedelta(hours=0 if research is not None else float(limits["quiet_hours"]))
     children: dict[str, list[dict]] = defaultdict(list)
     for run in runs:
         if run.get("parent_run"):
@@ -1511,6 +2110,13 @@ def worklist(config: dict, name: str, project: Path, runs: list[dict], events: l
             "stalled": stalled, "proposals": accepted}
     if held(name, submits=True):
         work["submit_hold"] = held(name, submits=True)
+    if research is not None:
+        triggers, notes = research_triggers(config, research, name, project, runs, items, events)
+        if notes and items:  # today's agent minutes are spent: the finished runs wait too
+            work["skipped"] += [{"id": i["id"], "kind": "minutes", "reason": "today's agent minutes are spent"}
+                                for i in items]
+            work["runs"] = []
+        work["research"] = {"triggers": triggers, "notes": notes}
     return work
 
 
@@ -1646,7 +2252,47 @@ def build_prompt(config: dict, work: dict, tick: str) -> str:
         "accepted": accepted, "quiet_hours": f"{config['auto']['quiet_hours']:g}",
         "worklist": json.dumps(work["runs"], ensure_ascii=False, indent=1),
     }
+    if work.get("research") is not None:
+        rs = research_settings(config, work["project"])
+        mapping.update(research_mapping(config, rs, work, tick))
+        return Template((TEMPLATES / "auto_research.md").read_text(encoding="utf-8")).safe_substitute(mapping)
     return Template((TEMPLATES / "auto_tick.md").read_text(encoding="utf-8")).safe_substitute(mapping)
+
+
+TRIGGER_WORDS = {
+    "completed": "completed（自分の run の完了・失敗。解析する）",
+    "early": "early（起動後に進捗が動かない run。2 節）",
+    "plan": "plan（次の実験を計画して投入する。3 節）",
+    "weekly": "weekly（週の振り返り。6 節）",
+    "inbox": "inbox（人の書き込み。5 節）",
+    "final": "final（期間が終わった。7 節の最終報告だけを書く）",
+}
+
+
+def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
+    """The research template's fields: why the agent woke, the research budget and the charter's numbers."""
+    lines = []
+    for trigger in work["research"]["triggers"]:
+        lines.append(f"- {TRIGGER_WORDS.get(trigger['kind'], trigger['kind'])}: {trigger.get('why', '')}")
+        if trigger["kind"] == "early":
+            lines += [f"  - {r['id']}（{r['label']}、job {r['job_id']}、開始 {hm(r['started_at'])}、進捗 "
+                      f"{json.dumps(r['progress'], ensure_ascii=False) if r['progress'] else 'なし'}）" for r in trigger["runs"]]
+        if trigger["kind"] == "inbox":
+            lines += [f"  - {line[2:]}" for line in trigger.get("lines", [])]
+    fixed = "\n".join(f"  - `{k}` = {v!r}" for k, v in rs["fixed"].items()) or "  - なし"
+    ranges = "\n".join(f"  - `{k}`: {describe_rule(r)}" for k, r in rs["rules"]) or "  - なし（基準 run から変えられるのは終了時刻だけ）"
+    numbers = "\n".join([
+        f"- 基準 run: {rs['base_run'] or '未設定（smoke だけ投入できる）'}",
+        "- 固定する値:", fixed,
+        "- 動かしてよい key と範囲:", ranges,
+        f"- 自由に変えてよい key: {', '.join(rs['free']) or 'なし'}（と終了時刻・checkpoint の key）",
+    ])
+    week = now()
+    return {
+        "charter": rs["charter"], "base_run": rs["base_run"] or "（未設定）", "triggers": "\n".join(lines) or "- なし",
+        "research_budget": research_budget_text(config, rs, tick), "charter_numbers": numbers,
+        "smoke_core_h": f"{rs['smoke_core_h']:g}", "weekly_path": f"research/weekly/{week:%G-W%V}.md",
+    }
 
 
 def stop_group(proc: subprocess.Popen) -> None:
@@ -1664,7 +2310,7 @@ def stop_group(proc: subprocess.Popen) -> None:
 
 
 def run_agent(config: dict, name: str, project: Path, tick: str, tick_dir: Path, prompt: str,
-              should_stop, beat) -> dict:
+              should_stop, beat, extra_env: dict | None = None) -> dict:
     settings = config["auto"]
     last = tick_dir / f"{name}.last.md"
     command = [
@@ -1673,7 +2319,7 @@ def run_agent(config: dict, name: str, project: Path, tick: str, tick_dir: Path,
     ]
     env = {
         **os.environ, "PATH": f"{write_shims()}{os.pathsep}{os.environ.get('PATH', '')}",
-        "HUB_AUTO_TICK": tick, "HUB_AUTO_PROJECT": name, "RUNOPS_HUB_DIR": str(HUB),
+        "HUB_AUTO_TICK": tick, "HUB_AUTO_PROJECT": name, "RUNOPS_HUB_DIR": str(HUB), **(extra_env or {}),
     }
     start = time.monotonic()
     reason = ""
@@ -1725,6 +2371,8 @@ def describe_event(event: dict) -> str:
         return f"proposal #{event.get('proposal')}: {event.get('title', '')}"
     if kind == "defer":
         return f"deferred {event.get('run')}: {event.get('why', '')}"
+    if kind == "cancel":
+        return f"cancelled {event.get('run')}{' (own)' if event.get('own') else ''}: {event.get('why', '')}"
     return json.dumps(event, ensure_ascii=False)
 
 
@@ -1793,12 +2441,17 @@ def tick_report(tick: str, started: datetime, ended: datetime, works: list[dict]
                          + (", ..." if len(work["skipped"]) > 4 else "") + ")")
         if work["stalled"]:
             parts.append("STALLED " + ", ".join(f"{s['id']} {s['stalled_hours']:.1f} h" for s in work["stalled"]))
+        research = work.get("research") or {}
+        if research.get("triggers"):
+            parts.append("research: " + ", ".join(t["kind"] for t in research["triggers"]))
+        parts += research.get("notes", [])
         if parts:
             lines.append(f"- {work['project']}: " + "; ".join(parts))
     for result in results:
         status = f"agent exit {result.get('exit')}" + (f" ({result['reason']})" if result.get("reason") else "")
         lines += ["", f"### {result['project']} — {status}, {result.get('minutes', 0):g} min", ""]
         lines += [f"- {describe_event(e)}" for e in result.get("events", [])]
+        lines += [f"- !! {line}" for line in result.get("protected", [])]
         if result.get("commit"):
             lines.append(f"- {result['commit']}")
         if result.get("events"):
@@ -1833,8 +2486,14 @@ def print_worklist(config: dict, works: list[dict], notes: list[str]) -> None:
     for work in works:
         settings = project_settings(config, work["project"]) or {}
         flags = ", ".join(k for k in ("analyze", "continue", "derive", "branch") if settings.get(k)) or "nothing"
-        start = "an agent would start" if work["runs"] or work["proposals"] else "no agent"
-        print(f"===== {work['project']} ({flags}): {start}")
+        research = work.get("research") or {}
+        start = ("an agent would start" if work["runs"] or work["proposals"] or research.get("triggers")
+                 else "no agent")
+        print(f"===== {work['project']} ({flags}{', research' if 'research' in work else ''}): {start}")
+        for trigger in research.get("triggers", []):
+            print(f"  research {trigger['kind']}: {trigger.get('why', '')}")
+        for note in research.get("notes", []):
+            print(f"  -- {note}")
         for run in work["runs"]:
             print(f"  {run['id']}  {run['status']:<9} finished {hm(run['finished_at'])}  {run['label']}")
         for item in work["skipped"]:
@@ -1924,10 +2583,14 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
         except AutoError as exc:
             notes.append(f"{name}: {exc}")
             continue
+        research, bad = research_or_note(config, name)
+        if bad:
+            notes.append(f"{name}: {bad}; skipped until the table is fixed")
+            continue
         if not dry_run:
             notes += reconcile(name, runs, events)
             notes += cancel_duplicates(config, name, path, runs, events)
-        works.append(worklist(config, name, path, runs, ledger() if not dry_run else events, tick))
+        works.append(worklist(config, name, path, runs, ledger() if not dry_run else events, tick, research=research))
     summary = {
         "projects": len(names), "synced": synced, "sync_failed": sync_failed, "held": on_hold,
         "runs": sum(len(w["runs"]) for w in works),
@@ -1939,7 +2602,7 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
             print(f"-- {held(name)}")
         print_worklist(config, works, notes)
         return {"result": "dry-run", "tick": tick, "works": works, "summary": summary}
-    busy = [w for w in works if w["runs"] or w["proposals"]]
+    busy = [w for w in works if w["runs"] or w["proposals"] or (w.get("research") or {}).get("triggers")]
     if busy or notes or any(w["skipped"] for w in works):
         tick_dir.mkdir(parents=True, exist_ok=True)
         write_json(tick_dir / "worklist.json", {"tick": tick, "host": HOST, "notes": notes, "held": on_hold,
@@ -1964,13 +2627,27 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
             (tick_dir / f"{name}.prompt.md").write_text(prompt, encoding="utf-8")
             result: dict = {"project": name, "runs": ids}
             if agents:
-                say(f"agent in {name} for {len(ids)} runs")
+                why = ", ".join(t["kind"] for t in (work.get("research") or {}).get("triggers", []))
+                say(f"agent in {name} for {len(ids)} runs" + (f" (research: {why})" if why else ""))
                 beat(state="agent", project=name, tick=tick)
                 before = git_changes(path)
-                result.update(run_agent(config, name, path, tick, tick_dir, prompt, should_stop, beat))
+                guarded = protected_paths(config, name, path)
+                saved = snapshot(guarded)
+                shas = {"HUB_AUTO_CONFIG_SHA": file_sha(guarded[0]), "HUB_AUTO_CHARTER_SHA": file_sha(guarded[1])} \
+                    if guarded else {}
+                result.update(run_agent(config, name, path, tick, tick_dir, prompt, should_stop, beat, extra_env=shas))
                 say(f"agent in {name} ended: exit {result['exit']} {result['reason']} ({result['minutes']} min)")
                 ledger_add(event="agent", tick=tick, project=name, runs=len(ids), exit=result["exit"],
-                           reason=result["reason"], minutes=result["minutes"])
+                           reason=result["reason"], minutes=result["minutes"],
+                           **({"research": why} if why else {}))
+                result["protected"] = restore_changed(saved, tick_dir, name)
+                if result["protected"]:
+                    reason = f"an agent changed a protected file in {name} ({tick}); see ./hub auto report"
+                    set_control(want="paused", now=False, reason=reason)
+                    ledger_add(event="protected", tick=tick, project=name, changes=result["protected"])
+                    say(f"paused: {reason}")
+                if work.get("research") is not None:
+                    after_research_agent(name, path, dict(work, tick=tick), float(result["minutes"] or 0), started)
                 result["commit"] = commit_agent_changes(path, tick, before)
                 if result["commit"]:
                     say(f"{name}: {result['commit']}")
@@ -2161,8 +2838,13 @@ def cmd_status(_args) -> int:
               f"{last.get('host')}: {last.get('result')}, {last.get('agents', 0)} agents, {last.get('failures', 0)} failed")
     names = enabled(config)
     print("  projects: " + (", ".join(
-        f"{n} ({', '.join(k for k in ('analyze', 'continue', 'derive', 'branch') if project_settings(config, n)[k]) or 'sync only'})"
+        f"{n} ({', '.join(k for k in ('analyze', 'continue', 'derive', 'branch') if project_settings(config, n)[k]) or 'sync only'}"
+        f"{', research' if (config['projects'][n] or {}).get('mode') == 'research' else ''})"
         for n in names) or "none (./hub auto enable NAME)"))
+    for name in names:
+        line = research_line(config, name)
+        if line:
+            print(line)
     spent = usage(config)
     budget = config["budget"]
     print(f"budget, last {budget['window_days']:g} days (core-h): total {spent['total']:,.0f}/{budget['total']:,}, "
@@ -2205,6 +2887,10 @@ def summary_lines() -> list[str]:
                  f"cores now {spent['active_cores']}/{config['budget']['max_cores']}; "
                  f"projects: {', '.join(enabled(config)) or 'none'}"
                  + (f" (set aside, skipped: {', '.join(aside)})" if aside else ""))
+    for name in enabled(config):
+        line = research_line(config, name)
+        if line:
+            lines.append("  " + line)
     for item in claims():
         lines.append(f"  claimed (leave alone): {describe_claim(item)}")
     events = ledger()
@@ -2354,6 +3040,9 @@ def add_member_note(path: Path) -> bool:
 def cmd_enable(args) -> int:
     path = member(args.name)
     table = {"analyze": not args.no_analyze, "continue": not args.no_continue, "derive": not args.no_derive}
+    mode = (load_config()["projects"].get(args.name) or {}).get("mode")
+    if mode:
+        table = {"mode": mode, **table}  # enable again keeps a research project in research mode
     table["branch"] = not args.no_branch and (table["continue"] or table["derive"])
     if args.total:
         table["total"] = args.total
@@ -2719,6 +3408,10 @@ def cmd_usage(args) -> int:
     for key, item in holds().items():
         scope = "submits only" if item.get("scope") == "submits" else "all"
         print(f"  hold ({scope}): {key} since {hm(item.get('at'))}: {item.get('why') or '-'}")
+    research = research_usage_lines(config, since, events)
+    if research:
+        print("  research mode:")
+        print("\n".join(research))
     if args.no_runs:
         return 0
     quiet = float(config["auto"]["quiet_hours"])
@@ -2755,7 +3448,7 @@ def cmd_submit(args) -> int:
     config = load_config()
     with Locked("budget.lock"):
         plans, problems = gate(config, name, path, args.runs, args.kind, args.proposal, holder=tick,
-                               branch_of=args.branch_of)
+                               branch_of=args.branch_of, smoke=args.smoke)
         for plan in plans:
             print(f"  {plan['run']} {plan['kind']}: {plan['partition']} {plan['cores']} cores × "
                   f"{plan['walltime_h']:g} h = {plan['reserved_core_h']:,.0f} core-h")
@@ -2808,6 +3501,228 @@ def cmd_defer(args) -> int:
     print(f"deferred {', '.join(args.runs)}; auto leaves them until ./hub auto release {name}/RUN")
     return 0
 
+
+
+# ---------------------------------------------------------------- research mode: commands
+
+CHARTER_SKELETON = """# charter: {name}
+
+人が書き、hub auto の研究モードの agent は読むだけにする（変えると tick の後に戻され、hub auto が pause する）。
+数値で照らす部分（固定値、範囲、予算、期間）は hub の `auto/config.toml` の `[research.{name}]` に置く。
+
+## 目的
+
+## 問い
+
+- Q1: …（答えが出たとする判定: 指標、閾値、比べる対照）
+- Q2: …
+
+## 固定する条件
+
+物理パラメータの値と単位、simulator と版、基準 case（人が smoke を通したもの）と基準 run。
+
+## 動かしてよいもの
+
+parameter と範囲（`[research.{name}.ranges]` と同じもの）。動かさないもの。
+
+## 対照として成り立つ条件
+
+smoke の合否にする物理条件。
+
+## 成果物
+
+LOG、notes、解析 README、board の行、週報（`research/weekly/`）、最終報告（`research/REPORT.md`）。
+
+## agent が決めないこと
+
+charter の変更、範囲外の parameter、simulator のコードの改造、他の project・論文への書き込み。これらは質問に回す。
+
+## 終わり方
+
+すべての問いに答えが出た、期間が終わった、総額を使った、2 週続けて問いに進展が無い。
+"""
+
+PLAN_SKELETON = """# 計画（最終更新: まだ無い）
+
+hub auto の研究モードの agent が毎回書き直す（200 行以内）。
+
+## 問いの状態
+
+## 今の仮説
+
+## 次の実験
+
+## 今週の配分
+
+## 人の答え待ちの線
+"""
+
+INBOX_SKELETON = """# INBOX
+
+人から研究モードの agent への書き込み。1 件を `- ` で始まる 1 行で書く（`./hub auto tell {name} "..."` でも足せる）。
+agent は次の tick で読み、対応した行の末尾に「→ 済 T…（対応）」を足す。
+"""
+
+RESEARCH_NOTE_MARK = "- This project runs in hub auto's research mode"
+RESEARCH_NOTE = (
+    "- This project runs in hub auto's research mode: auto's agent leads the work within\n"
+    "  `research/CHARTER.md` and `[research.{name}]` in `{hub}/auto/config.toml`. Its submissions\n"
+    "  that pass the research gate (`hub auto submit --kind research|smoke|...`) are approved in\n"
+    "  advance by the charter and that table. People do not make or submit runs here directly:\n"
+    "  write to `research/INBOX.md` (or `./hub auto tell {name} \"...\"` in the hub), or\n"
+    "  `./hub auto hold {name} --why ...` first. Nobody but the person edits the charter."
+)
+
+
+def add_research_note(path: Path, name: str) -> bool:
+    """Put the research-mode note into the member's ``## runops hub`` section (once)."""
+    agents = path / "AGENTS.md"
+    text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
+    if RESEARCH_NOTE_MARK in text:
+        return False
+    note = RESEARCH_NOTE.format(hub=HUB, name=name)
+    lines = text.splitlines()
+    if "## runops hub" in lines:
+        start = lines.index("## runops hub")
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        while end > start + 1 and not lines[end - 1].strip():
+            end -= 1
+        lines[end:end] = note.splitlines()
+        agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    else:
+        agents.write_text(text.rstrip("\n") + ("\n\n" if text else "") + "## runops hub\n\n" + note + "\n",
+                          encoding="utf-8")
+    return True
+
+
+def cmd_research(args) -> int:
+    path = member(args.name)
+    if args.action == "init":
+        config = load_config()
+        rs, _ = research_or_note(config, args.name)
+        charter = path / (rs["charter"] if rs else RESEARCH_DEFAULTS["charter"])
+        made = []
+        for target, body in ((charter, CHARTER_SKELETON), (path / "research" / "PLAN.md", PLAN_SKELETON),
+                             (path / "research" / "INBOX.md", INBOX_SKELETON)):
+            if target.exists():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body.format(name=args.name), encoding="utf-8")
+            made.append(str(target.relative_to(path)))
+        weekly = path / "research" / "weekly"
+        if not weekly.exists():
+            weekly.mkdir(parents=True)
+            (weekly / ".gitkeep").write_text("", encoding="utf-8")
+            made.append("research/weekly/")
+        print(f"{args.name}: made {', '.join(made)}" if made else f"{args.name}: research/ is already there; nothing overwritten")
+        if add_research_note(path, args.name):
+            print(f"added the research-mode note to {path / 'AGENTS.md'} (## runops hub)")
+        if rs is None:
+            print(f"next: set [projects.{args.name}] mode = \"research\" and a [research.{args.name}] table in "
+                  f"{AUTO / 'config.toml'}")
+        return 0
+    config = load_config()
+    line = research_line(config, args.name)
+    print(line or f"{args.name} is not in research mode")
+    state = research_state(args.name)
+    if state:
+        print("  state: " + ", ".join(f"{k} {hm(state[k])}" for k in ("plan_at", "weekly_at", "final_at") if state.get(k))
+              + f"; agent minutes today {float((state.get('minutes') or {}).get(now().date().isoformat(), 0)):g}")
+    return 0
+
+
+def cmd_tell(args) -> int:
+    path = member(args.name)
+    inbox = path / "research" / "INBOX.md"
+    if not inbox.exists():
+        inbox.parent.mkdir(parents=True, exist_ok=True)
+        inbox.write_text(INBOX_SKELETON.format(name=args.name), encoding="utf-8")
+    text = " ".join(args.text.split())
+    with open(inbox, "a", encoding="utf-8") as handle:
+        handle.write(f"- {now():%Y-%m-%d %H:%M} {text}\n")
+    ledger_add(event="tell", project=args.name, text=text[:500])
+    print(f"wrote to {inbox}; the next tick in {args.name} reads it")
+    return 0
+
+
+def cmd_cancel_own(args) -> int:
+    name, path = here(args.project)
+    config = load_config()
+    rs = research_settings(config, name)
+    if rs is None:
+        raise AutoError(f"cancel-own is for research-mode projects; {name} is not one")
+    if not args.why.strip():
+        raise AutoError("--why is required")
+    tick = os.environ.get("HUB_AUTO_TICK", "")
+    by_id = {r["id"]: r for r in list_runs(path)}
+    problems = []
+    for rid in args.runs:
+        run = by_id.get(rid)
+        if run is None:
+            problems.append(f"{rid}: no such run in {name}")
+            continue
+        if manifest(path, run.get("run_dir", "")).get("origin", {}).get("created_by") != CREATOR:
+            problems.append(f"{rid} was not created by hub auto; cancel-own stops only auto's own runs")
+        if run.get("status") not in ACTIVE:
+            problems.append(f"{rid} is {run.get('status')}; only waiting or running runs are cancelled")
+        other = claimed_by_other(name, rid, tick)
+        if other:
+            problems.append(f"{rid} is {other}")
+    if problems:
+        print("refused, nothing cancelled:\n  - " + "\n  - ".join(problems))
+        return 3
+    failed = 0
+    for rid in args.runs:
+        why = f"hub auto (research): {args.why}"
+        res = runo(path, "cancel", rid, "--why", why, "-y", env=clean_env())
+        ledger_add(event="cancel", own=True, tick=tick, project=name, run=rid, why=args.why, ok=res.returncode == 0)
+        failed += res.returncode != 0
+        print(f"  {'cancelled' if res.returncode == 0 else '!! runo cancel failed for'} {rid}"
+              + ("" if res.returncode == 0 else f": {res.stderr.strip()[-200:]}"))
+    return 1 if failed else 0
+
+
+def research_usage_lines(config: dict, since: datetime, events: list[dict]) -> list[str]:
+    """The research section of ./hub auto usage: what each research project spent and did."""
+    lines = []
+    for name in sorted(config["projects"]):
+        try:
+            rs = research_settings(config, name)
+        except AutoError as exc:
+            lines.append(f"  {name}: !! {exc}")
+            continue
+        if rs is None:
+            continue
+        spent = research_usage(config, rs)
+        mine = [e for e in events if e.get("project") == name]
+        cancels = sum(1 for e in mine if e.get("event") == "cancel" and e.get("own"))
+        tells = sum(1 for e in mine if e.get("event") == "tell")
+        asked = sum(1 for e in mine if e.get("event") == "defer")
+        guarded = sum(1 for e in mine if e.get("event") == "protected")
+        agents = [e for e in mine if e.get("event") == "agent"]
+        heads = 0
+        failed_runs = 0
+        if name in members():
+            path = member(name)
+            try:
+                heads = len(re.findall(r"(?m)^## .*\[research\]", (path / "LOG.md").read_text(encoding="utf-8")))
+            except OSError:
+                heads = 0
+            try:
+                failed_runs = sum(1 for r in list_runs(path) if r.get("status") == "failed"
+                                  and (parse_time(r.get("created_at", "")) or since) >= rs["start_at"])
+            except AutoError:
+                failed_runs = 0
+        kinds = ", ".join(f"{k} {n} ({spent['kind_core_h'][k]:,.0f})" for k, n in sorted(spent["kinds"].items())) or "none"
+        lines += [
+            f"  {name} (autonomy {rs['autonomy']:g}, {rs['start']} – {rs['end']}): term {spent['term_all']:,.0f}/"
+            f"{rs['term_core_h']:,.0f} core-h, autonomous {spent['term_auto']:,.0f}/"
+            f"{rs['autonomy'] * rs['term_core_h']:,.0f}; submitted in the term: {kinds}",
+            f"    agents {len(agents)} ({sum(float(e.get('minutes') or 0) for e in agents):.0f} min) in these days; "
+            f"own cancels {cancels}, failed runs in the term {failed_runs}, [research] LOG headings {heads}, "
+            f"questions {asked}, lines from the person {tells}, protected-file changes {guarded}",
+        ]
+    return lines
 
 # ---------------------------------------------------------------- main
 
@@ -2872,9 +3787,20 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("log")
     p.add_argument("-f", "--follow", action="store_true")
     p.add_argument("-n", type=int, default=40)
+    p = sub.add_parser("research")
+    p.add_argument("action", choices=["init", "status"])
+    p.add_argument("name")
+    p = sub.add_parser("tell")
+    p.add_argument("name")
+    p.add_argument("text")
+    p = sub.add_parser("cancel-own")
+    p.add_argument("runs", nargs="+")
+    p.add_argument("--why", required=True)
+    p.add_argument("--project", default="")
     p = sub.add_parser("submit")
     p.add_argument("runs", nargs="+")
-    p.add_argument("--kind", required=True, choices=["continue", "derive", "approved", "branch"])
+    p.add_argument("--kind", required=True, choices=list(SUBMIT_KINDS))
+    p.add_argument("--smoke", default="")
     p.add_argument("--basis", default="")
     p.add_argument("--proposal", type=int)
     p.add_argument("--branch-of", default="")
@@ -2914,6 +3840,7 @@ def main(argv: list[str]) -> int:
         "claim": cmd_claim, "release": cmd_release, "proposals": cmd_proposals, "approve": cmd_approve,
         "reject": cmd_reject, "cancel": cmd_cancel, "report": cmd_report, "log": cmd_log,
         "submit": cmd_submit, "propose": cmd_propose, "defer": cmd_defer, "usage": cmd_usage,
+        "research": cmd_research, "tell": cmd_tell, "cancel-own": cmd_cancel_own,
     }
     try:
         return commands[args.command](args)
