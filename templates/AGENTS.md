@@ -127,6 +127,11 @@ project の追加・作成、runops の準備、以後の操作は agent が行�
   auto が条件を確かめて上限の中で投入する。
 - **hold は理由を付けて、範囲を選ぶ。** 方針を変えた系列で古い入力からの投入だけを止めるなら
   `./hub auto hold TARGET --submits-only --why ...`（解析は続く）。auto に一切触らせないなら `--submits-only` なし。
+- **研究モードの project は agent が進める。** `auto/config.toml` で `mode = "research"` にした project では、agent が
+  `research/CHARTER.md`（人が書く）と `[research.NAME]` の枠の中で、次の計算まで決める。研究の gate（`hub auto submit
+  --kind research|smoke` など）を通った投入は、charter と枠で事前に承認したものとする。人はその project で run を直接作らず、
+  `research/INBOX.md`（`./hub auto tell NAME "..."`）に書くか、先に `./hub auto hold NAME --why ...` する。charter と
+  `auto/config.toml` を直すのは、研究モードの agent が動いていないとき（動いている間に変わると、戻して pause する）。
 - **止める・再開する**: `./hub auto pause [--now]`、`resume`、`stop [--now]`。どの ssh session・login node からでも効く。
 
 ## Skills

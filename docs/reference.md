@@ -129,6 +129,38 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 - `./hub auto usage [--days N]` は、tick・agent・投入・質問・予約の数と、その間に終わった run を誰が記録したか
   （auto、対話の session、まだ誰も）を project ごとに出します。
 
+### 研究モード
+
+`[projects.NAME]` に `mode = "research"` と書き、`[research.NAME]` を足した project では、agent が人の書いた charter
+（`research/CHARTER.md`）の範囲で、次に何を計算するかまで決めて進めます。ほかの project は上の安全網のままです。
+
+- **起きるとき**: 完了・失敗した run（待ち時間なし。人と取り合わないので `quiet_hours` を待たない）、早期点検（auto の run が
+  起動から `early_check_min` 分たっても進捗が動かない。job ごとに 1 回）、計画（auto の run が待機・実行中でない、または
+  `research/PLAN.md` の「## 次の実験」に項目がある。自律の枠に残りがあり、前の計画から `plan_min_hours` 以上）、週の振り返り
+  （`weekly`）、人の書き込み（`research/INBOX.md` に「済 T…」の付いていない行があり、前回から変わった）。期間（`start`〜`end`）の後は
+  計画をやめ、最終報告（`research/REPORT.md`）を 1 回書かせます。1 日の agent の時間が `agent_minutes_per_day` に達したら、翌日まで起こしません。
+  状態は `auto/research/NAME.json` にあります。指示は `templates/auto_research.md` です。
+- **投入（gate）**: `hub auto submit RUN... --kind research|smoke [--smoke RUN]`（継続は `--kind continue`）。次を確かめます。
+  - 研究モードの project で、hub-auto が作った run であること。
+  - 入力が `[research.NAME.fixed]` の値と一致し、基準 run（`base_run`）から変えた key が `[research.NAME.ranges]` の範囲の中にあること。
+    終了時刻と checkpoint の key（`[continue.keys]`）と `free` の key は自由です。`base_run` が空のあいだは smoke だけが通ります。
+  - why に「Q<番号>」「予想」「判定」があること（smoke は「Q<番号>」と「確かめる」）。smoke は tag `smoke` を持ち、`smoke_core_h` 以下。
+  - `smoke_core_h` を超える research・derive の run は、`--smoke RUN` で、完了し tag `smoke` を持ち、hub-auto の note
+    「smoke 合格: …」がある run を名指しすること。
+  - 1 本（`per_run_core_h`）、1 回の tick（`per_tick_core_h`）、partition（`partitions`）、この project の同時コア（`max_cores`）。
+  - 自律の枠: auto 自身の投入（continue・derive・branch・research・smoke）は、直近 `window_days` 日で `autonomy × week_core_h`、
+    期間で `autonomy × term_core_h` まで。超える分は `hub auto propose --run RUN` で提案になり、人が `./hub auto approve N` で投入します。
+    承認した提案は自律の枠には数えず、project の `week_core_h`・`term_core_h` には数えます。
+  - auto 全体の週の合計・partition・同時コア・show_my_time の下限も今どおりかかります。
+- **取り消し**: `hub auto cancel-own RUN... --why TEXT` は、hub-auto が作って待機・実行中の run だけを止めます（台帳に残る）。
+- **charter と枠の保護**: 研究モードの agent の前後で `auto/config.toml` と charter を比べ、変わっていれば元に戻して hub auto を
+  pause し、報告に出します（変わった方は `auto/ticks/ID/NAME.changed.*` に残る）。agent の実行中に変わると、その後の投入はすべて
+  拒否されます。**人がこの 2 つを直すときは、研究モードの agent が動いていないとき（`./hub auto status` で確かめる）か、pause してから。**
+- **人の command**: `./hub auto research init NAME`（`research/CHARTER.md` の雛形、`PLAN.md`、`INBOX.md`、`weekly/` を作る。
+  既にある file は上書きしない。member の AGENTS.md に研究モードの注記を足す）、`./hub auto research status NAME`、
+  `./hub auto tell NAME "..."`（INBOX に日付付きの 1 行を足す）。`./hub auto status` と `usage` に研究モードの行が出ます。
+- `./hub auto enable NAME` をやり直しても `mode` は残ります。研究モードをやめるには `mode` の行を消します。
+
 | file（`auto/` の下） | 中身 |
 |---|---|
 | `config.toml` | 間隔、予算、解析 job の枠、継続とみなす key、対象の project（`enable`・`disable` が書き換える） |
@@ -136,6 +168,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 | `heartbeat.json` | ループの host・pid・状態。`status` はこれと `loop.lock` の flock から生死を判断する |
 | `ledger.jsonl` | 投入（planned → submit / submit-failed）、解析 job、提案、defer、release、取り消し、tick と agent の要約、人の claim・hold とその期限切れ |
 | `claims/`、`holds.json`、`proposals/` | 予約（期限付き）、触らせない対象、提案 |
+| `research/NAME.json` | 研究モードの project の状態（前の計画、週の振り返り、INBOX の hash、日ごとの agent の時間、早期点検した job） |
 | `reports/`、`ticks/`、`loop.log` | tick ごとの報告、tick の作業 file（`keep_tick_days` 日で消える）、ループのログ |
 
 止める・再開する command は `auto/control.json` を書くだけなので、どの ssh session・login node からでも効きます。

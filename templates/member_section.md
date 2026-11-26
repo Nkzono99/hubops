@@ -30,3 +30,8 @@ This project is also reachable from the hub at `{hub}`
   `runo note RUN "branch (approved YYYY-MM-DD, cap N core-h): ..."`. Then submit it
   without asking when the condition is met and the estimate is within the cap, and
   report it. Ask when the condition is unclear or the cap would be exceeded.
+- When hub auto runs this project in research mode (`mode = "research"` in the hub's
+  `auto/config.toml`), auto's agent leads the work within `research/CHARTER.md` and the
+  `[research.NAME]` limits, and its submissions that pass the research gate are approved in
+  advance. Do not make or submit runs here directly then: write to `research/INBOX.md`
+  (`./hub auto tell NAME "..."` in the hub) or `./hub auto hold NAME --why ...` first.
