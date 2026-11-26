@@ -829,6 +829,36 @@ class ResearchTest(AutoBase):
         self.add_run("H1", by="human", adapter="emses", params=self.params(), why="Q1 予想 判定")
         self.assertTrue(any("created by human" in p for p in self.problems(["H1"])))
 
+    def test_the_gate_reads_the_input_files_not_only_the_overrides(self) -> None:
+        # The manifest keeps only overrides; a run made from an edited case carries its change in input/.
+        self.own("R1", **{"geometry.radius_um": 120})
+        folder = self.project / "runs" / "R1" / "input"
+        folder.mkdir()
+        (folder / "plasma.toml").write_text('[[species]]\nwp = 2.0\ntemperature_ev = 0.1\n', encoding="utf-8")
+        self.assertTrue(any("fixes species.0.temperature_ev = 10.0; the run has 0.1" in p for p in self.problems(["R1"])))
+        (folder / "plasma.toml").write_text('[[species]]\nwp = 2.0\ntemperature_ev = 10.0\n'
+                                            '[geometry]\nradius_um = 500\n', encoding="utf-8")
+        self.assertTrue(any("outside the charter's range [10, 200]" in p for p in self.problems(["R1"])))
+
+    def test_an_emses_input_must_follow_its_meta_physical(self) -> None:
+        emu = self.project / ".venv" / "bin" / "emu"
+        emu.parent.mkdir(parents=True)
+        emu.write_text("#!/bin/sh\n# emu apply IN -o OUT: copy, changing the species' wp unless it is already 2.0\n"
+                       "sed 's/^wp = .*/wp = 2.0/' \"$2\" > \"$4\"\n", encoding="utf-8")
+        emu.chmod(0o755)
+        self.own("R1")
+        folder = self.project / "runs" / "R1" / "input"
+        folder.mkdir()
+        body = '[meta.physical]\ndensity_m3 = 5e6\n[[species]]\nwp = {wp}\ntemperature_ev = 10.0\n'
+        base = self.project / "runs" / self.BASE / "input"
+        base.mkdir()
+        (base / "plasma.toml").write_text(body.format(wp="2.0"), encoding="utf-8")
+        (folder / "plasma.toml").write_text(body.format(wp="2.0"), encoding="utf-8")
+        self.assertEqual(self.problems(["R1"]), [])
+        (folder / "plasma.toml").write_text(body.format(wp="3.0"), encoding="utf-8")
+        self.assertTrue(any("does not follow its [meta.physical]" in p and "species.0.wp" in p
+                            for p in self.problems(["R1"])))
+
     def test_only_smoke_runs_go_before_the_base_run_is_set(self) -> None:
         self.research(base_run="")
         self.add_run("S1", adapter="emses", params=self.params(**{"species.0.wp": 9.0}), tags=["smoke"],

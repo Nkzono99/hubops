@@ -1242,10 +1242,75 @@ def autonomous_left(rs: dict, spent: dict) -> float:
                rs["autonomy"] * rs["term_core_h"] - spent["term_auto"])
 
 
-def charter_problems(config: dict, rs: dict, project: Path, by_id: dict[str, dict], data: dict, kind: str) -> list[str]:
-    """Where a run's input leaves the charter: fixed values, and keys changed from the base run outside the ranges."""
+def effective_input(project: Path, run_dir: str, data: dict) -> dict:
+    """A run's input as it will run, flat: the TOML files in its ``input/`` over the manifest's params.
+
+    The manifest keeps only the overrides of ``runo new --set`` and sweeps; a run made from an
+    edited case has none, so the charter is checked against the files the simulator reads. One
+    TOML file gives its keys as they are (``species.0.wp``); several are prefixed with their stem.
+    """
     flat = flat_params(data.get("params", {}))
+    folder = project / run_dir / "input" if run_dir else None
+    files = sorted(folder.glob("*.toml")) if folder is not None and folder.is_dir() else []
+    for path in files:
+        try:
+            content = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        flat.update(flat_params(content, "" if len(files) == 1 else path.stem))
+    return flat
+
+
+def emu_command(project: Path) -> str:
+    local = project / ".venv" / "bin" / "emu"
+    return str(local) if local.is_file() else (shutil.which("emu") or "")
+
+
+def emu_problems(project: Path, run_dir: str) -> list[str]:
+    """An EMSES input whose simulation-unit values do not follow its ``[meta.physical]`` (``emu apply``).
+
+    The charter fixes physical values in ``meta.physical``; the simulator reads the converted
+    ``[[species]]`` and ``[plasma]`` values. ``emu apply`` to a scratch file must change nothing.
+    """
+    path = project / run_dir / "input" / "plasma.toml" if run_dir else None
+    if path is None or not path.is_file():
+        return []
+    try:
+        content = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        return [f"input/plasma.toml does not parse: {exc}"]
+    if "physical" not in content.get("meta", {}):
+        return []
+    emu = emu_command(project)
+    if not emu:
+        return ["input/plasma.toml has [meta.physical] but no emu was found to check the species against it"]
+    out = AUTO / "tmp" / f"emu-{os.getpid()}-{hashlib.sha1(str(path).encode()).hexdigest()[:12]}.toml"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        res = subprocess.run([emu, "apply", str(path), "-o", str(out)], capture_output=True, text=True, timeout=120)
+        if res.returncode != 0 or not out.is_file():
+            return [f"emu apply failed on input/plasma.toml (exit {res.returncode}): {res.stderr.strip()[-200:]}"]
+        applied = flat_params(tomllib.loads(out.read_text(encoding="utf-8")))
+    except (OSError, subprocess.TimeoutExpired, tomllib.TOMLDecodeError) as exc:
+        return [f"emu apply on input/plasma.toml: {exc}"]
+    finally:
+        out.unlink(missing_ok=True)
+    have = flat_params(content)
+    differ = sorted(k for k in set(have) | set(applied) if not same_value(have.get(k, MISSING), applied.get(k, MISSING)))
+    if differ:
+        shown = ", ".join(differ[:8]) + (f" and {len(differ) - 8} more" if len(differ) > 8 else "")
+        return [f"input/plasma.toml does not follow its [meta.physical] (emu apply would change {shown}); "
+                "edit meta.physical and run emu apply"]
+    return []
+
+
+def charter_problems(config: dict, rs: dict, project: Path, by_id: dict[str, dict], data: dict, kind: str,
+                     run_dir: str = "") -> list[str]:
+    """Where a run's input leaves the charter: fixed values, and keys changed from the base run outside the ranges."""
+    flat = effective_input(project, run_dir, data)
     problems = []
+    if data.get("simulator", {}).get("adapter", "") in ("emses", "emses_checkpoint"):
+        problems += emu_problems(project, run_dir)
     for key, want in rs["fixed"].items():
         if key not in flat:
             problems.append(f"the charter fixes {key} = {want!r}, but the run's input has no {key}")
@@ -1265,7 +1330,7 @@ def charter_problems(config: dict, rs: dict, project: Path, by_id: dict[str, dic
         problems.append(f"the run uses {adapter or '?'}, the base run {base_data.get('simulator', {}).get('adapter') or '?'}")
     keys = config["continue"]["keys"]
     free = list(keys.get(adapter, keys.get("*", []))) + list(rs["free"])
-    base_flat = flat_params(base_data.get("params", {}))
+    base_flat = effective_input(project, base.get("run_dir", ""), base_data)
     outside = []
     for key in sorted(set(flat) | set(base_flat)):
         if same_value(flat.get(key, MISSING), base_flat.get(key, MISSING)):
@@ -1333,7 +1398,8 @@ def research_gate_problems(config: dict, rs: dict, project: Path, by_id: dict[st
     if kind == "smoke" and "smoke" not in (run.get("tags") or []):
         problems.append(f"{rid}: a smoke run carries the tag smoke (runo new ... --tag smoke)")
     if kind in ("research", "smoke", "derive", "branch"):
-        problems += [f"{rid}: {p}" for p in charter_problems(config, rs, project, by_id, data, kind)]
+        problems += [f"{rid}: {p}" for p in charter_problems(config, rs, project, by_id, data, kind,
+                                                                    run.get("run_dir", ""))]
     if kind in ("research", "smoke", "derive"):
         problems += [f"{rid}: {p}" for p in why_problems(kind, data.get("run", {}).get("why", "") or "")]
     if kind in ("research", "derive"):
