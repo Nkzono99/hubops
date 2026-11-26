@@ -8,7 +8,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-5b6670" alt="License"></a>
 </p>
 
-runops-hub は、[runops](https://github.com/Nkzono99/runops) や `paperops` を個別に直接操作せず、
+runops-hub は、[runops](https://github.com/Nkzono99/runops) や [paperops](https://github.com/Nkzono99/paperops) を個別に直接操作せず、
 1 つの directory から AI エージェントと一緒に研究全体を回すための入口です。人が打つコマンドは最初の
 `runops-hub init` だけで、実験・論文・進捗スライドを工場のラインのようにつなげて進められます。
 
