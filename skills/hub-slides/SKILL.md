@@ -92,6 +92,16 @@ ai_image = "道具の名前"           # 画像生成 AI で作った絵のと�
 movie = "growth.webp"            # HTML 版で図の場所に流す動画（webp・gif・mp4・webm）。PDF と PNG には file が出る
 loop = false                     # mp4・webm を最後のコマで止める（既定は繰り返し。webp・gif は file 自体の設定）
 interactive = "viewer.html"      # movie の代わりに、HTML 版で図の場所に置く触れる図（1 つの HTML）
+preload = true                   # 重い触れる図を、前の枚を見ている間に裏で読み込んでおく
+
+[[figures]]                      # build が BEACH の run から作る 3D の図（下の「build が作る図」）
+[figures.mesh3d]
+runs = ["/LARGE1/…/R20261111-0002--…", "/LARGE1/…/R20261111-0003--…"]
+labels = ["天頂角 45°", "天頂角 60°"]
+
+[[figures]]                      # build がコマの画像から作るスライダーの図
+[figures.frames]
+files = "frames/*.png"
 
 [figures.text]                   # その枚だけの文。無ければ [text] が最初の 1 枚に出る
 found = "…"
@@ -168,6 +178,25 @@ card の directory に `make_fig.py` と `data.csv` を置き、PNG を同じ場
 - **発表。** `out/deck.html` をブラウザで開き、F で全画面、→ ← かホイールで送る（数字のあと Enter でその枚へ、
   ↓ か G で節ごとの一覧を開き ↑ か Esc で取り消す、? で操作の一覧）。動画はその枚に入ると頭から流れ、K か動画のクリックで止まる（mp4・webm）。
   図と動画は file に埋め込まれるので、deck.html 1 つを持っていけばよい。
+
+## build が作る図
+
+よく使う形は、card にデータを書けば build が HTML 版の図と PDF 用の静止画を作る。HTML を書かずに済む。
+
+- **`[figures.mesh3d]`：BEACH の表面を 3D で回す。** `runs`（run の directory。`work/latest` の
+  `mesh_triangles.csv` と `mesh_potential.csv`、`input/beach.toml` を読む）、`labels`、`quantity`
+  （`potential` か `charge_density`）、`limit`・`linear`（対称対数の尺度の端と線形の幅。既定は値から決める）、`note`。
+  run を並べると、どれを回しても全部が同じ向きに回り、色の尺度も共通になる。周期境界で切れた粒子はつなぎ直し、
+  光と太陽風の向きの矢印を入れる。PDF には同じ向きの静止画（build が描く SVG）が出る。読んだ値は card の
+  `mesh3d-<n>.json` に残り、run がその後に進むと build が知らせる（読み直すならその file を消す）。前の枚を見ている間に
+  裏で読み込まれる（`preload = false` で止める）。
+- **`[figures.frames]`：画像をスライダーで切り替える。** 時間のコマなら `files = "frames/*.png"`（自然順）と `labels`、
+  `name`（スライダーの名前）、`fps`。パラメータの走査なら `index = "frames.csv"`（`file` の列と、パラメータの列を 1〜2 個）で、
+  パラメータごとにスライダーが付く。コマは matplotlib で 1 枚ずつ描けばよい。PDF には `still`（無ければ最初のコマ）が出る。
+- これに当てはまらない触れる図だけ、`interactive` に自分で HTML を書く。
+
+HTML 版では、動画や触れる図の枚はまず PDF と同じ静止画を出し、読み込めたら差し替える。一度開いた触れる図は
+（8 個まで）読み込んだまま残り、戻ってきたときに描き直さない。
 
 ## build の検査と、PNG で見ること
 

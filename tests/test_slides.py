@@ -323,6 +323,81 @@ class SlidesTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("どちらか一方", out)
 
+    def beach_run(self, name: str, potential: float) -> Path:
+        """A tiny BEACH run: a floor (mesh 1) and a tetrahedron (mesh 2) cut by the periodic side x = 0."""
+        run = self.hub / "runs" / name
+        (run / "work" / "latest").mkdir(parents=True)
+        (run / "input").mkdir()
+        p = 1.0e-4
+        floor = [[0, 0, 0, p, 0, 0, 0, p, 0], [p, 0, 0, p, p, 0, 0, p, 0]]
+        a, b, c, d = (0.98e-4, 0.5e-4, 0.3e-4), (0.02e-4, 0.5e-4, 0.3e-4), (0.01e-4, 0.55e-4, 0.33e-4), (0.99e-4, 0.52e-4, 0.36e-4)
+        tetra = [[*a, *b, *c], [*a, *b, *d], [*a, *c, *d], [*b, *c, *d]]
+        rows = [(1, t) for t in floor] + [(2, t) for t in tetra]
+        lines = ["elem_idx,v0x,v0y,v0z,v1x,v1y,v1z,v2x,v2y,v2z,charge_C,mesh_id"]
+        lines += [f"{i + 1}," + ",".join(f"{x:.6e}" for x in t) + f",{-1e-15 * (i + 1):.3e},{m}" for i, (m, t) in enumerate(rows)]
+        (run / "work/latest/mesh_triangles.csv").write_text("\n".join(lines) + "\n")
+        (run / "work/latest/mesh_potential.csv").write_text(
+            "elem_idx,potential_V\n" + "".join(f"{i + 1},{potential * (1 if i % 2 else -1) * (i + 1):.4e}\n" for i in range(len(rows))))
+        (run / "work/latest/checkpoint_latest.txt").write_text("schema_version=1\nbatches=1000\n")
+        (run / "input/beach.toml").write_text(
+            "[run.batch]\nduration_s = 2.0\n[domain]\nbox_min = [0.0, 0.0, 0.0]\nbox_max = [1.0e-4, 1.0e-4, 3.0e-4]\n"
+            "periodic_axes = [\"x\", \"y\"]\n[[particles.species]]\ndrift_velocity_m_s = [0.0, 0.0, -4.0e5]\n"
+            "[[particles.species]]\nray_direction = [0.70710678, 0.0, -0.70710678]\n")
+        return run
+
+    def test_a_3d_surface_is_made_from_beach_runs_and_turns_together(self) -> None:
+        s = self.slides
+        self.call(s.cmd_new, "20261127", "--title", "個別ミーティング")
+        self.call(s.cmd_add, "20261127", "surface", "--section", "alpha", "--title", "表面電位")
+        one, two = self.beach_run("R1", 3.0), self.beach_run("R2", 50.0)
+        card = self.card("20261127", "surface")
+        card.write_text(card.read_text(encoding="utf-8").replace('# [[figures]]\n# file = "fig.png"\n',
+            f'[[figures]]\n[figures.mesh3d]\nruns = ["{one}", "{two}"]\nlabels = ["45°", "60°"]\n'), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 0, out)
+        self.assertIn("触れる図は 4 枚目", out)
+        deck = self.hub / "slides/20261127"
+        snap = json.loads((deck / "cards/surface/mesh3d-1.json").read_text(encoding="utf-8"))
+        self.assertEqual((len(snap["views"]), len(snap["geoms"]), snap["triangles"], snap["scale"]["bound"]), (2, 1, 6, 500.0))
+        verts = snap["geoms"][0]["vertices"]
+        tet = [verts[3 * k] for k in snap["geoms"][0]["triangles"][6:]]       # the tetrahedron, after unwrapping
+        self.assertLess(max(tet) - min(tet), 10.0)                             # in one piece (a radius-100 frame)
+        self.assertTrue((deck / "out/gen/surface-1.svg").is_file())
+        self.assertIn("/20261127/out/gen/surface-1.svg", (deck / "out/deck.typ").read_text(encoding="utf-8"))
+        page = (deck / "out/deck.html").read_text(encoding="utf-8")
+        data = json.loads(page.split('type="application/json">', 1)[1].split("</script>", 1)[0])
+        media = data["pages"][3]["media"]
+        self.assertEqual((media["kind"], media["preload"]), ("frame", True))
+        self.assertIn("45°", media["html"])
+        (one / "work/latest/mesh_potential.csv").write_text("elem_idx,potential_V\n" + "".join(f"{i + 1},1.0\n" for i in range(6)))
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 0, out)
+        self.assertIn("run の出力が mesh3d-1.json を作った後に変わっている", out)
+
+    def test_frames_switch_with_one_or_two_sliders(self) -> None:
+        s = self.slides
+        self.call(s.cmd_new, "20261127", "--title", "個別ミーティング")
+        self.call(s.cmd_add, "20261127", "sweep", "--section", "alpha", "--title", "走査")
+        card = self.card("20261127", "sweep")
+        for name in ("f-a1.png", "f-a2.png", "f-b1.png"):
+            png(card.parent / "frames" / name, 800, 400)
+        (card.parent / "frames.csv").write_text("# test\nfile,a,b\nframes/f-a1.png,1,x\nframes/f-a2.png,2,x\nframes/f-b1.png,1,y\n", encoding="utf-8")
+        card.write_text(card.read_text(encoding="utf-8").replace('# [[figures]]\n# file = "fig.png"\n',
+            '[[figures]]\n[figures.frames]\nindex = "frames.csv"\nstill = "frames/f-a2.png"\n'
+            '[[figures]]\ntitle = "コマ送り"\n[figures.frames]\nfiles = "frames/*.png"\nfps = 2\n'), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 0, out)
+        source = (self.hub / "slides/20261127/out/deck.typ").read_text(encoding="utf-8")
+        self.assertIn("/20261127/cards/sweep/frames/f-a2.png", source)          # the still named in the card
+        self.assertIn("/20261127/cards/sweep/frames/f-a1.png", source)          # the first frame by default
+        page = (self.hub / "slides/20261127/out/deck.html").read_text(encoding="utf-8")
+        data = json.loads(page.split('type="application/json">', 1)[1].split("</script>", 1)[0])
+        grid = json.loads(data["pages"][3]["media"]["html"].split("const D = ", 1)[1].split(";\n", 1)[0])
+        self.assertEqual([p["values"] for p in grid["params"]], [["1", "2"], ["x", "y"]])
+        self.assertEqual((len(grid["frames"]), grid["start"]), (3, [1, 0]))
+        flat = json.loads(data["pages"][4]["media"]["html"].split("const D = ", 1)[1].split(";\n", 1)[0])
+        self.assertEqual((flat["params"][0]["values"], flat["fps"]), (["f-a1", "f-a2", "f-b1"], 2.0))
+
     def test_the_size_of_a_movie_is_read_from_its_header(self) -> None:
         path = self.hub / "clip.mp4"
         tkhd = b"\0" * 4 + b"\0" * 20 + b"\0" * 16 + b"\0" * 36 + struct.pack(">II", 1280 << 16, 720 << 16)

@@ -33,7 +33,11 @@ The same pages also go into ``deck.html``, one file to present from a browser, w
 all slides by section. A figure may name a movie (``movie = "x.mp4"``, webm, gif or animated webp)
 or an interactive page (``interactive = "x.html"``, one self-contained file) beside its still
 (``file``): the PDF and the PNG show the still, and the HTML puts the movie or the page in the
-figure's place, under the marks. An animated WebP
+figure's place, under the marks. Two kinds of figure are made by the build from data named in the
+card (slide_views.py): ``[figures.mesh3d]``, BEACH surfaces in 3D that turn together, and
+``[figures.frames]``, images switched by sliders. In the HTML deck a movie or an interactive figure
+first shows the still and is swapped in once loaded; interactive figures stay loaded after their first
+visit, and those marked preload are loaded one by one while the browser is idle. An animated WebP
 (Pillow writes one) keeps full colour where a GIF has 256; MP4 needs ffmpeg to make. The pages there
 are Typst's SVG, so text stays sharp at any size; movies and figures are embedded in the file.
 
@@ -63,6 +67,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board as bd  # noqa: E402
+import slide_views as sv  # noqa: E402
 from projects import member_paths  # noqa: E402
 
 HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
@@ -248,7 +253,8 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                     "title": fig.get("title") or str(card.get("title", "")) + (f"：{fig['label']}" if fig.get("label") else ""),
                     "text": fig.get("text") or (card.get("text", {}) if n == 0 else {}),
                     "marks": fig.get("marks", []), "figure": None, "inset": None, "ai_image": bool(fig.get("ai_image")),
-                    "movie": None, "interactive": None,
+                    "movie": None, "interactive": None, "preload": bool(fig.get("preload")),
+                    "view": None,
                 }
                 if fig.get("file"):
                     path = cdir / fig["file"]
@@ -282,6 +288,11 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                         problems.append(f"{page['id']}: movie と interactive は 1 枚にどちらか一方")
                     else:
                         page["interactive"] = path
+                made = [k for k in ("mesh3d", "frames") if fig.get(k)]
+                if len(made) + bool(page["movie"]) + bool(page["interactive"]) > 1:
+                    problems.append(f"{page['id']}: movie・interactive・mesh3d・frames は 1 枚にどれか一つ")
+                elif made:
+                    page["view"] = (made[0], fig[made[0]], cdir, n)
                 if fig.get("table"):
                     path = cdir / fig["table"]
                     rows = []
@@ -300,6 +311,47 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                         problems.append(f"{page['id']}: 隅に置く図が無い（{ipath}）")
                 pages.append(page)
     return pages
+
+
+def make_views(pages: list[dict], deck: Path, problems: list[str]) -> None:
+    """Pages whose figure the build makes from data ([figures.mesh3d], [figures.frames]): the
+    interactive page and, unless the card gives `file`, the still for the PDF (out/gen/)."""
+    gen = deck / "out" / "gen"
+    if gen.is_dir():
+        shutil.rmtree(gen)
+    for p in pages:
+        if not p["view"]:
+            continue
+        gen.mkdir(parents=True, exist_ok=True)
+        kind, spec, cdir, n = p["view"]
+        stem = re.sub(r"[^A-Za-z0-9_-]+", "_", p["card"]) + f"-{n + 1}"
+        notes = p.setdefault("view_notes", [])
+        try:
+            if kind == "mesh3d":
+                data = sv.mesh3d_data(spec, cdir, cdir / f"mesh3d-{n + 1}.json", notes)
+                labels = [str(x) for x in (spec.get("labels") or [Path(v["run"]).name for v in data["views"]])]
+                if len(labels) != len(data["views"]):
+                    raise ValueError(f"{len(labels)} labels for {len(data['views'])} runs")
+                html = gen / f"{stem}.html"
+                html.write_text(sv.mesh3d_page(data, labels, str(spec.get("note", ""))), encoding="utf-8")
+                if not p["figure"]:
+                    still = gen / f"{stem}.svg"
+                    sv.mesh3d_still(data, labels, still)
+                    p["figure"], p["px"] = still, (sv.W, sv.H)
+                p["interactive"], p["preload"] = html, bool(spec.get("preload", True))
+                p["view_info"] = f"{len(data['views'])} 図、三角形 {data['triangles']}"
+            else:
+                page, still = sv.frames_page(spec, cdir, notes)
+                html = gen / f"{stem}.html"
+                html.write_text(page, encoding="utf-8")
+                if not p["figure"]:
+                    if still.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+                        raise ValueError(f"PDF に出すコマ {still.name} は PNG か JPEG にする（still = か file =）")
+                    p["figure"], p["px"] = still, image_size(still)
+                p["interactive"] = html
+                p["view_info"] = f"コマ {page.count('data:image/')}"
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+            problems.append(f"{p['id']}: {kind} を作れない（{exc}）")
 
 
 # ---------------------------------------------------------------- Typst pieces
@@ -541,7 +593,7 @@ def media_entry(page: dict, fig: tuple[float, float, float, float], notes: list[
             notes.append(f"触れる図が別の file を読む（{', '.join(local[:3])}）。deck.html には入らないので、1 つの HTML にまとめる")
         if len(text.encode("utf-8")) > MOVIE_WARN:
             notes.append(f"触れる図が {len(text.encode('utf-8')) / 1e6:.0f} MB。deck.html が重くなる")
-        return {"kind": "frame", "html": text, "box": box}
+        return {"kind": "frame", "html": text, "box": box, "preload": bool(page.get("preload"))}
     path = page["movie"]
     size = path.stat().st_size
     px = movie_size(path)
@@ -633,6 +685,8 @@ const stage = $("stage"), jump = $("jump"), help = $("help"), grid = $("grid"), 
 const urls = new Map(), blobs = new Map(), sectionOf = [];
 sections.forEach((s, k) => s.pages.forEach(i => { sectionOf[i] = k; }));
 let cur = -1, sel = 0, gifUrl = null, typed = "", idle = 0, built = false;
+const kept = new Map(), KEEP = 8;          // interactive figures stay loaded (hidden) once made
+let warming = false;
 let wheelSum = 0, wheelLast = 0, wheelHold = false;
 
 // Keys and the wheel inside an interactive figure come back to the deck unless the figure used them.
@@ -652,7 +706,8 @@ function blobUrl(key, make) {
   return urls.get(key);
 }
 const svgUrl = i => blobUrl("p" + i, () => new Blob([pages[i].svg], { type: "image/svg+xml" }));
-const thumbUrl = i => pages[i].still ? blobUrl("s" + i, () => new Blob([pages[i].still], { type: "image/svg+xml" })) : svgUrl(i);
+const stillUrl = i => blobUrl("s" + i, () => new Blob([pages[i].still], { type: "image/svg+xml" }));
+const thumbUrl = i => pages[i].still ? stillUrl(i) : svgUrl(i);
 function mediaBlob(i) {
   if (!blobs.has(i)) {
     const m = pages[i].media, s = atob(m.data), a = new Uint8Array(s.length);
@@ -667,6 +722,7 @@ function mediaElement(i) {
   if (m.kind === "frame") {                // an interactive figure: its own page, isolated from the deck
     el = document.createElement("iframe");
     el.setAttribute("sandbox", "allow-scripts");
+    el.addEventListener("load", () => { el.dataset.ready = "1"; }, { once: true });
     el.srcdoc = m.html + RELAY;
     el.addEventListener("mouseleave", () => { el.blur(); window.focus(); });
   } else if (m.kind === "image") {         // GIF, WebP: a new URL each time, so it starts from its first frame
@@ -682,22 +738,77 @@ function mediaElement(i) {
   return el;
 }
 
+function pageImage(url) {
+  const page = new Image();
+  page.className = "page"; page.alt = ""; page.draggable = false; page.src = url;
+  return page;
+}
+// A movie or an interactive figure can take a while: the page first shows the still of the PDF,
+// and the figure replaces it once it is ready. Interactive figures are kept loaded (hidden) after
+// their first visit, and those marked preload (the 3D surfaces) are loaded one by one while the
+// browser is idle, so they are usually ready on arrival and keep their view.
+function frameOf(i) {
+  let el = kept.get(i);
+  if (el) { kept.delete(i); kept.set(i, el); return el; }   // most recently used last
+  el = mediaElement(i);
+  el.style.visibility = "hidden";
+  stage.prepend(el);
+  kept.set(i, el);
+  for (const [k, old] of kept) {
+    if (kept.size <= KEEP) break;
+    if (k !== i && k !== cur) { old.remove(); kept.delete(k); }
+  }
+  return el;
+}
+function warm() {                          // one figure marked preload at a time, after the current page, when idle
+  if (warming) return;
+  warming = true;
+  const later = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 1500));
+  later(() => {
+    for (let d = 1; d < pages.length; d++) {
+      const i = (cur + d) % pages.length, m = pages[i].media;
+      if (!m || m.kind !== "frame" || !m.preload || kept.has(i)) continue;
+      const el = frameOf(i);
+      el.addEventListener("load", () => { warming = false; setTimeout(warm, 800); }, { once: true });
+      return;
+    }
+    warming = false;
+  });
+}
 async function show(i) {
   i = Math.max(0, Math.min(pages.length - 1, i));
   if (i === cur) return;
   cur = i;
-  const page = new Image();
-  page.className = "page"; page.alt = ""; page.draggable = false; page.src = svgUrl(i);
+  if (document.activeElement && document.activeElement.tagName === "IFRAME") { document.activeElement.blur(); window.focus(); }
+  const m = pages[i].media;
+  const media = m ? (m.kind === "frame" ? frameOf(i) : mediaElement(i)) : null;
+  const waiting = !!(media && pages[i].still && (m.kind === "frame" || m.kind === "video") && media.dataset.ready !== "1");
+  const page = pageImage(waiting ? stillUrl(i) : svgUrl(i));
   try { await page.decode(); } catch (e) {}
   if (cur !== i) return;                  // moved on while this page was decoding
-  const media = pages[i].media ? mediaElement(i) : null;
-  stage.querySelectorAll("video").forEach(v => v.pause());
-  stage.replaceChildren(...(media ? [media, page] : [page]));
+  stage.querySelectorAll("video").forEach(v => { if (v !== media) v.pause(); });
+  const keep = new Set(kept.values());
+  for (const c of [...stage.children]) {
+    if (c === media) continue;
+    if (keep.has(c)) c.style.visibility = "hidden"; else c.remove();
+  }
+  if (media) { media.style.visibility = ""; if (!media.isConnected) stage.prepend(media); }
+  stage.append(page);
+  if (waiting) {
+    const reveal = async () => {
+      const hole = pageImage(svgUrl(i));
+      try { await hole.decode(); } catch (e) {}
+      if (cur === i && page.isConnected) page.replaceWith(hole);
+    };
+    if (m.kind === "frame") media.addEventListener("load", reveal, { once: true });
+    else media.addEventListener("playing", reveal, { once: true });
+  }
   if (gifUrl) URL.revokeObjectURL(gifUrl);
   gifUrl = media && media.tagName === "IMG" ? media.src : null;
   if (media && media.tagName === "VIDEO") media.play().catch(() => {});
   history.replaceState(null, "", "#" + (i + 1));
   if (i + 1 < pages.length) new Image().src = svgUrl(i + 1);
+  warm();
 }
 function toggle() {
   const v = stage.querySelector("video");
@@ -813,8 +924,8 @@ document.addEventListener("keydown", e => {
 });
 document.addEventListener("wheel", e => { if (!e.ctrlKey) onWheel(e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY); }, { passive: true });
 window.addEventListener("message", e => {
-  const f = stage.querySelector("iframe");
-  if (!f || e.source !== f.contentWindow || !e.data || typeof e.data !== "object") return;
+  const f = [...stage.querySelectorAll("iframe")].find(x => x.contentWindow === e.source);
+  if (!f || !e.data || typeof e.data !== "object") return;
   if (e.data.deck === "key") {
     if (e.data.key === "Escape") { f.blur(); window.focus(); }
     else onKey({ key: String(e.data.key), shiftKey: !!e.data.shiftKey });
@@ -874,6 +985,7 @@ def cmd_build(argv: list[str]) -> int:
     problems: list[str] = []
     meta, sections = read_index(deck)
     pages = load_pages(deck, sections, problems)
+    make_views(pages, deck, problems)
 
     # Pass 1: measure every text block at every width it may get, and every title.
     aw = PAGE_W - 2 * MX
@@ -956,10 +1068,12 @@ def cmd_build(argv: list[str]) -> int:
                 notes.append(f"図の解像度が低い（幅{p['px'][0]}px を {fw * 2:.0f}px に拡大）")
         if p.get("stale"):
             notes.append("元の図が写しの後に更新されている")
+        notes += p.get("view_notes", [])
         report.append({"page": n, "id": p["id"], "section": p["section"], "kind": p["kind"], "title": p["title"],
                        "layout": lay["mode"], "figure_share": round(share, 3) if share else None,
                        "text_chars": chars, "ai_image": p["ai_image"], "movie": p["movie"].name if n in media and p["movie"] else None,
-                       "interactive": p["interactive"].name if n in media and p["interactive"] else None, "notes": notes})
+                       "interactive": p["interactive"].name if n in media and p["interactive"] else None,
+                       "generated": p["view"][0] if p["view"] else None, "notes": notes})
     (out / "deck.typ").write_text("\n".join(body) + "\n", encoding="utf-8")
     (out / "deck-html.typ").write_text("\n".join(html_body) + "\n", encoding="utf-8")
     for old in (out / "png").glob("*.png"):

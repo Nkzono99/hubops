@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D の表面</title>
+<style>
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #fff; user-select: none; -webkit-user-select: none;
+             font-family: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif; color: #233340; }
+#app { position: absolute; left: 0; top: 0; width: 1600px; height: 800px; transform-origin: 0 0; }
+.view { position: absolute; top: 0; height: 660px; }
+.view h2 { position: absolute; left: 0; right: 0; top: 6px; margin: 0; text-align: center; font-size: 28px; font-weight: 600; color: #33434f; }
+.view canvas { position: absolute; left: 0; top: 50px; height: 610px; cursor: grab; touch-action: none; }
+.view canvas:active { cursor: grabbing; }
+.arrow-label { position: absolute; font-size: 19px; white-space: nowrap; pointer-events: none; transform: translate(-50%, -130%); }
+#reset { position: absolute; right: 18px; top: 10px; font: inherit; font-size: 17px; padding: 4px 14px; color: #33434f; background: #fff;
+         border: 1px solid #a9b3ba; border-radius: 4px; cursor: pointer; z-index: 2; }
+#bar { position: absolute; left: 290px; top: 686px; width: 1020px; height: 80px; }
+#note { position: absolute; left: 0; right: 0; top: 772px; text-align: center; font-size: 15px; color: #66737c; }
+</style>
+</head>
+<body>
+<div id="app"><button id="reset" type="button">向きを戻す</button><canvas id="bar" width="2040" height="160"></canvas><div id="note"></div></div>
+<script>
+"use strict";
+const D = __DATA__;
+const $ = id => document.getElementById(id);
+const BOUND = D.scale.bound, LIN = D.scale.linear;
+// matplotlib's SymLogNorm (base 10, linscale 1) over the stops: blue negative, red positive
+const STOPS = D.stops.map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255));
+const ADJ = 1 / (1 - 1 / 10);
+const T = x => Math.abs(x) <= LIN ? x * ADJ : Math.sign(x) * LIN * (ADJ + Math.log10(Math.abs(x) / LIN));
+const norm = x => Math.min(1, Math.max(0, (T(x) - T(-BOUND)) / (T(BOUND) - T(-BOUND))));
+function colour(x) {
+  const t = norm(x) * (STOPS.length - 1), i = Math.min(STOPS.length - 2, Math.floor(t)), f = t - i;
+  return STOPS[i].map((c, k) => c + (STOPS[i + 1][k] - c) * f);
+}
+const cam = { yaw: D.home.yaw, pitch: D.home.pitch, dist: D.home.dist };
+
+function perspective(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+  return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0];
+}
+function lookAt(eye) {
+  const len = a => Math.hypot(...a), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const z = eye.map(v => v / len(eye)), up = [0, 0, 1];
+  let x = [up[1] * z[2] - up[2] * z[1], up[2] * z[0] - up[0] * z[2], up[0] * z[1] - up[1] * z[0]];
+  const lx = len(x); x = x.map(v => v / lx);
+  const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+  return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1];
+}
+function mul(a, b) {
+  const o = new Array(16).fill(0);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+  return o;
+}
+function eyeOf() {
+  const y = cam.yaw * Math.PI / 180, p = cam.pitch * Math.PI / 180;
+  return [cam.dist * Math.cos(p) * Math.sin(y), -cam.dist * Math.cos(p) * Math.cos(y), cam.dist * Math.sin(p)];
+}
+
+function meshArrays(geom, values) {
+  const V = geom.vertices, TRI = geom.triangles, N = TRI.length / 3;
+  const pos = new Float32Array(N * 9), nor = new Float32Array(N * 9), col = new Float32Array(N * 9);
+  for (let t = 0; t < N; t++) {
+    const p = [0, 1, 2].map(j => { const v = TRI[3 * t + j] * 3; return [V[v], V[v + 1], V[v + 2]]; });
+    const u = p[1].map((x, k) => x - p[0][k]), w = p[2].map((x, k) => x - p[0][k]);
+    let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const l = Math.hypot(...n) || 1; n = n.map(x => x / l);
+    const c = colour(values[t]);
+    for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) { pos[9 * t + 3 * j + k] = p[j][k]; nor[9 * t + 3 * j + k] = n[k]; col[9 * t + 3 * j + k] = c[k]; }
+  }
+  return { pos, nor, col, count: N * 3 };
+}
+function arrowArrays(a) {
+  const d = a.dir, side = [d[1], -d[0], 0];
+  const tip = d.map((x, k) => -x * D.arrow[0] + a.side * 30 * side[k]);
+  const tail = tip.map((x, k) => x - d[k] * D.arrow[1]), neck = tip.map((x, k) => x - d[k] * 16);
+  const ref = Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+  let e1 = [d[1] * ref[2] - d[2] * ref[1], d[2] * ref[0] - d[0] * ref[2], d[0] * ref[1] - d[1] * ref[0]];
+  const l1 = Math.hypot(...e1); e1 = e1.map(x => x / l1);
+  const e2 = [d[1] * e1[2] - d[2] * e1[1], d[2] * e1[0] - d[0] * e1[2], d[0] * e1[1] - d[1] * e1[0]];
+  const ring = (c, r, s) => { const q = 2 * Math.PI * s / 24; return c.map((x, k) => x + r * (Math.cos(q) * e1[k] + Math.sin(q) * e2[k])); };
+  const nrm = s => e1.map((x, k) => Math.cos(2 * Math.PI * s / 24) * x + Math.sin(2 * Math.PI * s / 24) * e2[k]);
+  const pos = [], nor = [];
+  const push = (p, n) => { pos.push(...p); nor.push(...n); };
+  for (let s = 0; s < 24; s++) {
+    const n0 = nrm(s), n1 = nrm(s + 1);
+    const a0 = ring(tail, 2.6, s), a1 = ring(tail, 2.6, s + 1), b0 = ring(neck, 2.6, s), b1 = ring(neck, 2.6, s + 1);
+    push(a0, n0); push(b0, n0); push(a1, n1); push(a1, n1); push(b0, n0); push(b1, n1);
+    const c0 = ring(neck, 7, s), c1 = ring(neck, 7, s + 1);
+    push(c0, n0); push(tip, n0); push(c1, n1);
+    push(c0, d.map(x => -x)); push(c1, d.map(x => -x)); push(neck, d.map(x => -x));
+  }
+  const rgb = [1, 3, 5].map(i => parseInt(a.colour.slice(i, i + 2), 16) / 255);
+  const col = new Float32Array(pos.length);
+  for (let i = 0; i < col.length; i += 3) col.set(rgb, i);
+  return { pos: new Float32Array(pos), nor: new Float32Array(nor), col, count: pos.length / 3, tail };
+}
+
+const VS = `attribute vec3 p; attribute vec3 n; attribute vec3 c; uniform mat4 m; uniform vec3 eye; varying vec3 vc;
+void main() { gl_Position = m * vec4(p, 1.0); vec3 v = normalize(eye - p); vc = c * (0.80 + 0.20 * abs(dot(n, v))); }`;
+const FS = `precision mediump float; varying vec3 vc; void main() { gl_FragColor = vec4(vc, 1.0); }`;
+function makeView(i, v) {
+  const [left, width] = D.layout[i];
+  const box = document.createElement("div");
+  box.className = "view"; Object.assign(box.style, { left: left + "px", width: width + "px" });
+  const h = document.createElement("h2"); h.textContent = v.label;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(width * 2); canvas.height = 1220; canvas.style.width = width + "px";
+  box.append(h, canvas);
+  const labels = v.arrows.map(a => { const s = document.createElement("div"); s.className = "arrow-label"; s.textContent = a.label; s.style.color = a.colour; box.append(s); return s; });
+  $("app").append(box);
+  const gl = canvas.getContext("webgl", { antialias: true, preserveDrawingBuffer: true });
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+  gl.useProgram(prog);
+  const arrows = v.arrows.map(arrowArrays);
+  const parts = [meshArrays(D.geoms[v.geom], v.values), ...arrows];
+  const bufs = parts.map(a => ["pos", "nor", "col"].map(k => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a[k], gl.STATIC_DRAW); return b; }));
+  const loc = ["p", "n", "c"].map(n => gl.getAttribLocation(prog, n));
+  const um = gl.getUniformLocation(prog, "m"), ue = gl.getUniformLocation(prog, "eye");
+  gl.enable(gl.DEPTH_TEST);
+  let m;
+  const project = p => {
+    const x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
+    const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+    return [(x / w + 1) / 2 * width, (1 - y / w) / 2 * 610];
+  };
+  return {
+    canvas,
+    draw() {
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      const eye = eyeOf();
+      m = mul(perspective(D.fov * Math.PI / 180, width / 610, 5, 5000), lookAt(eye));
+      gl.uniformMatrix4fv(um, false, new Float32Array(m)); gl.uniform3fv(ue, eye);
+      parts.forEach((a, k) => {
+        bufs[k].forEach((b, j) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(loc[j]); gl.vertexAttribPointer(loc[j], 3, gl.FLOAT, false, 0, 0); });
+        gl.drawArrays(gl.TRIANGLES, 0, a.count);
+      });
+      arrows.forEach((a, k) => { const [x, y] = project(a.tail); Object.assign(labels[k].style, { left: x + "px", top: (50 + y) + "px" }); });
+    },
+  };
+}
+const views = D.views.map((v, i) => makeView(i, v));
+const draw = () => views.forEach(v => v.draw());
+
+function bar() {
+  const c = $("bar"), g = c.getContext("2d"), s = 2, x0 = 40 * s, x1 = 980 * s, y0 = 4 * s, h = 22 * s;   // page x 330..1270, as the still
+  for (let px = x0; px < x1; px++) {
+    const u = (px - x0) / (x1 - x0), t = T(-BOUND) + u * (T(BOUND) - T(-BOUND));
+    const v = Math.abs(t) <= LIN * ADJ ? t / ADJ : Math.sign(t) * LIN * Math.pow(10, Math.abs(t) / LIN - ADJ);
+    g.fillStyle = "rgb(" + colour(v).map(q => Math.round(q * 255)).join(",") + ")"; g.fillRect(px, y0, 1, h);
+  }
+  g.strokeStyle = "#86939b"; g.lineWidth = s; g.strokeRect(x0, y0, x1 - x0, h);
+  g.fillStyle = "#33434f"; g.font = `${15 * s}px "Noto Sans CJK JP", sans-serif`; g.textAlign = "center";
+  for (const v of D.ticks) {
+    const px = x0 + norm(v) * (x1 - x0);
+    g.fillRect(px - s / 2, y0 + h, s, 5 * s);
+    g.fillText(String(v).replace("-", "−"), px, y0 + h + 22 * s);
+  }
+  g.font = `${17 * s}px "Noto Sans CJK JP", sans-serif`;
+  g.fillText(D.bar, (x0 + x1) / 2, y0 + h + 47 * s);
+}
+$("note").textContent = (D.note ? D.note + "　" : "") + "ドラッグで回転" + (views.length > 1 ? "（図は同じ向き）" : "") + "、ホイールで拡大。";
+
+let drag = null;
+views.forEach(({ canvas: c }) => {
+  c.addEventListener("pointerdown", e => { e.preventDefault(); drag = [e.clientX, e.clientY]; c.setPointerCapture(e.pointerId); });
+  c.addEventListener("pointermove", e => {
+    if (!drag) return;
+    const s = $("app").getBoundingClientRect().width / 1600;
+    cam.yaw -= (e.clientX - drag[0]) / s * 0.35;
+    cam.pitch = Math.max(-89, Math.min(89, cam.pitch + (e.clientY - drag[1]) / s * 0.35));
+    drag = [e.clientX, e.clientY];
+    draw();
+  });
+  c.addEventListener("pointerup", () => { drag = null; });
+  c.addEventListener("wheel", e => { e.preventDefault(); cam.dist = Math.max(D.home.dist * 0.3, Math.min(D.home.dist * 3, cam.dist * Math.exp(e.deltaY * 0.0012))); draw(); }, { passive: false });
+});
+$("reset").addEventListener("click", e => { Object.assign(cam, { yaw: D.home.yaw, pitch: D.home.pitch, dist: D.home.dist }); e.currentTarget.blur(); draw(); });
+function fit() {
+  const s = Math.min(innerWidth / 1600, innerHeight / 800);
+  $("app").style.transform = `translate(${(innerWidth - 1600 * s) / 2}px, ${(innerHeight - 800 * s) / 2}px) scale(${s})`;
+}
+addEventListener("resize", fit);
+fit(); bar(); draw();
+</script>
+</body>
+</html>

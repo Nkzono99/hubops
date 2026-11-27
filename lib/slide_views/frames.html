@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>コマ</title>
+<style>
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #fff; user-select: none; -webkit-user-select: none;
+             font-family: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif; color: #233340; }
+body { display: flex; flex-direction: column; }
+#view { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+#view img { max-width: 100%; max-height: 100%; object-fit: contain; -webkit-user-drag: none; }
+.row { flex: none; display: flex; align-items: center; gap: 12px; padding: 4px 14px; font-size: clamp(12px, 2.2vh, 20px); }
+.row label { flex: none; min-width: 5em; }
+.row input { flex: 1; accent-color: #E36C0A; }
+.row output { flex: none; min-width: 6em; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.row button { flex: none; font: inherit; padding: 1px 12px; border: 1px solid #a9b3ba; border-radius: 4px; background: #fff; color: inherit; cursor: pointer; }
+#missing { color: #7a848a; }
+</style>
+</head>
+<body>
+<div id="view"><img id="img" alt="" draggable="false"><span id="missing" hidden>この組み合わせのコマは無い</span></div>
+<script>
+"use strict";
+const D = __DATA__;
+const at = D.start.slice();
+const index = new Map(D.frames.map((f, i) => [f.keys.join(","), i]));
+const img = document.getElementById("img"), missing = document.getElementById("missing");
+const rows = D.params.map((p, k) => {
+  const row = document.createElement("div"); row.className = "row";
+  if (k === 0 && p.values.length > 1) {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = "再生"; b.id = "play";
+    b.addEventListener("mousedown", e => e.preventDefault());        // keep the focus where it was
+    b.addEventListener("click", toggle); row.append(b);
+  }
+  const label = document.createElement("label"); label.textContent = p.name;
+  const input = document.createElement("input"); input.type = "range"; input.min = 0; input.max = p.values.length - 1; input.step = 1;
+  input.addEventListener("input", () => { at[k] = +input.value; show(); });
+  const out = document.createElement("output");
+  row.append(label, input, out);
+  document.body.append(row);
+  return { input, out };
+});
+function show() {
+  rows.forEach((r, k) => { r.input.value = at[k]; r.out.textContent = D.params[k].values[at[k]]; });
+  const i = index.get(at.join(","));
+  img.hidden = i === undefined; missing.hidden = i !== undefined;
+  if (i !== undefined) img.src = D.frames[i].src;
+}
+let timer = 0;
+function toggle() {
+  const b = document.getElementById("play");
+  if (timer) { clearInterval(timer); timer = 0; b.textContent = "再生"; return; }
+  b.textContent = "停止";
+  const n = D.params[0].values.length;
+  timer = setInterval(() => {
+    if (at[0] === n - 1 && !D.loop) { toggle(); return; }
+    at[0] = (at[0] + 1) % n; show();
+  }, 1000 / D.fps);
+}
+D.frames.forEach(f => { new Image().src = f.src; });                  // decode ahead, so playing does not stutter
+show();
+</script>
+</body>
+</html>

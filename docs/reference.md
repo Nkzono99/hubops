@@ -69,7 +69,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 ## 進捗スライド（`./hub slides`）
 
-結果 1 つを card（`card.toml` と図または CSV 表）にして project ごとの節に足し、Typst で PDF と 1 枚ごとの PNG にします。同じ枚は 1 file の HTML 版（`out/deck.html`）にもなり、`movie` を書いた図は動画が流れ、`interactive` を書いた図は触れる HTML になります（PDF には静止画）。HTML 版はホイールでも送れ、↓ か G で節ごとの一覧を出せます。発表後は archive し、次の deck は前回からの差分だけで作ります。画像生成 AI による図には `ai_image` で印を付けられます。
+結果 1 つを card（`card.toml` と図または CSV 表）にして project ごとの節に足し、Typst で PDF と 1 枚ごとの PNG にします。同じ枚は 1 file の HTML 版（`out/deck.html`）にもなり、`movie` を書いた図は動画が流れ、`interactive` を書いた図は触れる HTML になります（PDF には静止画）。HTML 版はホイールでも送れ、↓ か G で節ごとの一覧を出せます。BEACH の run の 3D の表面（`[figures.mesh3d]`）と、画像をスライダーで切り替える図（`[figures.frames]`）は、card にデータを書けば build が作ります。発表後は archive し、次の deck は前回からの差分だけで作ります。画像生成 AI による図には `ai_image` で印を付けられます。
 
 - 書式: [lib/slides.py](../lib/slides.py) の冒頭
 - 作り方: [skills/hub-slides/SKILL.md](../skills/hub-slides/SKILL.md)
