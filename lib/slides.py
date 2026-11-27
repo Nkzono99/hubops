@@ -760,6 +760,9 @@ function frameOf(i) {
   }
   return el;
 }
+function shown(frame) {                    // tell a figure it is on screen again (a 3D view redraws)
+  try { frame.contentWindow.postMessage({ deck: "shown" }, "*"); } catch (e) {}
+}
 function warm() {                          // one figure marked preload at a time, after the current page, when idle
   if (warming) return;
   warming = true;
@@ -795,14 +798,24 @@ async function show(i) {
   if (media) { media.style.visibility = ""; if (!media.isConnected) stage.prepend(media); }
   stage.append(page);
   if (waiting) {
+    let done = false;
     const reveal = async () => {
+      if (done) return;
+      done = true;
       const hole = pageImage(svgUrl(i));
       try { await hole.decode(); } catch (e) {}
       if (cur === i && page.isConnected) page.replaceWith(hole);
+      if (m.kind === "frame") shown(media);
     };
-    if (m.kind === "frame") media.addEventListener("load", reveal, { once: true });
-    else media.addEventListener("playing", reveal, { once: true });
-  }
+    // The figure may have finished loading while the still was decoding: then reveal at once.
+    if (m.kind === "frame") {
+      media.addEventListener("load", reveal, { once: true });
+      if (media.dataset.ready === "1") reveal();
+    } else {
+      media.addEventListener("playing", reveal, { once: true });
+      if (!media.paused && media.readyState >= 3) reveal();
+    }
+  } else if (media && m.kind === "frame") shown(media);
   if (gifUrl) URL.revokeObjectURL(gifUrl);
   gifUrl = media && media.tagName === "IMG" ? media.src : null;
   if (media && media.tagName === "VIDEO") media.play().catch(() => {});

@@ -112,16 +112,22 @@ function makeView(i, v) {
   const labels = v.arrows.map(a => { const s = document.createElement("div"); s.className = "arrow-label"; s.textContent = a.label; s.style.color = a.colour; box.append(s); return s; });
   $("app").append(box);
   const gl = canvas.getContext("webgl", { antialias: true, preserveDrawingBuffer: true });
-  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-  const prog = gl.createProgram();
-  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
-  gl.useProgram(prog);
   const arrows = v.arrows.map(arrowArrays);
   const parts = [meshArrays(D.geoms[v.geom], v.values), ...arrows];
-  const bufs = parts.map(a => ["pos", "nor", "col"].map(k => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a[k], gl.STATIC_DRAW); return b; }));
-  const loc = ["p", "n", "c"].map(n => gl.getAttribLocation(prog, n));
-  const um = gl.getUniformLocation(prog, "m"), ue = gl.getUniformLocation(prog, "eye");
-  gl.enable(gl.DEPTH_TEST);
+  let prog, bufs, loc, um, ue, lost = false;
+  function setup() {                       // the GPU side; again after the context is lost and restored
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+    gl.useProgram(prog);
+    bufs = parts.map(a => ["pos", "nor", "col"].map(k => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a[k], gl.STATIC_DRAW); return b; }));
+    loc = ["p", "n", "c"].map(n => gl.getAttribLocation(prog, n));
+    um = gl.getUniformLocation(prog, "m"); ue = gl.getUniformLocation(prog, "eye");
+    gl.enable(gl.DEPTH_TEST);
+  }
+  setup();
+  canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); lost = true; });
+  canvas.addEventListener("webglcontextrestored", () => { lost = false; setup(); draw(); });
   let m;
   const project = p => {
     const x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
@@ -131,6 +137,7 @@ function makeView(i, v) {
   return {
     canvas,
     draw() {
+      if (lost) return;
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       const eye = eyeOf();
@@ -186,6 +193,7 @@ function fit() {
   $("app").style.transform = `translate(${(innerWidth - 1600 * s) / 2}px, ${(innerHeight - 800 * s) / 2}px) scale(${s})`;
 }
 addEventListener("resize", fit);
+addEventListener("message", e => { if (e.source === parent && e.data && e.data.deck === "shown") { fit(); draw(); } });
 fit(); bar(); draw();
 </script>
 </body>
