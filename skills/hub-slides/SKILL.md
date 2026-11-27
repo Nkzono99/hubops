@@ -7,7 +7,7 @@ description: Add a result to the hub's progress slides, or build and archive a d
 
 hub の `slides/` に、結果 1 つを card 1 つとして溜めていき、発表ごとの deck にまとめる。
 deck は PDF（と 1 枚ごとの PNG）になる。同じ枚を 1 file の HTML 版（`out/deck.html`）にも書き出し、
-動画はそこで流れる（下の「動画」）。発表したら archive し、次の deck は前回からの差分だけで作る。
+動画と触れる図はそこで動く。PDF には同じ場所に静止画が出る（下の「動画と触れる図」）。発表したら archive し、次の deck は前回からの差分だけで作る。
 
 ```
 slides/
@@ -91,6 +91,7 @@ inset = "_library/conductor_with_terrain/geometry/fig.png"   # 右上隅の小�
 ai_image = "道具の名前"           # 画像生成 AI で作った絵のときだけ。図の右下に「生成AI画像」の印が出る
 movie = "growth.webp"            # HTML 版で図の場所に流す動画（webp・gif・mp4・webm）。PDF と PNG には file が出る
 loop = false                     # mp4・webm を最後のコマで止める（既定は繰り返し。webp・gif は file 自体の設定）
+interactive = "viewer.html"      # movie の代わりに、HTML 版で図の場所に置く触れる図（1 つの HTML）
 
 [figures.text]                   # その枚だけの文。無ければ [text] が最初の 1 枚に出る
 found = "…"
@@ -135,9 +136,10 @@ card の directory に `make_fig.py` と `data.csv` を置き、PNG を同じ場
 - 実行は、図の library がある Python で、site の規則に従う。描いた図の `[[figures]]` には `from` を書かず、
   `[source]` の `data` に元の file を書く（`from` は写した図が元と同じかを確かめるためのもの）。
 
-## 動画（HTML 版）
+## 動画と触れる図（HTML 版）
 
 時間の変化や堆積の進み方のように、コマを並べるより動きで見せた方が伝わる結果は、動画の枚にする。
+回したり、時刻や条件を手で動かしたりして見せたいものは、触れる図にする。どちらも PDF には静止画が出る。
 
 - **PDF には静止画、HTML 版には動画。** `[[figures]]` に `file`（静止画）と `movie` を書く。静止画は動画の
   コマの 1 枚（最後のコマなど）にして、縦横比をそろえる（違うと build が `※` で知らせ、HTML では動画の周りに余白が出る）。
@@ -154,13 +156,18 @@ card の directory に `make_fig.py` と `data.csv` を置き、PNG を同じ場
   frames[0].save("growth.webp", save_all=True, append_images=frames[1:], duration=500, loop=0, lossless=True)
   frames[-1].save("growth-last.png")
   ```
+- **触れる図は 1 つの HTML にする。** `interactive = "x.html"`。script、style、画像は data URI などで中に入れる
+  （別の file を読むと build が `※` で知らせる。CDN から読む library は、発表の場でネットにつながっているときだけ動く）。
+  HTML 版はこの file を図の枠の大きさで置くので、中身は枠いっぱい（`width: 100%`、`height: 100%`）に描く。
+  ページ送りのキーとホイールは、図が使わなければ（`preventDefault` しない、入力欄に focus が無い）deck に戻る。
+  Esc か、マウスを図の外に出すと deck の操作に戻る。例はコマのスライダー（hub の `slides/_tools/html-demo/cards/offset-decay/make_slider.py`）。
 - **図への書き込みは動画の上に重なる。** `marks` はどのコマでも正しい場所と名前だけにする。時刻や、動くものの名前は
   動画のコマの中に描く。
 - **PNG では静止画しか見えない。** 動画は最初・途中・最後のコマを開いて、文や label と食い違わないか確かめる。
   HTML 版での見え方は、site で使える headless browser があれば撮って確かめる（場所は hub の `slides/README.md`）。
-- **発表。** `out/deck.html` をブラウザで開き、F で全画面、→ ← で送る（数字のあと Enter でその枚へ、? で操作の一覧）。
-  動画はその枚に入ると頭から流れ、K か動画のクリックで止まる（mp4・webm）。figure と動画は file に埋め込まれるので、
-  deck.html 1 つを持っていけばよい。
+- **発表。** `out/deck.html` をブラウザで開き、F で全画面、→ ← かホイールで送る（数字のあと Enter でその枚へ、
+  ↓ か G で節ごとの一覧、? で操作の一覧）。動画はその枚に入ると頭から流れ、K か動画のクリックで止まる（mp4・webm）。
+  図と動画は file に埋め込まれるので、deck.html 1 つを持っていけばよい。
 
 ## build の検査と、PNG で見ること
 

@@ -29,9 +29,11 @@ gets a fixed mark on the slide, so it is never taken for a plot of results. The 
 is recorded in card.toml and is not shown. Text heights are measured by Typst first
 (``typst query``), so the choice uses real line breaks.
 
-The same pages also go into ``deck.html``, one file to present from a browser. A figure may name
-a movie (``movie = "x.mp4"``, webm, gif or animated webp) beside its still (``file``): the PDF and the PNG show
-the still, and the HTML plays the movie in the figure's place, under the marks. An animated WebP
+The same pages also go into ``deck.html``, one file to present from a browser, with an overview of
+all slides by section. A figure may name a movie (``movie = "x.mp4"``, webm, gif or animated webp)
+or an interactive page (``interactive = "x.html"``, one self-contained file) beside its still
+(``file``): the PDF and the PNG show the still, and the HTML puts the movie or the page in the
+figure's place, under the marks. An animated WebP
 (Pillow writes one) keeps full colour where a GIF has 256; MP4 needs ffmpeg to make. The pages there
 are Typst's SVG, so text stays sharp at any size; movies and figures are embedded in the file.
 
@@ -246,7 +248,7 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                     "title": fig.get("title") or str(card.get("title", "")) + (f"：{fig['label']}" if fig.get("label") else ""),
                     "text": fig.get("text") or (card.get("text", {}) if n == 0 else {}),
                     "marks": fig.get("marks", []), "figure": None, "inset": None, "ai_image": bool(fig.get("ai_image")),
-                    "movie": None,
+                    "movie": None, "interactive": None,
                 }
                 if fig.get("file"):
                     path = cdir / fig["file"]
@@ -268,6 +270,18 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                         problems.append(f"{page['id']}: 動画には PDF に出す静止画（file）も要る")
                     else:
                         page["movie"], page["loop"] = path, bool(fig.get("loop", True))
+                if fig.get("interactive"):
+                    path = cdir / fig["interactive"]
+                    if path.suffix.lower() not in (".html", ".htm"):
+                        problems.append(f"{page['id']}: 触れる図は 1 つの HTML の file（{path.name}）")
+                    elif not path.is_file():
+                        problems.append(f"{page['id']}: 触れる図が無い（{path}）")
+                    elif not fig.get("file"):
+                        problems.append(f"{page['id']}: 触れる図には PDF に出す静止画（file）も要る")
+                    elif page["movie"]:
+                        problems.append(f"{page['id']}: movie と interactive は 1 枚にどちらか一方")
+                    else:
+                        page["interactive"] = path
                 if fig.get("table"):
                     path = cdir / fig["table"]
                     rows = []
@@ -514,89 +528,159 @@ def section_typst(name: str, about: str, number: int) -> str:
 
 # ---------------------------------------------------------------- the HTML deck
 
-def movie_entry(page: dict, fig: tuple[float, float, float, float], notes: list[str]) -> dict:
-    """What the HTML deck needs to play a page's movie: its bytes and the figure's box in percent."""
+def media_entry(page: dict, fig: tuple[float, float, float, float], notes: list[str]) -> dict:
+    """What the HTML deck puts in a figure's place: a movie (its bytes) or an interactive page (its
+    text), with the figure's box in percent of the slide."""
+    x, y, w, h = fig
+    box = [round(100 * x / PAGE_W, 3), round(100 * y / PAGE_H, 3), round(100 * w / PAGE_W, 3), round(100 * h / PAGE_H, 3)]
+    if page["interactive"]:
+        text = page["interactive"].read_text(encoding="utf-8")
+        local = sorted({m for m in re.findall(r"""(?:src|href)\s*=\s*["']([^"'#][^"']*)""", text)
+                        if not re.match(r"(?:data|https?|blob|javascript|mailto):", m)})
+        if local:
+            notes.append(f"触れる図が別の file を読む（{', '.join(local[:3])}）。deck.html には入らないので、1 つの HTML にまとめる")
+        if len(text.encode("utf-8")) > MOVIE_WARN:
+            notes.append(f"触れる図が {len(text.encode('utf-8')) / 1e6:.0f} MB。deck.html が重くなる")
+        return {"kind": "frame", "html": text, "box": box}
     path = page["movie"]
     size = path.stat().st_size
     px = movie_size(path)
     if px and abs((px[0] / px[1]) / (page["px"][0] / page["px"][1]) - 1) > 0.03:
         notes.append(f"動画（{px[0]}×{px[1]}）と静止画（{page['px'][0]}×{page['px'][1]}）の縦横比が違う。HTML では動画の周りに余白が出る")
     if size > MOVIE_WARN:
-        notes.append(f"動画が {size / 1e6:.0f} MB。deck.html が重くなる（mp4 にするか、コマを減らす）")
-    x, y, w, h = fig
-    return {"mime": MOVIE_TYPES[path.suffix.lower()], "loop": page["loop"],
-            "box": [round(100 * x / PAGE_W, 3), round(100 * y / PAGE_H, 3), round(100 * w / PAGE_W, 3), round(100 * h / PAGE_H, 3)],
+        notes.append(f"動画が {size / 1e6:.0f} MB。deck.html が重くなる（webp か mp4 にするか、コマを減らす）")
+    mime = MOVIE_TYPES[path.suffix.lower()]
+    return {"kind": "image" if mime.startswith("image/") else "video", "mime": mime, "loop": page["loop"], "box": box,
             "data": base64.b64encode(path.read_bytes()).decode("ascii")}
 
 
-def deck_html(title: str, svgs: list[str], movies: dict[int, dict]) -> str:
-    """One self-contained file: the pages as SVG text, decoded one at a time, and the movies."""
-    pages = [dict(svg=svg, **({"movie": movies[k]} if k in movies else {})) for k, svg in enumerate(svgs, start=1)]
-    data = json.dumps(pages, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/").replace("<!--", "\\u003c!--")
+def deck_html(title: str, svgs: list[str], stills: dict[int, str], media: dict[int, dict], sections: list[dict]) -> str:
+    """One self-contained file: the pages as SVG text (decoded one at a time), the movies and
+    interactive figures, and the sections for the overview. A page with media also keeps its
+    still, for the overview."""
+    pages = []
+    for k, svg in enumerate(svgs, start=1):
+        page = {"svg": svg}
+        if k in media:
+            page["media"] = media[k]
+            if k in stills:
+                page["still"] = stills[k]
+        pages.append(page)
+    data = (json.dumps({"pages": pages, "sections": sections}, ensure_ascii=False, separators=(",", ":"))
+            .replace("</", "<\\/").replace("<!--", "\\u003c!--"))
     return (HTML_DECK.replace("__TITLE__", html.escape(title)).replace("__RATIO__", f"{PAGE_W:g} / {PAGE_H:g}")
-            .replace("__PAGES__", data))
+            .replace("__DECK__", data))
 
 
-HTML_DECK = """<!doctype html>
+HTML_DECK = r"""<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
 <style>
-html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; }
+html, body { margin: 0; height: 100%; background: #fff; overflow: hidden;
+             font-family: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif; }
 body.idle { cursor: none; }
 #stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
          width: min(100vw, calc(100vh * __RATIO__)); aspect-ratio: __RATIO__; background: #fff; }
 #stage > * { position: absolute; display: block; }
 #stage > .page { left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
-#stage > .movie { object-fit: contain; z-index: 0; }
-#help, #jump { position: fixed; z-index: 2; font: 14px/1.7 sans-serif; color: #333; }
+#stage > .media { object-fit: contain; z-index: 0; border: 0; background: #fff; }
+.hud { position: fixed; z-index: 3; font-size: 14px; line-height: 1.7; color: #333; }
 #help { right: 12px; bottom: 12px; display: none; background: #fff; border: 1px solid #bbb; border-radius: 4px; padding: 8px 14px; }
 #help.on { display: block; }
-#jump { left: 12px; bottom: 8px; font-size: 18px; }
+#jump { left: 84px; bottom: 10px; font-size: 18px; }
+#open-grid { left: 12px; bottom: 12px; padding: 3px 12px; font: inherit; color: #333; background: #fff; border: 1px solid #bbb;
+             border-radius: 4px; cursor: pointer; opacity: 0; transition: opacity .2s; }
+body.moving #open-grid { opacity: 1; }
+#grid { position: fixed; inset: 0; z-index: 4; display: none; background: #1f1f1f; color: #ddd; }
+#grid.on { display: flex; }
+#grid nav { width: 220px; flex: none; padding: 16px 0; border-right: 1px solid #3a3a3a; overflow-y: auto; }
+#grid nav .back { display: block; margin: 0 16px 22px; width: 42px; height: 42px; border: 2px solid #ccc; border-radius: 50%;
+                  background: none; color: #ccc; font-size: 20px; line-height: 1; cursor: pointer; }
+#grid nav h2 { margin: 0 16px 12px; font-size: 22px; font-weight: 600; color: #eee; }
+#grid nav a { display: block; margin: 2px 10px; padding: 6px 10px; border-radius: 3px; color: #ccc; font-size: 14px; cursor: pointer; }
+#grid nav a.on { background: #E36C0A; color: #fff; }
+#grid main { flex: 1; overflow-y: auto; padding: 6px 40px 40px; }
+#grid h3 { margin: 22px 0 12px; font-size: 15px; font-weight: 600; color: #ccc; }
+#grid .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 20px 34px; }
+#grid figure { margin: 0; cursor: pointer; }
+#grid figure img { display: block; box-sizing: border-box; width: 100%; aspect-ratio: __RATIO__; background: #fff;
+                   border: 3px solid #1f1f1f; border-radius: 3px; }
+#grid figure.sel img { border-color: #E36C0A; }
+#grid figcaption { margin-top: 4px; font-size: 15px; color: #aaa; }
+#grid figure.sel figcaption { color: #E36C0A; }
 </style>
 </head>
 <body>
 <div id="stage"></div>
-<div id="jump"></div>
-<div id="help">→ ↓ Space PageDown：次　← ↑ PageUp：前<br>Home／End：最初／最後　数字のあと Enter：その枚へ<br>
+<button id="open-grid" class="hud" type="button">一覧</button>
+<div id="jump" class="hud"></div>
+<div id="help" class="hud">→ Space PageDown ホイール：次　← ↑ PageUp：前<br>
+↓ か G か左下の「一覧」：一覧（クリックか Enter でその枚へ、Esc で戻る）<br>
+Home／End：最初／最後　数字のあと Enter：その枚へ<br>
 F：全画面　K か動画のクリック：動画の停止・再生　?：この表示</div>
-<script id="pages" type="application/json">__PAGES__</script>
+<div id="grid"><nav><button class="back" type="button" title="戻る">←</button><h2>セクション</h2></nav><main></main></div>
+<script id="deck" type="application/json">__DECK__</script>
 <script>
 "use strict";
-const pages = JSON.parse(document.getElementById("pages").textContent);
-const stage = document.getElementById("stage"), jump = document.getElementById("jump"), help = document.getElementById("help");
-const svgUrls = new Map(), movieBlobs = new Map();
-let cur = -1, gifUrl = null, typed = "", idle = 0;
+const deck = JSON.parse(document.getElementById("deck").textContent);
+const pages = deck.pages, sections = deck.sections;
+const $ = id => document.getElementById(id);
+const stage = $("stage"), jump = $("jump"), help = $("help"), grid = $("grid"), gridMain = grid.querySelector("main");
+const urls = new Map(), blobs = new Map(), sectionOf = [];
+sections.forEach((s, k) => s.pages.forEach(i => { sectionOf[i] = k; }));
+let cur = -1, sel = 0, gifUrl = null, typed = "", idle = 0, built = false;
+let wheelSum = 0, wheelLast = 0, wheelHold = false;
 
-function svgUrl(i) {
-  if (!svgUrls.has(i)) svgUrls.set(i, URL.createObjectURL(new Blob([pages[i].svg], { type: "image/svg+xml" })));
-  return svgUrls.get(i);
+// Keys and the wheel inside an interactive figure come back to the deck unless the figure used them.
+const RELAY = `<script>(() => {
+  const own = t => /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable;
+  addEventListener("keydown", e => {
+    if ((e.defaultPrevented || own(e.target)) && e.key !== "Escape") return;
+    parent.postMessage({ deck: "key", key: e.key, shiftKey: e.shiftKey }, "*");
+  });
+  addEventListener("wheel", e => {
+    if (!e.defaultPrevented && !e.ctrlKey) parent.postMessage({ deck: "wheel", dy: e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY }, "*");
+  });
+})();<\/script>`;
+
+function blobUrl(key, make) {
+  if (!urls.has(key)) urls.set(key, URL.createObjectURL(make()));
+  return urls.get(key);
 }
-function movieBlob(i) {
-  if (!movieBlobs.has(i)) {
-    const m = pages[i].movie, s = atob(m.data), a = new Uint8Array(s.length);
+const svgUrl = i => blobUrl("p" + i, () => new Blob([pages[i].svg], { type: "image/svg+xml" }));
+const thumbUrl = i => pages[i].still ? blobUrl("s" + i, () => new Blob([pages[i].still], { type: "image/svg+xml" })) : svgUrl(i);
+function mediaBlob(i) {
+  if (!blobs.has(i)) {
+    const m = pages[i].media, s = atob(m.data), a = new Uint8Array(s.length);
     for (let k = 0; k < s.length; k++) a[k] = s.charCodeAt(k);
-    movieBlobs.set(i, { blob: new Blob([a], { type: m.mime }), url: null });
+    blobs.set(i, new Blob([a], { type: m.mime }));
   }
-  return movieBlobs.get(i);
+  return blobs.get(i);
 }
-function movieElement(i) {
-  const m = pages[i].movie, mb = movieBlob(i);
+function mediaElement(i) {
+  const m = pages[i].media;
   let el;
-  if (m.mime.startsWith("image/")) {     // GIF, WebP: a new URL each time, so it starts from its first frame
+  if (m.kind === "frame") {                // an interactive figure: its own page, isolated from the deck
+    el = document.createElement("iframe");
+    el.setAttribute("sandbox", "allow-scripts");
+    el.srcdoc = m.html + RELAY;
+    el.addEventListener("mouseleave", () => { el.blur(); window.focus(); });
+  } else if (m.kind === "image") {         // GIF, WebP: a new URL each time, so it starts from its first frame
     el = new Image();
-    el.src = URL.createObjectURL(mb.blob);
+    el.src = URL.createObjectURL(mediaBlob(i));
   } else {
-    if (!mb.url) mb.url = URL.createObjectURL(mb.blob);
     el = document.createElement("video");
-    el.muted = true; el.playsInline = true; el.loop = m.loop; el.preload = "auto"; el.src = mb.url;
+    el.muted = true; el.playsInline = true; el.loop = m.loop; el.preload = "auto";
+    el.src = blobUrl("m" + i, () => mediaBlob(i));
   }
-  el.className = "movie";
+  el.className = "media";
   [el.style.left, el.style.top, el.style.width, el.style.height] = m.box.map(v => v + "%");
   return el;
 }
+
 async function show(i) {
   i = Math.max(0, Math.min(pages.length - 1, i));
   if (i === cur) return;
@@ -605,12 +689,12 @@ async function show(i) {
   page.className = "page"; page.alt = ""; page.src = svgUrl(i);
   try { await page.decode(); } catch (e) {}
   if (cur !== i) return;                  // moved on while this page was decoding
-  const movie = pages[i].movie ? movieElement(i) : null;
+  const media = pages[i].media ? mediaElement(i) : null;
   stage.querySelectorAll("video").forEach(v => v.pause());
-  stage.replaceChildren(...(movie ? [movie, page] : [page]));
+  stage.replaceChildren(...(media ? [media, page] : [page]));
   if (gifUrl) URL.revokeObjectURL(gifUrl);
-  gifUrl = movie && movie.tagName === "IMG" ? movie.src : null;
-  if (movie && movie.tagName === "VIDEO") movie.play().catch(() => {});
+  gifUrl = media && media.tagName === "IMG" ? media.src : null;
+  if (media && media.tagName === "VIDEO") media.play().catch(() => {});
   history.replaceState(null, "", "#" + (i + 1));
   if (i + 1 < pages.length) new Image().src = svgUrl(i + 1);
 }
@@ -618,26 +702,130 @@ function toggle() {
   const v = stage.querySelector("video");
   if (v) v.paused ? v.play() : v.pause();
 }
-document.addEventListener("keydown", e => {
-  if (e.altKey || e.ctrlKey || e.metaKey) return;
+
+// The overview: every slide by section, like a slide sorter.
+function buildGrid() {
+  const nav = grid.querySelector("nav");
+  sections.forEach((s, k) => {
+    const a = document.createElement("a");
+    a.textContent = s.name; a.dataset.k = k;
+    a.addEventListener("click", () => {
+      gridMain.querySelector(`section[data-k="${k}"]`).scrollIntoView({ block: "start" });
+      select(s.pages[0]);
+    });
+    nav.append(a);
+    const sec = document.createElement("section"), h = document.createElement("h3"), box = document.createElement("div");
+    sec.dataset.k = k; h.textContent = s.name; box.className = "thumbs";
+    for (const i of s.pages) {
+      const f = document.createElement("figure"), im = new Image(), c = document.createElement("figcaption");
+      f.dataset.i = i; im.loading = "lazy"; im.alt = ""; im.src = thumbUrl(i); c.textContent = i + 1;
+      f.append(im, c);
+      f.addEventListener("click", () => closeGrid(i));
+      box.append(f);
+    }
+    sec.append(h, box);
+    gridMain.append(sec);
+  });
+  grid.querySelector(".back").addEventListener("click", () => closeGrid(cur));
+  built = true;
+}
+const figureOf = i => gridMain.querySelector(`figure[data-i="${i}"]`);
+function select(i, block) {
+  i = Math.max(0, Math.min(pages.length - 1, i));
+  gridMain.querySelectorAll("figure.sel").forEach(f => f.classList.remove("sel"));
+  const f = figureOf(i);
+  f.classList.add("sel");
+  f.scrollIntoView({ block: block || "nearest" });
+  sel = i;
+  grid.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", +a.dataset.k === sectionOf[i]));
+}
+function vertical(dir) {                   // the nearest slide in the row above or below
+  const r0 = figureOf(sel).getBoundingClientRect(), cx = r0.left + r0.width / 2;
+  const rows = [...gridMain.querySelectorAll("figure")].map(f => [f, f.getBoundingClientRect()])
+    .filter(([, r]) => dir * (r.top - r0.top) > 5);
+  if (!rows.length) return;
+  const next = dir > 0 ? Math.min(...rows.map(([, r]) => r.top)) : Math.max(...rows.map(([, r]) => r.top));
+  const row = rows.filter(([, r]) => Math.abs(r.top - next) < 5);
+  row.sort((a, b) => Math.abs(a[1].left + a[1].width / 2 - cx) - Math.abs(b[1].left + b[1].width / 2 - cx));
+  select(+row[0][0].dataset.i);
+}
+function openGrid() {
+  if (!built) buildGrid();
+  grid.classList.add("on");
+  stage.querySelectorAll("video").forEach(v => v.pause());
+  select(cur, "center");
+}
+function closeGrid(i) {
+  grid.classList.remove("on");
+  cur = -1;                                // show again, so a movie starts from its beginning
+  show(i);
+}
+
+function onKey(e) {
   const k = e.key;
-  if (/^[0-9]$/.test(k)) { typed += k; jump.textContent = typed; return; }
-  if (k === "Enter" && typed) { show(parseInt(typed, 10) - 1); typed = ""; jump.textContent = ""; return; }
+  if (grid.classList.contains("on")) {
+    if (k === "ArrowRight") select(sel + 1);
+    else if (k === "ArrowLeft") select(sel - 1);
+    else if (k === "ArrowDown") vertical(1);
+    else if (k === "ArrowUp") vertical(-1);
+    else if (k === "Home") select(0);
+    else if (k === "End") select(pages.length - 1);
+    else if (k === "Enter" || k === " ") closeGrid(sel);
+    else if (["Escape", "g", "G"].includes(k)) closeGrid(cur);
+    else return false;
+    return true;
+  }
+  if (/^[0-9]$/.test(k)) { typed += k; jump.textContent = typed; return true; }
+  if (k === "Enter" && typed) { show(parseInt(typed, 10) - 1); typed = ""; jump.textContent = ""; return true; }
   typed = ""; jump.textContent = "";
-  if ((k === " " && e.shiftKey) || ["ArrowLeft", "ArrowUp", "PageUp", "Backspace", "p"].includes(k)) { e.preventDefault(); show(cur - 1); }
-  else if ([" ", "ArrowRight", "ArrowDown", "PageDown", "Enter", "n"].includes(k)) { e.preventDefault(); show(cur + 1); }
+  if ((k === " " && e.shiftKey) || ["ArrowLeft", "ArrowUp", "PageUp", "Backspace", "p"].includes(k)) show(cur - 1);
+  else if ([" ", "ArrowRight", "PageDown", "Enter", "n"].includes(k)) show(cur + 1);
+  else if (["ArrowDown", "g", "G"].includes(k)) openGrid();
   else if (k === "Home") show(0);
   else if (k === "End") show(pages.length - 1);
   else if (k === "f" || k === "F") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
   else if (k === "k" || k === "K") toggle();
   else if (k === "?" || k === "h") help.classList.toggle("on");
   else if (k === "Escape") help.classList.remove("on");
+  else return false;
+  return true;
+}
+// One page per wheel gesture: after a turn, wait for the wheel to rest (a trackpad keeps sending while it coasts).
+function onWheel(dy) {
+  if (grid.classList.contains("on")) return;
+  const now = performance.now(), quiet = now - wheelLast > 250;
+  wheelLast = now;
+  if (wheelHold && !quiet) return;
+  wheelHold = false;
+  if (quiet) wheelSum = 0;
+  wheelSum += dy;
+  if (Math.abs(wheelSum) >= 40) {
+    show(cur + Math.sign(wheelSum));
+    wheelSum = 0;
+    wheelHold = true;
+  }
+}
+
+document.addEventListener("keydown", e => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (onKey(e)) e.preventDefault();
+});
+document.addEventListener("wheel", e => { if (!e.ctrlKey) onWheel(e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY); }, { passive: true });
+window.addEventListener("message", e => {
+  const f = stage.querySelector("iframe");
+  if (!f || e.source !== f.contentWindow || !e.data || typeof e.data !== "object") return;
+  if (e.data.deck === "key") {
+    if (e.data.key === "Escape") { f.blur(); window.focus(); }
+    else onKey({ key: String(e.data.key), shiftKey: !!e.data.shiftKey });
+  } else if (e.data.deck === "wheel") onWheel(Number(e.data.dy) || 0);
 });
 stage.addEventListener("click", e => { if (e.target.tagName === "VIDEO") toggle(); });
+$("open-grid").addEventListener("click", e => { e.currentTarget.blur(); openGrid(); });
 document.addEventListener("mousemove", () => {
   document.body.classList.remove("idle");
+  document.body.classList.add("moving");
   clearTimeout(idle);
-  idle = setTimeout(() => document.body.classList.add("idle"), 2000);
+  idle = setTimeout(() => { document.body.classList.add("idle"); document.body.classList.remove("moving"); }, 2000);
 });
 window.addEventListener("hashchange", () => show(parseInt(location.hash.slice(1), 10) - 1 || 0));
 show((parseInt(location.hash.slice(1), 10) || 1) - 1);
@@ -720,7 +908,7 @@ def cmd_build(argv: list[str]) -> int:
     if not fits:
         problems.append("「今回行ったこと」が2列でも収まらない。新規の card のタイトルを短くするか、節をまとめる")
     body, report = [head, front_typst(meta, agenda, columns)], []
-    html_body, movies = list(body), {}     # the HTML deck differs only on the pages that play a movie
+    html_body, media = list(body), {}      # the HTML deck differs only on the pages with a movie or an interactive figure
     covers = meta.get("節の表紙", "あり").strip() not in ("なし", "無し", "no", "off")
     n, opened = 2, None
     for p in pages:
@@ -740,8 +928,8 @@ def cmd_build(argv: list[str]) -> int:
         said = "".join(p["text"].get(k, "") for k in ("look", "found", "open"))
         chars = plain_len(said)
         notes = []
-        if p["movie"] and "fig" in lay:
-            movies[n] = movie_entry(p, lay["fig"], notes)
+        if (p["movie"] or p["interactive"]) and "fig" in lay:
+            media[n] = media_entry(p, lay["fig"], notes)
             html_body.append(page_typst(p, lay, n, root, hole=True))
         else:
             html_body.append(body[-1])
@@ -769,8 +957,8 @@ def cmd_build(argv: list[str]) -> int:
             notes.append("元の図が写しの後に更新されている")
         report.append({"page": n, "id": p["id"], "section": p["section"], "kind": p["kind"], "title": p["title"],
                        "layout": lay["mode"], "figure_share": round(share, 3) if share else None,
-                       "text_chars": chars, "ai_image": p["ai_image"], "movie": p["movie"].name if n in movies else None,
-                       "notes": notes})
+                       "text_chars": chars, "ai_image": p["ai_image"], "movie": p["movie"].name if n in media and p["movie"] else None,
+                       "interactive": p["interactive"].name if n in media and p["interactive"] else None, "notes": notes})
     (out / "deck.typ").write_text("\n".join(body) + "\n", encoding="utf-8")
     (out / "deck-html.typ").write_text("\n".join(html_body) + "\n", encoding="utf-8")
     for old in (out / "png").glob("*.png"):
@@ -784,21 +972,35 @@ def cmd_build(argv: list[str]) -> int:
     made = len(list((out / "png").glob("*.png")))
     if made != len(report) + 2:
         problems.append(f"ページ数が合わない（{made} 枚、予定は {len(report) + 2} 枚）")
-    with tempfile.TemporaryDirectory(prefix="hub-slides-") as tmp:
-        run(typst + ["compile", "--format", "svg"] + common + [str(out / "deck-html.typ"), str(Path(tmp) / "{0p}.svg")])
-        svgs = [f.read_text(encoding="utf-8") for f in sorted(Path(tmp).glob("*.svg"), key=lambda f: int(f.stem))]
+    def svg_pages(source: Path) -> list[str]:
+        with tempfile.TemporaryDirectory(prefix="hub-slides-") as tmp:
+            run(typst + ["compile", "--format", "svg"] + common + [str(source), str(Path(tmp) / "{0p}.svg")])
+            return [f.read_text(encoding="utf-8") for f in sorted(Path(tmp).glob("*.svg"), key=lambda f: int(f.stem))]
+    svgs = svg_pages(out / "deck-html.typ")
     if len(svgs) != made:
         problems.append(f"HTML のページ数が PDF と合わない（{len(svgs)} 枚と {made} 枚）")
+    stills = {}
+    if media:   # the overview shows these pages as the PDF does
+        full = svg_pages(out / "deck.typ")
+        stills = {k: full[k - 1] for k in media if k <= len(full)}
+    groups = [{"name": "表紙と今回行ったこと", "pages": [0, 1]}]
+    for r in report:
+        if len(groups) == 1 or groups[-1]["name"] != r["section"]:
+            groups.append({"name": r["section"], "pages": []})
+        groups[-1]["pages"].append(r["page"] - 1)
     title = "　".join(x for x in (meta.get("題", "進捗報告"), meta.get("日付", "")) if x)
-    (out / "deck.html").write_text(deck_html(title, svgs, movies), encoding="utf-8")
+    (out / "deck.html").write_text(deck_html(title, svgs, stills, media, groups), encoding="utf-8")
+    movies = sorted(k for k, m in media.items() if m["kind"] != "frame")
+    frames = sorted(k for k, m in media.items() if m["kind"] == "frame")
     (out / "check.json").write_text(json.dumps({
         "built": datetime.now().astimezone().isoformat(timespec="seconds"), "typst": run(typst + ["--version"]).stdout.strip(),
-        "font": font, "pages": made, "html": {"bytes": (out / "deck.html").stat().st_size, "movies": sorted(movies)},
+        "font": font, "pages": made, "html": {"bytes": (out / "deck.html").stat().st_size, "movies": movies, "interactive": frames},
         "problems": problems, "slides": report}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     print(f"{deck.name}: {made} 枚 -> {out / 'deck.pdf'}")
     print(f"  HTML -> {out / 'deck.html'}（{(out / 'deck.html').stat().st_size / 1e6:.1f} MB"
-          + (f"、動画は {', '.join(str(k) for k in sorted(movies))} 枚目" if movies else "") + "）")
+          + (f"、動画は {', '.join(str(k) for k in movies)} 枚目" if movies else "")
+          + (f"、触れる図は {', '.join(str(k) for k in frames)} 枚目" if frames else "") + "）")
     for r in report:
         share = f"{r['figure_share']:.0%}" if r["figure_share"] else " - "
         print(f"  {r['page']:>2} {r['layout']:<7} 図{share:>4} 文{r['text_chars']:>4}字  {r['id']}" + ("  ※ " + "、".join(r["notes"]) if r["notes"] else ""))
@@ -980,7 +1182,8 @@ def cmd_add(argv: list[str]) -> int:
         blocks.append(f"[[figures]]\nfile = {toml_str(name)}\nfrom = {toml_str(origin)}        # 元の図（実体の path）\n"
                       f"sha256 = {toml_str(sha256(path))}\n"
                       '# ai_image = "道具の名前"   # 画像生成 AI で作った絵なら書く（スライドに印が出る）\n'
-                      '# movie = "x.webp"         # HTML 版で図の場所に流す動画（mp4・webm・gif・webp）。PDF には file の静止画が出る\n')
+                      '# movie = "x.webp"         # HTML 版で図の場所に流す動画（mp4・webm・gif・webp）。PDF には file の静止画が出る\n'
+                      '# interactive = "x.html"   # HTML 版で図の場所に置く触れる図（1 つの HTML）。PDF には file の静止画が出る\n')
     kind = "recap" if args.recap or args.library else "new"
     card = (notes + ("\n" if notes else "")
             + f"section = {toml_str(args.section)}\nkind = {toml_str(kind)}          # new（新規）| recap（おさらい）\n"
