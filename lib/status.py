@@ -47,6 +47,7 @@ MAX_BARE_RANGE = 500
 REPORT_DEPTH = 3
 SKIP_DIRS = {".venv", "__pycache__", "node_modules", ".git", "logs", "lib"}
 LOG_ENTRY_RE = re.compile(r"^## (\d{4}-\d{2}-\d{2})(.*)$", re.MULTILINE)
+BLAME_HEADER_RE = re.compile(r"^[0-9a-f]{40} \d+ \d+")  # git blame --line-porcelain: a line's commit
 
 
 def members() -> list[Path]:
@@ -155,21 +156,75 @@ def log_entries(member: Path) -> list[tuple[str, str]]:
     return [(day, body) for day, heading, body in entries if "進捗確認" not in heading]
 
 
-def records_in(directory: Path) -> list[tuple[str, str]]:
-    """``(modification date, text)`` of the report files directly in *directory*."""
+def line_times(member: Path, name: str = "LOG.md") -> list[datetime] | None:
+    """When each line of *name* was written, from ``git blame`` (committer time), or None outside git.
+
+    Lines not committed yet get the file's modification time: the file was last written then,
+    so they are no newer than that.
+    """
+    path = member / name
+    try:
+        res = subprocess.run(["git", "-C", str(member), "blame", "--line-porcelain", "--", name],
+                             capture_output=True, text=True, timeout=60, errors="replace")
+        mtime = datetime.fromtimestamp(path.stat().st_mtime).astimezone()
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode != 0:
+        return None  # not a repository, or the file is not tracked yet
+    times: list[datetime] = []
+    when, pending = mtime, False
+    for line in res.stdout.splitlines():
+        if line.startswith("\t"):
+            times.append(mtime if pending else when)
+        elif BLAME_HEADER_RE.match(line):
+            pending = line.startswith("0" * 40)
+        elif line.startswith("committer-time "):
+            when = datetime.fromtimestamp(int(line.split()[1])).astimezone()
+    return times
+
+
+def log_mentions(member: Path) -> list[tuple[datetime | None, str, str]]:
+    """``(written, entry date, line)`` of the lines of the dated LOG.md entries, leaving out status snapshots.
+
+    ``written`` is when the line was written (git blame), or None when LOG.md is not in git; the
+    caller then falls back to the entry's date.
+    """
+    try:
+        text = (member / "LOG.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    lines = text.split("\n")  # as git counts lines (splitlines would also break at U+2028 and the like)
+    if lines and lines[-1] == "":
+        lines.pop()
+    times = line_times(member)
+    if times is not None and len(times) != len(lines):
+        times = None  # the file changed under blame; use the dates
+    found: list[tuple[datetime | None, str, str]] = []
+    day, keep = "", False
+    for number, line in enumerate(lines):
+        mark = LOG_ENTRY_RE.match(line)
+        if mark:
+            day, keep = mark.group(1), "進捗確認" not in mark.group(2)
+        if keep and day:
+            found.append((times[number] if times is not None else None, day, line))
+    return found
+
+
+def records_in(directory: Path) -> list[tuple[datetime, str]]:
+    """``(modification time, text)`` of the report files directly in *directory*."""
     records = []
     for path in directory.glob("*"):
         try:
             info = path.stat()
             if path.suffix in RECORD_SUFFIXES and info.st_size <= RECORD_LIMIT:
-                day = datetime.fromtimestamp(info.st_mtime).astimezone().date().isoformat()
-                records.append((day, path.read_text(encoding="utf-8", errors="replace")))
+                when = datetime.fromtimestamp(info.st_mtime).astimezone()
+                records.append((when, path.read_text(encoding="utf-8", errors="replace")))
         except OSError:
             continue
     return records
 
 
-def project_records(member: Path) -> list[tuple[str, str]]:
+def project_records(member: Path) -> list[tuple[datetime, str]]:
     topics = [p for p in (member / "analysis").glob("*") if p.is_dir() and p.name != "lib"]
     directories = [member / "notes", *topics, *(topic / "out" for topic in topics)]
     records = [record for directory in directories for record in records_in(directory)]
@@ -178,13 +233,13 @@ def project_records(member: Path) -> list[tuple[str, str]]:
     return records
 
 
-def markdown_below(topic: Path) -> list[tuple[str, str]]:
-    """``(modification date, text)`` of the .md files in the subdirectories of an analysis topic.
+def markdown_below(topic: Path) -> list[tuple[datetime, str]]:
+    """``(modification time, text)`` of the .md files in the subdirectories of an analysis topic.
 
     A comparison often gets its own directory with a README (analysis/<topic>/<comparison>/README.md);
     those count as records too. ``out/`` right under the topic is read by records_in already.
     """
-    found: list[tuple[str, str]] = []
+    found: list[tuple[datetime, str]] = []
     stack = [(topic, 0)]
     while stack:
         directory, depth = stack.pop()
@@ -200,14 +255,14 @@ def markdown_below(topic: Path) -> list[tuple[str, str]]:
                 elif depth >= 1 and entry.name.endswith(".md") and not (depth == 1 and directory.name == "out"):
                     info = entry.stat()
                     if info.st_size <= RECORD_LIMIT:
-                        day = datetime.fromtimestamp(info.st_mtime).astimezone().date().isoformat()
-                        found.append((day, Path(entry.path).read_text(encoding="utf-8", errors="replace")))
+                        when = datetime.fromtimestamp(info.st_mtime).astimezone()
+                        found.append((when, Path(entry.path).read_text(encoding="utf-8", errors="replace")))
             except OSError:
                 continue
     return found
 
 
-def near_records(member: Path, run: Path) -> list[tuple[str, str]]:
+def near_records(member: Path, run: Path) -> list[tuple[datetime, str]]:
     """Reports of the run itself and of the groups it sits in."""
     directories = [run / "analysis", *(run / "analysis").glob("*")]
     for parent in run.parents:
@@ -228,31 +283,51 @@ def finished(run: Path) -> tuple[str, list[str]]:
     return attempts[-1].get("finished_at", ""), [n.get("at", "") for n in data.get("notes", [])]
 
 
+def parse_when(text: object) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(str(text))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.astimezone()
+
+
 def unconcluded(member: Path, runs: list[dict]) -> list[tuple[str, str]]:
     """``(finish date, id)`` of completed runs that nothing mentions after they finished.
 
     A rough sign, derived so that it needs no one to file anything: a run counts as written
-    up when its id appears in a LOG.md entry, ``notes/*.md`` or a report file of an analysis
-    topic dated on or after the day it finished, or when it has a ``runo note`` from then on.
+    up when its id appears, after the run finished, in a LOG.md line, ``notes/*.md`` or a report
+    file of an analysis topic, or when it has a ``runo note`` written after it finished. A mention
+    written before the end (the LOG line that says the run was submitted) does not count.
+    LOG.md lines are timed by ``git blame``; outside git a LOG.md entry counts from the day the
+    run finished. Report files are timed by their modification time.
     Runs that finished before the first LOG.md entry are left out: their records predate it.
     """
     entries = log_entries(member)
     if not entries:
         return []
     start = min(day for day, _ in entries)
-    shared = [*entries, *project_records(member)]
+    mentions = log_mentions(member)
+    shared = project_records(member)
     open_runs = []
     for r in runs:
         if r.get("status") != "completed":
             continue
         run = member / r.get("run_dir", "")
-        ended, notes = finished(run)
-        day = ended[:10]
-        if not day or day < start or any(at[:10] >= day for at in notes):
+        ended_text, notes = finished(run)
+        day = ended_text[:10]
+        ended = parse_when(ended_text)
+        if not day or ended is None or day < start:
+            continue
+        if any(when is not None and when >= ended for when in map(parse_when, notes)):
+            continue
+        rid = r["id"]
+        in_log = any((written >= ended if written is not None else entry_day >= day) and rid in run_ids_in(line)
+                     for written, entry_day, line in mentions)
+        if in_log:
             continue
         texts = [*shared, *near_records(member, run)]
-        if not any(when >= day and r["id"] in run_ids_in(text) for when, text in texts):
-            open_runs.append((day, r["id"]))
+        if not any(when >= ended and rid in run_ids_in(text) for when, text in texts):
+            open_runs.append((day, rid))
     return sorted(open_runs)
 
 
