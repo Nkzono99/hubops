@@ -617,8 +617,8 @@ body.moving #open-grid { opacity: 1; }
 <div id="stage"></div>
 <button id="open-grid" class="hud" type="button">一覧</button>
 <div id="jump" class="hud"></div>
-<div id="help" class="hud">→ Space PageDown ホイール：次　← ↑ PageUp：前<br>
-↓ か G か左下の「一覧」：一覧（クリックか Enter でその枚へ、Esc で戻る）<br>
+<div id="help" class="hud">→ Space PageDown ホイール：次　← PageUp：前<br>
+↓ か G か左下の「一覧」：一覧（← → ↓ で選び、クリックか Enter でその枚へ、↑ か Esc で取り消し）<br>
 Home／End：最初／最後　数字のあと Enter：その枚へ<br>
 F：全画面　K か動画のクリック：動画の停止・再生　?：この表示</div>
 <div id="grid"><nav><button class="back" type="button" title="戻る">←</button><h2>セクション</h2></nav><main></main></div>
@@ -767,7 +767,7 @@ function onKey(e) {
     if (k === "ArrowRight") select(sel + 1);
     else if (k === "ArrowLeft") select(sel - 1);
     else if (k === "ArrowDown") vertical(1);
-    else if (k === "ArrowUp") vertical(-1);
+    else if (k === "ArrowUp") closeGrid(cur);   // ↓ opens the overview, ↑ cancels it
     else if (k === "Home") select(0);
     else if (k === "End") select(pages.length - 1);
     else if (k === "Enter" || k === " ") closeGrid(sel);
@@ -778,7 +778,7 @@ function onKey(e) {
   if (/^[0-9]$/.test(k)) { typed += k; jump.textContent = typed; return true; }
   if (k === "Enter" && typed) { show(parseInt(typed, 10) - 1); typed = ""; jump.textContent = ""; return true; }
   typed = ""; jump.textContent = "";
-  if ((k === " " && e.shiftKey) || ["ArrowLeft", "ArrowUp", "PageUp", "Backspace", "p"].includes(k)) show(cur - 1);
+  if ((k === " " && e.shiftKey) || ["ArrowLeft", "PageUp", "Backspace", "p"].includes(k)) show(cur - 1);
   else if ([" ", "ArrowRight", "PageDown", "Enter", "n"].includes(k)) show(cur + 1);
   else if (["ArrowDown", "g", "G"].includes(k)) openGrid();
   else if (k === "Home") show(0);
