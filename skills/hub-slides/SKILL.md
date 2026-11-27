@@ -6,13 +6,14 @@ description: Add a result to the hub's progress slides, or build and archive a d
 # 進捗スライド
 
 hub の `slides/` に、結果 1 つを card 1 つとして溜めていき、発表ごとの deck にまとめる。
-deck は PDF（と 1 枚ごとの PNG）になる。発表したら archive し、次の deck は前回からの差分だけで作る。
+deck は PDF（と 1 枚ごとの PNG）になる。同じ枚を 1 file の HTML 版（`out/deck.html`）にも書き出し、
+動画はそこで流れる（下の「動画」）。発表したら archive し、次の deck は前回からの差分だけで作る。
 
 ```
 slides/
 ├── <発表日>/INDEX.md          索引 = 並び順。project ごとの節に card を並べた表
 ├── <発表日>/cards/<slug>/     card.toml、図の写し、描いた図の script と data
-├── <発表日>/out/              deck.pdf、png/NN.png、check.json
+├── <発表日>/out/              deck.pdf、png/NN.png、deck.html（HTML 版）、check.json
 ├── _library/<project>/<slug>/ 使い回す card（設定、模式図、モデルの説明）
 └── _archive/<発表日>/         発表済みの deck
 ```
@@ -88,6 +89,8 @@ sha256 = "…"
 label = "電位"                   # タイトルの後ろに付く。title = "…" なら、その枚だけ別のタイトル
 inset = "_library/conductor_with_terrain/geometry/fig.png"   # 右上隅の小さな図
 ai_image = "道具の名前"           # 画像生成 AI で作った絵のときだけ。図の右下に「生成AI画像」の印が出る
+movie = "growth.webp"            # HTML 版で図の場所に流す動画（webp・gif・mp4・webm）。PDF と PNG には file が出る
+loop = false                     # mp4・webm を最後のコマで止める（既定は繰り返し。webp・gif は file 自体の設定）
 
 [figures.text]                   # その枚だけの文。無ければ [text] が最初の 1 枚に出る
 found = "…"
@@ -132,6 +135,33 @@ card の directory に `make_fig.py` と `data.csv` を置き、PNG を同じ場
 - 実行は、図の library がある Python で、site の規則に従う。描いた図の `[[figures]]` には `from` を書かず、
   `[source]` の `data` に元の file を書く（`from` は写した図が元と同じかを確かめるためのもの）。
 
+## 動画（HTML 版）
+
+時間の変化や堆積の進み方のように、コマを並べるより動きで見せた方が伝わる結果は、動画の枚にする。
+
+- **PDF には静止画、HTML 版には動画。** `[[figures]]` に `file`（静止画）と `movie` を書く。静止画は動画の
+  コマの 1 枚（最後のコマなど）にして、縦横比をそろえる（違うと build が `※` で知らせ、HTML では動画の周りに余白が出る）。
+  コマを並べた図があれば、それを前の枚に残す。PDF だけ見る人にも変化が伝わる。
+- **形式はアニメーション WebP を基本にする。** Pillow だけで作れて、GIF のように 256 色に落ちない。mp4（H.264）と
+  webm は ffmpeg が要る。1 本 30 MB を超えると build が知らせる（deck.html は一度に読み込まれる）。
+  ```python
+  # make_movie.py: 1 コマずつ描いて、WebP と PDF 用の静止画を出す
+  frames = []
+  for k in range(n):
+      fig = draw(k)                                  # matplotlib の Figure。figsize と dpi は全コマ同じ
+      buf = io.BytesIO(); fig.savefig(buf, format="png", dpi=150); plt.close(fig)
+      frames.append(Image.open(buf).convert("RGB"))
+  frames[0].save("growth.webp", save_all=True, append_images=frames[1:], duration=500, loop=0, lossless=True)
+  frames[-1].save("growth-last.png")
+  ```
+- **図への書き込みは動画の上に重なる。** `marks` はどのコマでも正しい場所と名前だけにする。時刻や、動くものの名前は
+  動画のコマの中に描く。
+- **PNG では静止画しか見えない。** 動画は最初・途中・最後のコマを開いて、文や label と食い違わないか確かめる。
+  HTML 版での見え方は、site で使える headless browser があれば撮って確かめる（場所は hub の `slides/README.md`）。
+- **発表。** `out/deck.html` をブラウザで開き、F で全画面、→ ← で送る（数字のあと Enter でその枚へ、? で操作の一覧）。
+  動画はその枚に入ると頭から流れ、K か動画のクリックで止まる（mp4・webm）。figure と動画は file に埋め込まれるので、
+  deck.html 1 つを持っていけばよい。
+
 ## build の検査と、PNG で見ること
 
 `./hub slides build DECK` は最後に 1 枚ごとの配置、図の面積、文の字数を出す。
@@ -139,7 +169,8 @@ card の directory に `make_fig.py` と `data.csv` を置き、PNG を同じ場
 - `!!` は直すまで終了 status が 1 になる: 文がどの配置でも収まらない（削るか card を分ける。文字は縮めない）、
   タイトルが空か 1 行に収まらない、card や図が無い。
 - `※` は目安を外れたときの注意: 文が 80 字超、文中の数値が 3 個以上、文のせいで図が小さい、
-  元の図が写しの後に更新された（図を写し直すか、古い図のまま出す理由を `limits` に書く）。
+  元の図が写しの後に更新された（図を写し直すか、古い図のまま出す理由を `limits` に書く）、
+  動画と静止画の縦横比が違う、動画が大きい。
 
 検査は見た目を見ない。足した枚・直した枚は PNG を開いて、次を 1 つずつ確かめる。
 

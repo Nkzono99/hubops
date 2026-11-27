@@ -21,7 +21,7 @@ runops-hub は、[runops](https://github.com/Nkzono99/runops) や [paperops](htt
 
 - **実験・解析（`projects/`）**: 複数 project の計算と解析を横断して把握し、分かった結論・図・残っている問いを `board.html` に集約します。
 - **論文（`papers/`）**: 執筆や図表管理だけでなく、論文の構成と執筆状況から進捗・課題・不足している根拠を見つけて、次の実験計画へ戻します。
-- **進捗スライド（`slides/`）**: `board.html` や論文の結果を 1 枚ずつの card にして Typst で PDF 化します。発表後は archive し、次回は差分だけで作れます。
+- **進捗スライド（`slides/`）**: `board.html` や論文の結果を 1 枚ずつの card にして Typst で PDF と、動画を流せる 1 file の HTML 版にします。発表後は archive し、次回は差分だけで作れます。
 
 ## はじめる
 

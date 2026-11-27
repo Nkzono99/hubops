@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import io
 import json
@@ -60,13 +61,15 @@ elif args[0] == "query":
         out.append({"id": ident, "w": width, "h": height})
     print(json.dumps(out))
 elif args[0] == "compile":
-    files = [a for a in args[1:] if a.endswith((".typ", ".pdf", ".png"))]
+    files = [a for a in args[1:] if a.endswith((".typ", ".pdf", ".png", ".svg"))]
     source, target = Path(files[0]), files[1]
     if target.endswith(".pdf"):
         Path(target).write_bytes(b"%PDF-fake")
     else:
-        for n in range(source.read_text(encoding="utf-8").count("#page[")):
-            Path(target.replace("{0p}", f"{n + 1:02d}")).write_bytes(b"png")
+        text = source.read_text(encoding="utf-8")
+        for n in range(text.count("#page[") + text.count("#page(fill: none)[")):
+            page = target.replace("{0p}", f"{n + 1:02d}")
+            Path(page).write_bytes(f"<svg>{n + 1}</svg>".encode() if page.endswith(".svg") else b"png")
 '''
 
 
@@ -244,6 +247,60 @@ class SlidesTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("タイトルが1行に収まらない", out)
         self.assertIn("文が収まらない", out)
+
+    def test_a_movie_plays_in_the_html_deck_where_the_pdf_shows_its_still(self) -> None:
+        s = self.slides
+        self.call(s.cmd_new, "20261127", "--title", "個別ミーティング")
+        self.call(s.cmd_add, "20261127", "height", "--section", "alpha", "--board", "高さは効くか")
+        card = self.card("20261127", "height")
+        self.fill(card, "高さは効かない", "箱を高くしても**変わらない**。")
+        text = card.read_text(encoding="utf-8")
+        self.assertIn('# movie = "x.webp"', text)          # the template says how to add one
+        card.write_text(text.replace('# movie = "x.webp"', 'movie = "growth.gif"'), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 1)
+        self.assertIn("動画が無い", out)
+
+        gif = b"GIF89a" + struct.pack("<HH", 1600, 400) + b"\0" * 32
+        (card.parent / "growth.gif").write_bytes(gif)
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 0, out)
+        self.assertIn("動画は 4 枚目", out)
+        deck = self.hub / "slides/20261127/out"
+        check = json.loads((deck / "check.json").read_text(encoding="utf-8"))
+        self.assertEqual((check["html"]["movies"], check["slides"][1]["movie"], check["slides"][1]["notes"]), ([4], "growth.gif", []))
+        pdf, web = (deck / "deck.typ").read_text(encoding="utf-8"), (deck / "deck-html.typ").read_text(encoding="utf-8")
+        self.assertIn("/20261127/cards/height/a.png", pdf)       # the PDF keeps the still
+        self.assertNotIn("/20261127/cards/height/a.png", web)    # the HTML page leaves a hole for the movie
+        self.assertIn("#page(fill: none)[", web)
+        page = (deck / "deck.html").read_text(encoding="utf-8")
+        data = json.loads(page.split('type="application/json">', 1)[1].split("</script>", 1)[0])
+        self.assertEqual(len(data), 4)
+        self.assertEqual([("movie" in d) for d in data], [False, False, False, True])
+        movie = data[3]["movie"]
+        self.assertEqual((movie["mime"], movie["loop"], base64.b64decode(movie["data"])), ("image/gif", True, gif))
+        x, y, w, h = movie["box"]
+        self.assertAlmostEqual(w / h, (1600 / 400) * (540 / 960), places=2)   # the figure's box, in percent of the page
+
+        (card.parent / "growth.gif").write_bytes(b"GIF89a" + struct.pack("<HH", 400, 400) + b"\0" * 32)
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 0, out)
+        self.assertIn("縦横比が違う", out)
+        card.write_text(card.read_text(encoding="utf-8").replace("file = \"a.png\"", "# no still"), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 1)
+        self.assertIn("静止画（file）も要る", out)
+
+    def test_the_size_of_a_movie_is_read_from_its_header(self) -> None:
+        path = self.hub / "clip.mp4"
+        tkhd = b"\0" * 4 + b"\0" * 20 + b"\0" * 16 + b"\0" * 36 + struct.pack(">II", 1280 << 16, 720 << 16)
+        path.write_bytes(b"\0\0\0\x18ftypisom" + b"\0" * 12 + struct.pack(">I", 8 + len(tkhd)) + b"tkhd" + tkhd)
+        self.assertEqual(self.slides.movie_size(path), (1280, 720))
+        path.write_bytes(b"not a movie")
+        self.assertIsNone(self.slides.movie_size(path))
+        path = self.hub / "clip.webp"
+        path.write_bytes(b"RIFF\0\0\0\0WEBPVP8X" + b"\0" * 8 + (703).to_bytes(3, "little") + (472).to_bytes(3, "little"))
+        self.assertEqual(self.slides.movie_size(path), (704, 473))
 
     def test_a_table_is_set_in_the_largest_type_that_fits(self) -> None:
         s = self.slides

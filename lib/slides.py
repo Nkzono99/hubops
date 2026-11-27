@@ -15,7 +15,7 @@ Layout, under ``<hub>/slides/``::
                                Each section opens with a cover slide (its 表示名 and 説明) unless
                                the deck says ``- 節の表紙: なし``
     <deck>/cards/<slug>/       card.toml and its figures (copies, so the deck keeps what was shown)
-    <deck>/out/                deck.pdf, png/NN.png, check.json
+    <deck>/out/                deck.pdf, png/NN.png, deck.html, check.json
     _library/<section>/<slug>/ cards reused across decks (setups, schematics, model explanations)
     _archive/<deck>/           presented decks, with a copy of the library cards they used
 
@@ -29,6 +29,12 @@ gets a fixed mark on the slide, so it is never taken for a plot of results. The 
 is recorded in card.toml and is not shown. Text heights are measured by Typst first
 (``typst query``), so the choice uses real line breaks.
 
+The same pages also go into ``deck.html``, one file to present from a browser. A figure may name
+a movie (``movie = "x.mp4"``, webm, gif or animated webp) beside its still (``file``): the PDF and the PNG show
+the still, and the HTML plays the movie in the figure's place, under the marks. An animated WebP
+(Pillow writes one) keeps full colour where a GIF has 256; MP4 needs ffmpeg to make. The pages there
+are Typst's SVG, so text stays sharp at any size; movies and figures are embedded in the file.
+
 ``build`` exits 1 when a check fails (text that does not fit, a title that is empty or longer
 than one line, a missing card or figure) and prints softer notes for text that is long or
 carries several numbers. Only the standard library is used; Typst >= 0.12 does the typesetting
@@ -37,8 +43,10 @@ carries several numbers. Only the standard library is used; Typst >= 0.12 does t
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import hashlib
+import html
 import json
 import os
 import re
@@ -46,6 +54,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import tomllib
 from datetime import date, datetime
 from pathlib import Path
@@ -76,6 +85,8 @@ SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 DECK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 AI_MARK = "生成AI画像"          # shown on a figure whose card says ai_image
 KINDS = {"new": "新規", "recap": "おさらい"}
+MOVIE_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".gif": "image/gif", ".webp": "image/webp"}
+MOVIE_WARN = 30e6              # bytes of one movie; the whole deck.html is loaded at once
 INDEX_HEADER = "| card | 区分 | タイトル | 追加日 |\n|---|---|---|---|\n"
 
 
@@ -128,6 +139,27 @@ def image_size(path: Path) -> tuple[int, int]:
                 return w, h
             i += 2 + size
     die(f"{path}: only PNG and JPEG figures are supported")
+
+
+def movie_size(path: Path) -> tuple[int, int] | None:
+    """Pixel size of a GIF, an animated WebP, or the first video track of an MP4 (its ``tkhd`` box);
+    None otherwise."""
+    data = path.read_bytes()
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return struct.unpack("<HH", data[6:10])
+    if data[:4] == b"RIFF" and data[8:16] == b"WEBPVP8X":   # the extended header that animation needs
+        return (int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1)
+    i = data.find(b"tkhd")
+    while i >= 4:
+        # version, flags, times, track id and duration; reserved, layer, group, volume; the matrix
+        off = i + 8 + (32 if data[i + 4] == 1 else 20) + 16 + 36
+        if off + 8 > len(data):
+            break
+        w, h = struct.unpack(">II", data[off:off + 8])
+        if w and h:
+            return w >> 16, h >> 16
+        i = data.find(b"tkhd", i + 4)
+    return None
 
 
 def sha256(path: Path) -> str:
@@ -214,6 +246,7 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                     "title": fig.get("title") or str(card.get("title", "")) + (f"：{fig['label']}" if fig.get("label") else ""),
                     "text": fig.get("text") or (card.get("text", {}) if n == 0 else {}),
                     "marks": fig.get("marks", []), "figure": None, "inset": None, "ai_image": bool(fig.get("ai_image")),
+                    "movie": None,
                 }
                 if fig.get("file"):
                     path = cdir / fig["file"]
@@ -225,6 +258,16 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                             page["stale"] = sha256(orig) != sha256(path)
                     else:
                         problems.append(f"{page['id']}: 図が無い（{path}）")
+                if fig.get("movie"):
+                    path = cdir / fig["movie"]
+                    if path.suffix.lower() not in MOVIE_TYPES:
+                        problems.append(f"{page['id']}: 動画は mp4・webm・gif・webp（{path.name}）")
+                    elif not path.is_file():
+                        problems.append(f"{page['id']}: 動画が無い（{path}）")
+                    elif not fig.get("file"):
+                        problems.append(f"{page['id']}: 動画には PDF に出す静止画（file）も要る")
+                    else:
+                        page["movie"], page["loop"] = path, bool(fig.get("loop", True))
                 if fig.get("table"):
                     path = cdir / fig["table"]
                     rows = []
@@ -381,8 +424,10 @@ def mark_typst(m: dict, fw: float, fh: float) -> str:
             f"stroke: (paint: {color}, thickness: 2pt, dash: \"dashed\")))")
 
 
-def page_typst(page: dict, lay: dict, number: int, root: Path) -> str:
-    out = ["#page["]
+def page_typst(page: dict, lay: dict, number: int, root: Path, hole: bool = False) -> str:
+    """One slide. ``hole`` leaves the figure out and the page transparent, for the HTML deck to
+    play the movie beneath (the marks stay on top)."""
+    out = ["#page(fill: none)[" if hole else "#page["]
     out.append(f"#at({MX}, {TITLE_Y})[#block(width: {title_width(page):.1f}pt)[#title[{rich(page['title'])}]]]")
     if page["inset"]:
         iw = inset_width(page)
@@ -396,7 +441,8 @@ def page_typst(page: dict, lay: dict, number: int, root: Path) -> str:
         if page["ai_image"]:
             marks += (f"#place(bottom + right, dx: -4pt, dy: -4pt, box(fill: white.transparentize(8%), stroke: 0.7pt + muted, "
                       f"inset: (x: 6pt, y: 3pt), radius: 2pt, text(size: 11pt, fill: muted, {lit(AI_MARK)})))")
-        out.append(f"#at({x:.1f}, {y:.1f})[#box(width: {fw:.1f}pt, height: {fh:.1f}pt)[#place(top + left, image({lit(rel(page['figure'], root))}, width: {fw:.1f}pt, height: {fh:.1f}pt, fit: \"stretch\")){marks}]]")
+        still = "" if hole else f"#place(top + left, image({lit(rel(page['figure'], root))}, width: {fw:.1f}pt, height: {fh:.1f}pt, fit: \"stretch\"))"
+        out.append(f"#at({x:.1f}, {y:.1f})[#box(width: {fw:.1f}pt, height: {fh:.1f}pt)[{still}{marks}]]")
     if "table" in lay:
         x, y, size = lay["table"]
         out.append(f"#at({x:.1f}, {y:.1f})[#block(width: {PAGE_W - 2 * MX - (x - MX):.1f}pt)[{table_typst(page['table'], size)}]]")
@@ -464,6 +510,141 @@ def section_typst(name: str, about: str, number: int) -> str:
     out.append(f"#place(bottom + right, dx: -{MX}pt, dy: -10pt, text(size: 11pt, fill: muted, {lit(str(number))}))")
     out.append("]")
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------- the HTML deck
+
+def movie_entry(page: dict, fig: tuple[float, float, float, float], notes: list[str]) -> dict:
+    """What the HTML deck needs to play a page's movie: its bytes and the figure's box in percent."""
+    path = page["movie"]
+    size = path.stat().st_size
+    px = movie_size(path)
+    if px and abs((px[0] / px[1]) / (page["px"][0] / page["px"][1]) - 1) > 0.03:
+        notes.append(f"動画（{px[0]}×{px[1]}）と静止画（{page['px'][0]}×{page['px'][1]}）の縦横比が違う。HTML では動画の周りに余白が出る")
+    if size > MOVIE_WARN:
+        notes.append(f"動画が {size / 1e6:.0f} MB。deck.html が重くなる（mp4 にするか、コマを減らす）")
+    x, y, w, h = fig
+    return {"mime": MOVIE_TYPES[path.suffix.lower()], "loop": page["loop"],
+            "box": [round(100 * x / PAGE_W, 3), round(100 * y / PAGE_H, 3), round(100 * w / PAGE_W, 3), round(100 * h / PAGE_H, 3)],
+            "data": base64.b64encode(path.read_bytes()).decode("ascii")}
+
+
+def deck_html(title: str, svgs: list[str], movies: dict[int, dict]) -> str:
+    """One self-contained file: the pages as SVG text, decoded one at a time, and the movies."""
+    pages = [dict(svg=svg, **({"movie": movies[k]} if k in movies else {})) for k, svg in enumerate(svgs, start=1)]
+    data = json.dumps(pages, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/").replace("<!--", "\\u003c!--")
+    return (HTML_DECK.replace("__TITLE__", html.escape(title)).replace("__RATIO__", f"{PAGE_W:g} / {PAGE_H:g}")
+            .replace("__PAGES__", data))
+
+
+HTML_DECK = """<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; }
+body.idle { cursor: none; }
+#stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+         width: min(100vw, calc(100vh * __RATIO__)); aspect-ratio: __RATIO__; background: #fff; }
+#stage > * { position: absolute; display: block; }
+#stage > .page { left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+#stage > .movie { object-fit: contain; z-index: 0; }
+#help, #jump { position: fixed; z-index: 2; font: 14px/1.7 sans-serif; color: #333; }
+#help { right: 12px; bottom: 12px; display: none; background: #fff; border: 1px solid #bbb; border-radius: 4px; padding: 8px 14px; }
+#help.on { display: block; }
+#jump { left: 12px; bottom: 8px; font-size: 18px; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="jump"></div>
+<div id="help">→ ↓ Space PageDown：次　← ↑ PageUp：前<br>Home／End：最初／最後　数字のあと Enter：その枚へ<br>
+F：全画面　K か動画のクリック：動画の停止・再生　?：この表示</div>
+<script id="pages" type="application/json">__PAGES__</script>
+<script>
+"use strict";
+const pages = JSON.parse(document.getElementById("pages").textContent);
+const stage = document.getElementById("stage"), jump = document.getElementById("jump"), help = document.getElementById("help");
+const svgUrls = new Map(), movieBlobs = new Map();
+let cur = -1, gifUrl = null, typed = "", idle = 0;
+
+function svgUrl(i) {
+  if (!svgUrls.has(i)) svgUrls.set(i, URL.createObjectURL(new Blob([pages[i].svg], { type: "image/svg+xml" })));
+  return svgUrls.get(i);
+}
+function movieBlob(i) {
+  if (!movieBlobs.has(i)) {
+    const m = pages[i].movie, s = atob(m.data), a = new Uint8Array(s.length);
+    for (let k = 0; k < s.length; k++) a[k] = s.charCodeAt(k);
+    movieBlobs.set(i, { blob: new Blob([a], { type: m.mime }), url: null });
+  }
+  return movieBlobs.get(i);
+}
+function movieElement(i) {
+  const m = pages[i].movie, mb = movieBlob(i);
+  let el;
+  if (m.mime.startsWith("image/")) {     // GIF, WebP: a new URL each time, so it starts from its first frame
+    el = new Image();
+    el.src = URL.createObjectURL(mb.blob);
+  } else {
+    if (!mb.url) mb.url = URL.createObjectURL(mb.blob);
+    el = document.createElement("video");
+    el.muted = true; el.playsInline = true; el.loop = m.loop; el.preload = "auto"; el.src = mb.url;
+  }
+  el.className = "movie";
+  [el.style.left, el.style.top, el.style.width, el.style.height] = m.box.map(v => v + "%");
+  return el;
+}
+async function show(i) {
+  i = Math.max(0, Math.min(pages.length - 1, i));
+  if (i === cur) return;
+  cur = i;
+  const page = new Image();
+  page.className = "page"; page.alt = ""; page.src = svgUrl(i);
+  try { await page.decode(); } catch (e) {}
+  if (cur !== i) return;                  // moved on while this page was decoding
+  const movie = pages[i].movie ? movieElement(i) : null;
+  stage.querySelectorAll("video").forEach(v => v.pause());
+  stage.replaceChildren(...(movie ? [movie, page] : [page]));
+  if (gifUrl) URL.revokeObjectURL(gifUrl);
+  gifUrl = movie && movie.tagName === "IMG" ? movie.src : null;
+  if (movie && movie.tagName === "VIDEO") movie.play().catch(() => {});
+  history.replaceState(null, "", "#" + (i + 1));
+  if (i + 1 < pages.length) new Image().src = svgUrl(i + 1);
+}
+function toggle() {
+  const v = stage.querySelector("video");
+  if (v) v.paused ? v.play() : v.pause();
+}
+document.addEventListener("keydown", e => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const k = e.key;
+  if (/^[0-9]$/.test(k)) { typed += k; jump.textContent = typed; return; }
+  if (k === "Enter" && typed) { show(parseInt(typed, 10) - 1); typed = ""; jump.textContent = ""; return; }
+  typed = ""; jump.textContent = "";
+  if ((k === " " && e.shiftKey) || ["ArrowLeft", "ArrowUp", "PageUp", "Backspace", "p"].includes(k)) { e.preventDefault(); show(cur - 1); }
+  else if ([" ", "ArrowRight", "ArrowDown", "PageDown", "Enter", "n"].includes(k)) { e.preventDefault(); show(cur + 1); }
+  else if (k === "Home") show(0);
+  else if (k === "End") show(pages.length - 1);
+  else if (k === "f" || k === "F") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  else if (k === "k" || k === "K") toggle();
+  else if (k === "?" || k === "h") help.classList.toggle("on");
+  else if (k === "Escape") help.classList.remove("on");
+});
+stage.addEventListener("click", e => { if (e.target.tagName === "VIDEO") toggle(); });
+document.addEventListener("mousemove", () => {
+  document.body.classList.remove("idle");
+  clearTimeout(idle);
+  idle = setTimeout(() => document.body.classList.add("idle"), 2000);
+});
+window.addEventListener("hashchange", () => show(parseInt(location.hash.slice(1), 10) - 1 || 0));
+show((parseInt(location.hash.slice(1), 10) || 1) - 1);
+</script>
+</body>
+</html>
+"""
 
 
 # ---------------------------------------------------------------- build
@@ -539,12 +720,14 @@ def cmd_build(argv: list[str]) -> int:
     if not fits:
         problems.append("「今回行ったこと」が2列でも収まらない。新規の card のタイトルを短くするか、節をまとめる")
     body, report = [head, front_typst(meta, agenda, columns)], []
+    html_body, movies = list(body), {}     # the HTML deck differs only on the pages that play a movie
     covers = meta.get("節の表紙", "あり").strip() not in ("なし", "無し", "no", "off")
     n, opened = 2, None
     for p in pages:
         n += 1
         if covers and p["section"] != opened:
             body.append(section_typst(p["section"], p["about"], n))
+            html_body.append(body[-1])
             report.append({"page": n, "id": f"（{p['section']}）", "section": p["section"], "kind": "section", "title": p["section"],
                            "layout": "section", "figure_share": None, "text_chars": 0, "notes": []})
             n += 1
@@ -557,6 +740,11 @@ def cmd_build(argv: list[str]) -> int:
         said = "".join(p["text"].get(k, "") for k in ("look", "found", "open"))
         chars = plain_len(said)
         notes = []
+        if p["movie"] and "fig" in lay:
+            movies[n] = movie_entry(p, lay["fig"], notes)
+            html_body.append(page_typst(p, lay, n, root, hole=True))
+        else:
+            html_body.append(body[-1])
         if not lay["fits"] and p.get("table"):
             problems.append(f"{p['id']}: 表が収まらない。行か列を減らすか、表を分ける")
         elif not lay["fits"]:
@@ -581,8 +769,10 @@ def cmd_build(argv: list[str]) -> int:
             notes.append("元の図が写しの後に更新されている")
         report.append({"page": n, "id": p["id"], "section": p["section"], "kind": p["kind"], "title": p["title"],
                        "layout": lay["mode"], "figure_share": round(share, 3) if share else None,
-                       "text_chars": chars, "ai_image": p["ai_image"], "notes": notes})
+                       "text_chars": chars, "ai_image": p["ai_image"], "movie": p["movie"].name if n in movies else None,
+                       "notes": notes})
     (out / "deck.typ").write_text("\n".join(body) + "\n", encoding="utf-8")
+    (out / "deck-html.typ").write_text("\n".join(html_body) + "\n", encoding="utf-8")
     for old in (out / "png").glob("*.png"):
         old.unlink()
     # Untagged: an older poppler reports a syntax error for the tags Typst writes by default.
@@ -594,11 +784,21 @@ def cmd_build(argv: list[str]) -> int:
     made = len(list((out / "png").glob("*.png")))
     if made != len(report) + 2:
         problems.append(f"ページ数が合わない（{made} 枚、予定は {len(report) + 2} 枚）")
+    with tempfile.TemporaryDirectory(prefix="hub-slides-") as tmp:
+        run(typst + ["compile", "--format", "svg"] + common + [str(out / "deck-html.typ"), str(Path(tmp) / "{0p}.svg")])
+        svgs = [f.read_text(encoding="utf-8") for f in sorted(Path(tmp).glob("*.svg"), key=lambda f: int(f.stem))]
+    if len(svgs) != made:
+        problems.append(f"HTML のページ数が PDF と合わない（{len(svgs)} 枚と {made} 枚）")
+    title = "　".join(x for x in (meta.get("題", "進捗報告"), meta.get("日付", "")) if x)
+    (out / "deck.html").write_text(deck_html(title, svgs, movies), encoding="utf-8")
     (out / "check.json").write_text(json.dumps({
         "built": datetime.now().astimezone().isoformat(timespec="seconds"), "typst": run(typst + ["--version"]).stdout.strip(),
-        "font": font, "pages": made, "problems": problems, "slides": report}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        "font": font, "pages": made, "html": {"bytes": (out / "deck.html").stat().st_size, "movies": sorted(movies)},
+        "problems": problems, "slides": report}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     print(f"{deck.name}: {made} 枚 -> {out / 'deck.pdf'}")
+    print(f"  HTML -> {out / 'deck.html'}（{(out / 'deck.html').stat().st_size / 1e6:.1f} MB"
+          + (f"、動画は {', '.join(str(k) for k in sorted(movies))} 枚目" if movies else "") + "）")
     for r in report:
         share = f"{r['figure_share']:.0%}" if r["figure_share"] else " - "
         print(f"  {r['page']:>2} {r['layout']:<7} 図{share:>4} 文{r['text_chars']:>4}字  {r['id']}" + ("  ※ " + "、".join(r["notes"]) if r["notes"] else ""))
@@ -779,7 +979,8 @@ def cmd_add(argv: list[str]) -> int:
         origin = origin_of(path)
         blocks.append(f"[[figures]]\nfile = {toml_str(name)}\nfrom = {toml_str(origin)}        # 元の図（実体の path）\n"
                       f"sha256 = {toml_str(sha256(path))}\n"
-                      '# ai_image = "道具の名前"   # 画像生成 AI で作った絵なら書く（スライドに印が出る）\n')
+                      '# ai_image = "道具の名前"   # 画像生成 AI で作った絵なら書く（スライドに印が出る）\n'
+                      '# movie = "x.webp"         # HTML 版で図の場所に流す動画（mp4・webm・gif・webp）。PDF には file の静止画が出る\n')
     kind = "recap" if args.recap or args.library else "new"
     card = (notes + ("\n" if notes else "")
             + f"section = {toml_str(args.section)}\nkind = {toml_str(kind)}          # new（新規）| recap（おさらい）\n"
