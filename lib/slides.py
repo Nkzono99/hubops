@@ -579,8 +579,9 @@ HTML_DECK = r"""<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
 <style>
-html, body { margin: 0; height: 100%; background: #fff; overflow: hidden;
+html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; user-select: none; -webkit-user-select: none;
              font-family: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif; }
+img { -webkit-user-drag: none; }
 body.idle { cursor: none; }
 #stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
          width: min(100vw, calc(100vh * __RATIO__)); aspect-ratio: __RATIO__; background: #fff; }
@@ -686,7 +687,7 @@ async function show(i) {
   if (i === cur) return;
   cur = i;
   const page = new Image();
-  page.className = "page"; page.alt = ""; page.src = svgUrl(i);
+  page.className = "page"; page.alt = ""; page.draggable = false; page.src = svgUrl(i);
   try { await page.decode(); } catch (e) {}
   if (cur !== i) return;                  // moved on while this page was decoding
   const media = pages[i].media ? mediaElement(i) : null;
