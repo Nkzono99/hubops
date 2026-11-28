@@ -812,6 +812,21 @@ class ResearchTest(AutoBase):
 
     # ------------------------------------------------------------ the research gate
 
+    def test_research_compares_known_builds_on_identical_input(self) -> None:
+        base = self.runs[0]
+        base["exe_hash"] = "stock"
+        run = self.own("patched")
+        run.update(input_hash=base["input_hash"], exe_hash="new")
+        self.assertEqual(self.problems(["patched"]), [])
+        for fingerprint in ("stock", ""):
+            run["exe_hash"] = fingerprint
+            self.assertTrue(any("same input" in problem for problem in self.problems(["patched"])))
+        run["exe_hash"] = "new"
+        self.assertTrue(self.auto.duplicate_input(base, run, compare_builds=False))
+        base["status"] = run["status"] = "running"
+        events = [{"event": "submit", "project": "demo", "run": "patched", "kind": "derive"}]
+        self.assertEqual(self.auto.cancel_duplicates(self.config, "demo", self.project, self.runs, events), [])
+
     def test_the_gate_holds_runs_to_the_charter(self) -> None:
         self.own("R1", **{"geometry.radius_um": 120, "jobcon.nstep": 5000, "memo.note": "r120"})
         self.assertEqual(self.problems(["R1"]), [])

@@ -134,6 +134,9 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 `[projects.NAME]` に `mode = "research"` と書き、`[research.NAME]` を足した project では、agent が人の書いた charter
 （`research/CHARTER.md`）の範囲で、次に何を計算するかまで決めて進めます。ほかの project は上の安全網のままです。
 
+- charter で認めた境界条件・数値解法と project 内のシミュレータ改修は agent が選びます。パッチとビルド手順を保存し、
+  project 専用の版を別の実行ファイルとして登録します。研究モードでは入力が同じでも、記録された実行ファイルの
+  ハッシュが異なるものを比較できます。片方でもハッシュが不明なら従来どおり重複として扱います。
 - **起きるとき**: 完了・失敗した run（待ち時間なし。人と取り合わないので `quiet_hours` を待たない）、早期点検（auto の run が
   起動から `early_check_min` 分たっても進捗が動かない。job ごとに 1 回）、計画（auto の run が待機・実行中でない、または
   `research/PLAN.md` の「## 次の実験」に項目がある。自律の枠に残りがあり、前の計画から `plan_min_hours` 以上）、週の振り返り

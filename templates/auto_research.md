@@ -29,6 +29,10 @@ $triggers
   `runo new` で作る run、自分の run と仕事の一覧の run への `runo note RUN "..." --by hub-auto`。
   既存の notes・解析 README には末尾に日付付きで足すだけにする。論文、hub の file、他の project には書かない。
   git の commit はしない（tick の後に hub auto がまとめて commit する）。
+- charter が project 内のシミュレータ改修を認めていれば、agent がパッチを作り、必要なビルド・テストを
+  $analysis_limit の計算ジョブで行ってよい。差分と再現手順を project に残し、ビルド生成物は project 内に置く。
+  `runops.toml` に版ごとの実行ファイルを登録し、同じ入力で元の版と比較できる。計算の投入には上記の submit を使う。
+  境界条件・数値解法・診断の選択も、charter の範囲では agent が決めて smoke で検証する。
 - **人の run**: 人が作った run（基準の run `$base_run` など）は読むだけにする。
 - **投入の hold**: $hold_state
 - **食い違い**: run の `why`、charter、INBOX と入力の値が食い違っていたら、その線は先へ進めず

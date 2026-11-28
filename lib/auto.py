@@ -889,6 +889,16 @@ def changed_params(parent: dict, child: dict) -> list[str]:
     return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
 
 
+def duplicate_input(first: dict, second: dict, *, compare_builds: bool) -> bool:
+    if not first.get("input_hash") or first["input_hash"] != second.get("input_hash"):
+        return False
+    # Research runs can compare a local patch with the original on identical input.
+    # Older manifests without a fingerprint keep the input-only duplicate check.
+    if compare_builds and first.get("exe_hash") and second.get("exe_hash"):
+        return first["exe_hash"] == second["exe_hash"]
+    return True
+
+
 def continuation_problems(config: dict, parent: dict, child: dict) -> list[str]:
     """Why CHILD is not a continuation of PARENT; empty when it is one.
 
@@ -1747,8 +1757,8 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
             other = claimed_by_other(name, rid, holder)
             if other:
                 problems.append(f"{rid} is {other}")
-        twins = [o["id"] for o in runs if o["id"] != rid and run.get("input_hash")
-                 and o.get("input_hash") == run.get("input_hash") and o.get("status") in ACTIVE | {"completed"}]
+        twins = [o["id"] for o in runs if o["id"] != rid and o.get("status") in ACTIVE | {"completed"}
+                 and duplicate_input(run, o, compare_builds=rs is not None)]
         if twins:
             problems.append(f"{rid} has the same input as {', '.join(twins)}")
         if kind == "continue":
@@ -2237,11 +2247,12 @@ def reconcile(name: str, runs: list[dict], events: list[dict]) -> list[str]:
 def cancel_duplicates(config: dict, name: str, project: Path, runs: list[dict], events: list[dict]) -> list[str]:
     """Cancel auto's run when another waiting or running run does the same work.
 
-    Same work: the same input, or another continuation of the same parent. Auto yields to a
+    Same work: duplicate input, or another continuation of the same parent. Auto yields to a
     person's run; of two auto runs the later one goes.
     """
     mine = {e["run"]: e for e in events if e.get("event") == "submit" and e.get("project") == name
             and e.get("kind") in ("continue", "derive")}
+    compare_builds = config["projects"].get(name, {}).get("mode") == "research"
     by_id = {r["id"]: r for r in runs}
     active = [r for r in runs if r.get("status") in ACTIVE]
     notes, gone = [], set()
@@ -2252,7 +2263,7 @@ def cancel_duplicates(config: dict, name: str, project: Path, runs: list[dict], 
         for other in active:
             if other["id"] == run["id"] or other["id"] in gone:
                 continue
-            same_input = bool(run.get("input_hash")) and run.get("input_hash") == other.get("input_hash")
+            same_input = duplicate_input(run, other, compare_builds=compare_builds)
             same_step = (own.get("kind") == "continue" and run.get("parent_run")
                          and other.get("parent_run") == run.get("parent_run")
                          and is_continuation(config, project, by_id, other))
@@ -3590,6 +3601,7 @@ CHARTER_SKELETON = """# charter: {name}
 ## 動かしてよいもの
 
 parameter と範囲（`[research.{name}.ranges]` と同じもの）。動かさないもの。
+project 内で agent に任せる実装・境界条件・診断の選択、シミュレータへのローカルパッチの可否。
 
 ## 対照として成り立つ条件
 
@@ -3601,7 +3613,7 @@ LOG、notes、解析 README、board の行、週報（`research/weekly/`）、�
 
 ## agent が決めないこと
 
-charter の変更、範囲外の parameter、simulator のコードの改造、他の project・論文への書き込み。これらは質問に回す。
+charter の変更、範囲外の parameter、共有の simulator や他の project・論文への変更は人に回す。
 
 ## 終わり方
 
