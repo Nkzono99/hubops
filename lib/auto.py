@@ -2357,12 +2357,15 @@ def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
         if trigger["kind"] == "inbox":
             lines += [f"  - {line[2:]}" for line in trigger.get("lines", [])]
     fixed = "\n".join(f"  - `{k}` = {v!r}" for k, v in rs["fixed"].items()) or "  - なし"
-    ranges = "\n".join(f"  - `{k}`: {describe_rule(r)}" for k, r in rs["rules"]) or "  - なし（基準 run から変えられるのは終了時刻だけ）"
+    open_ = "*" in rs["free"]
+    ranges = "\n".join(f"  - `{k}`: {describe_rule(r)}" for k, r in rs["rules"]) or (
+        "  - なし" if open_ else "  - なし（基準 run から変えられるのは終了時刻だけ）")
     numbers = "\n".join([
         f"- 基準 run: {rs['base_run'] or '未設定（smoke だけ投入できる）'}",
         "- 固定する値:", fixed,
         "- 動かしてよい key と範囲:", ranges,
-        f"- 自由に変えてよい key: {', '.join(rs['free']) or 'なし'}（と終了時刻・checkpoint の key）",
+        ("- 自由に変えてよい key: 固定する値と上の範囲のほかはすべて" if open_ else
+         f"- 自由に変えてよい key: {', '.join(rs['free']) or 'なし'}（と終了時刻・checkpoint の key）"),
     ])
     week = now()
     return {
@@ -3585,35 +3588,38 @@ def cmd_defer(args) -> int:
 CHARTER_SKELETON = """# charter: {name}
 
 人が書き、hub auto の研究モードの agent は読むだけにする（変えると tick の後に戻され、hub auto が pause する）。
-数値で照らす部分（固定値、範囲、予算、期間）は hub の `auto/config.toml` の `[research.{name}]` に置く。
+数値で照らす部分（固定値、予算、期間）は hub の `auto/config.toml` の `[research.{name}]` に置く。
+「必須」と書いた節は gate か人が守る。それ以外は目安で、agent は理由を LOG に書けば外れてよい。
+project の中で、決めた計算資源の枠の中なら、必須でない規則は強くしない。
 
 ## 目的
 
-## 問い
+## 問い（目安）
 
 - Q1: …（答えが出たとする判定: 指標、閾値、比べる対照）
 - Q2: …
 
-## 固定する条件
+## 固定する条件（必須）
 
-物理パラメータの値と単位、simulator と版、基準 case（人が smoke を通したもの）と基準 run。
+問いを決める物理パラメータの値と単位、simulator、基準 run（人が smoke を通したもの）。
 
 ## 動かしてよいもの
 
-parameter と範囲（`[research.{name}.ranges]` と同じもの）。動かさないもの。
-project 内で agent に任せる実装・境界条件・診断の選択、シミュレータへのローカルパッチの可否。
+固定する条件のほかは agent が決める（格子、箱、境界、時間、粒子数、数値解法、診断、project 内のパッチ）。
+`auto/config.toml` の `free = ["*"]` がこれにあたる。
 
-## 対照として成り立つ条件
+## 対照として成り立つ条件（目安）
 
-smoke の合否にする物理条件。
+smoke の合否にする物理条件の初めの案。agent は物理の根拠（独立解、見積もり）があれば直してよく、直した基準と根拠を
+LOG に書いてから使う。
 
 ## 成果物
 
 LOG、notes、解析 README、board の行、週報（`research/weekly/`）、最終報告（`research/REPORT.md`）。
 
-## agent が決めないこと
+## agent が決めないこと（必須）
 
-charter の変更、範囲外の parameter、共有の simulator や他の project・論文への変更は人に回す。
+charter と `auto/config.toml` の変更、固定する条件を変えた計算、枠を超える投入、共有の simulator や他の project・論文への変更。
 
 ## 終わり方
 

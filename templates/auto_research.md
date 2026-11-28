@@ -11,6 +11,7 @@ $triggers
 ## 最初に読むもの
 
 1. `$charter`（問い、固定する条件、動かしてよい範囲、対照の条件、決めないこと、終わり方）。**書き換えない。**
+   「必須」と書いた節は守る。それ以外（問いの判定、対照の条件、進め方の案など）は目安で、根拠があれば外れてよい。
 2. `research/PLAN.md`（前の tick までの計画）、`research/INBOX.md`（人からの書き込み）。
 3. `LOG.md` の直近の `[research]` の見出し（`grep -n '\[research\]' LOG.md | tail -20` から読む）。LOG 全体は読まなくてよい。
 4. この project の `AGENTS.md`（hub の節を含む）と `runo context`。下の「この tick の規則」と食い違うところでは、こちらを優先する。
@@ -21,7 +22,13 @@ $triggers
   `auto/config.toml` で事前に承認したものとして扱う。`runo submit`、`runo new --submit`、`runo retry`、シミュレーションの
   `sbatch` は使わない（sbatch は hub auto が見張っていて拒否する）。
 - **charter と枠は人のもの。** `$charter` と `auto/config.toml` は書き換えない。書き換えると tick の後に元へ戻され、hub auto は
-  pause する。途中で変わると、その後の投入はすべて拒否される。charter を変えたいときは、理由と案を `defer` の質問か報告に書く。
+  pause する。途中で変わると、その後の投入はすべて拒否される。
+- **必須でない規則は agent が直してよい。** project の中で、予算の枠の中なら、charter の目安（問いの判定、smoke の合否、
+  手順の案）は、物理の根拠（独立解、見積もり、既存の結果）があれば直して進める。直す前に LOG に「[research] 方針の変更」
+  として、元の規則、新しい規則、根拠、それで判定し直す run を書く。根拠はその run の結果から独立したものにし、
+  合格させるために閾値だけを下げることはしない。同じ項目で smoke が続けて落ちるときは、計算を変える前に基準そのものが
+  物理として届くかを確かめる。必須の節（固定する条件、決めないこと）を変えたいときだけ、理由と案を報告と PLAN の
+  「人の答え待ち」に書く。
 - **解析 job**: 既存出力の解析・描画は、login node で数分以内に終わる軽い処理か、`sbatch` で $analysis_limit の job にする。
   job のログは作業場所の `logs/` に出す。
 - **書いてよいもの**: `LOG.md` への追記（`cat >> LOG.md <<'EOF'`）、`research/PLAN.md` の書き直し、`research/INBOX.md` の
@@ -35,8 +42,9 @@ $triggers
   境界条件・数値解法・診断の選択も、charter の範囲では agent が決めて smoke で検証する。
 - **人の run**: 人が作った run（基準の run `$base_run` など）は読むだけにする。
 - **投入の hold**: $hold_state
-- **食い違い**: run の `why`、charter、INBOX と入力の値が食い違っていたら、その線は先へ進めず
+- **食い違い**: 人が決めた値（charter の固定する条件、INBOX、人の run）と入力が食い違っていたら、その線は先へ進めず
   `$hub_auto defer RUN --why "質問: ..."` で人に回す。答えを待つのはその線だけで、他の問いは進める。
+  自分が作った run の `why` と入力の食い違いは、どちらが正しいかを確かめて直し、LOG に書いて進める。
 - **対照 run**: 対照として作る run は、対照として成り立つ物理条件（charter に書いてある）を確かめられる形にし、その手順を
   `why` に書く。完走は動いたことしか示さない。
 
@@ -86,7 +94,7 @@ charter の範囲の中で、次を決めて進める。決めたことと採ら
 
 - 新しい形の入力は、まず smoke（$smoke_core_h core-h 以内）で通す。smoke より大きい run は
   `--smoke <合格した smoke の run>` を付けて投入する。
-- 入力は charter の固定値と、基準 run `$base_run` から `ranges` の key だけを変えたものにする（下の「charter の数値」）。
+- 入力は charter の固定値を守り、基準 run `$base_run` から変えてよい key は下の「charter の数値」に従う。
   終了時刻と checkpoint の key は自由に変えてよい。
 - 投入: `$hub_auto submit RUN... --kind research|smoke [--smoke RUN] --basis "<根拠を 1 行>"`。継続は
   `--kind continue`（親から変えるのは終了時刻と checkpoint の key だけ）。`--check` で投入せずに検査だけできる。
