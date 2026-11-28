@@ -81,7 +81,7 @@ DEFAULTS: dict = {
         "claim_after_end_hours": 12, "claim_max_days": 7,
         "max_runs_per_project": 8, "max_auto_chain": 3, "give_up_after": 2,
         "pause_after_failures": 3, "runner": ["codex", "exec"], "runner_args": [],
-        "sandbox": "workspace-write", "keep_tick_days": 30,
+        "sandbox": "workspace-write", "keep_tick_days": 30, "push_after_commit": False,
     },
     "budget": {
         "window_days": 7, "total": 50000, "derived_total": 10000, "derived_per_run": 500,
@@ -2477,8 +2477,10 @@ def git_changes(project: Path) -> dict[str, float] | None:
     return changes
 
 
-def commit_agent_changes(project: Path, tick: str, before: dict[str, float] | None) -> str:
+def commit_agent_changes(project: Path, tick: str, before: dict[str, float] | None, push: bool = False) -> str:
     """Commit the paths the tick's agent changed (new or changed since ``before``).
+
+    With ``push``, push the commit when the branch has an upstream (``[auto] push_after_commit``).
 
     Paths that were already changed and are untouched are left for the people working there.
     Returns one line for the report, or "" when there is nothing to do.
@@ -2501,7 +2503,13 @@ def commit_agent_changes(project: Path, tick: str, before: dict[str, float] | No
         why = (added if added.returncode != 0 else done).stderr.decode(errors="replace").strip().splitlines()
         return f"git commit failed ({len(paths)} files left uncommitted): {why[-1] if why else 'unknown error'}"
     head = subprocess.run([*base, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
-    return f"git commit {head.stdout.strip()} ({len(paths)} files)"
+    line = f"git commit {head.stdout.strip()} ({len(paths)} files)"
+    if push and subprocess.run([*base, "rev-parse", "--abbrev-ref", "@{u}"], capture_output=True,
+                               check=False).returncode == 0:
+        pushed = subprocess.run([*base, "push", "-q"], capture_output=True, text=True, check=False, timeout=300)
+        why = pushed.stderr.strip().splitlines()
+        line += ", pushed" if pushed.returncode == 0 else f", push failed: {why[-1] if why else 'unknown error'}"
+    return line
 
 
 def tick_report(tick: str, started: datetime, ended: datetime, works: list[dict], notes: list[str],
@@ -2728,7 +2736,8 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
                     say(f"paused: {reason}")
                 if work.get("research") is not None:
                     after_research_agent(name, path, dict(work, tick=tick), float(result["minutes"] or 0), started)
-                result["commit"] = commit_agent_changes(path, tick, before)
+                result["commit"] = commit_agent_changes(path, tick, before,
+                                                        push=bool(config["auto"].get("push_after_commit")))
                 if result["commit"]:
                     say(f"{name}: {result['commit']}")
             else:

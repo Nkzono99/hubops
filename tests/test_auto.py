@@ -714,6 +714,18 @@ class AutoCommitTest(unittest.TestCase):
         self.assertEqual(self.git("log", "-1", "--format=%s").strip(), "[auto] T1 の記録")
         self.assertEqual(self.git("status", "--porcelain").split(), ["??", "notes.md"])
 
+    def test_pushes_to_the_upstream_when_asked(self) -> None:
+        remote = self.project.parent / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        self.git("remote", "add", "origin", str(remote))
+        self.git("push", "-q", "-u", "origin", "HEAD")
+        before = self.auto.git_changes(self.project)
+        time.sleep(0.01)
+        (self.project / "LOG.md").write_text("# Log\n\n## [auto] pushed\n")
+        line = self.auto.commit_agent_changes(self.project, "T2", before, push=True)
+        self.assertTrue(line.endswith(", pushed"), line)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "@{u}"))
+
     def test_does_nothing_outside_a_repository_or_without_changes(self) -> None:
         plain = self.project.parent / "plain"
         plain.mkdir()
