@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import fnmatch
+import getpass
 import hashlib
 import json
 import os
@@ -1062,6 +1063,8 @@ def spent_under(project: Path, by_id: dict[str, dict], asked: set[str], approval
 # of a run that does not move, a plan when nothing of its own waits or runs (or PLAN.md has a
 # queue), the weekly review and a line the person wrote in INBOX.md. ``autonomy`` is the share of
 # the week's and the term's core-hours it may submit on its own; beyond that it proposes.
+# With ``wake_min`` the loop looks at the queue every that many minutes between ticks and runs a
+# tick in that project alone as soon as one of auto's own jobs has left it.
 
 RESEARCH_KINDS = ("research", "smoke")
 AUTONOMOUS_KINDS = ("continue", "derive", "branch", "research", "smoke")
@@ -1071,11 +1074,11 @@ RESEARCH_DEFAULTS: dict = {
     "charter": "research/CHARTER.md", "base_run": "", "start": "", "end": "", "partitions": [],
     "autonomy": 0.3, "week_core_h": 0, "term_core_h": 0, "per_run_core_h": 0, "per_tick_core_h": 0,
     "smoke_core_h": 20, "max_cores": 0, "plan_min_hours": 6, "weekly": "Mon 09:00",
-    "agent_minutes_per_day": 240, "early_check_min": 30, "free": ["memo", "memo.*"],
+    "agent_minutes_per_day": 240, "early_check_min": 30, "wake_min": 0, "free": ["memo", "memo.*"],
     "fixed": {}, "ranges": {},
 }
 RESEARCH_NUMBERS = ("autonomy", "week_core_h", "term_core_h", "per_run_core_h", "per_tick_core_h", "smoke_core_h",
-                    "max_cores", "plan_min_hours", "agent_minutes_per_day", "early_check_min")
+                    "max_cores", "plan_min_hours", "agent_minutes_per_day", "early_check_min", "wake_min")
 SMOKE_PASS = re.compile(r"^\s*(?:\[[^\]]*\]\s*)?smoke\s*合格\s*[:：]")
 MISSING = object()
 
@@ -2795,7 +2798,92 @@ def next_due(config: dict) -> datetime:
     started = parse_time(last.get("started", "")) if isinstance(last, dict) else None
     if started is None or last.get("result") == "interrupted":
         return now()
-    return started + timedelta(minutes=float(config["auto"]["interval_min"]))
+    # a wake tick (one research project, between ticks) keeps the time the next full tick was due
+    return parse_time(last.get("due", "")) or started + timedelta(minutes=float(config["auto"]["interval_min"]))
+
+
+WAKE_TRIES = 3  # wake ticks for one job; after that the next full tick takes the run
+
+
+def queue_jobs() -> set[str] | None:
+    """The ids of this user's jobs in the queue (waiting or running); None when squeue did not answer."""
+    try:
+        res = subprocess.run(["squeue", "-h", "-u", getpass.getuser(), "-o", "%A"], capture_output=True, text=True,
+                             timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode != 0:
+        return None
+    return set(res.stdout.split())
+
+
+def own_active_jobs(project: Path, runs: list[dict]) -> dict[str, str]:
+    """Job id -> run id of auto's own runs that wait or run, as the manifests have them."""
+    jobs = {}
+    for run in runs:
+        if run.get("status") not in ACTIVE:
+            continue
+        data = manifest(project, run.get("run_dir", ""))
+        if data.get("origin", {}).get("created_by") != CREATOR:
+            continue
+        last = (data.get("job", {}).get("attempts") or [{}])[-1]
+        job = str(last.get("job_id") or run.get("job_id") or "")
+        if job:
+            jobs[job] = run["id"]
+    return jobs
+
+
+def wake_projects(config: dict, seen: dict, at: datetime | None = None) -> list[tuple[str, list[str]]]:
+    """Research projects to tick now, between ticks: one of auto's own jobs left the queue.
+
+    Only projects with ``wake_min`` in their research table, looked at every ``wake_min`` minutes
+    (SEEN remembers when, and how often each job has woken a tick). Each is (project, ["RUN (job N)"]).
+    A queue that does not answer wakes nothing; the next full tick finds the run anyway.
+    """
+    at = at or now()
+    found = members()
+    queue: set[str] | None = None
+    asked = False
+    woken = []
+    for name in enabled(config):
+        rs, _bad = research_or_note(config, name)
+        path = found.get(name)
+        if rs is None or path is None or not float(rs["wake_min"]) or held(name):
+            continue
+        looked = seen.setdefault("looked", {})
+        if name in looked and at - looked[name] < timedelta(minutes=float(rs["wake_min"])):
+            continue
+        looked[name] = at
+        try:
+            jobs = own_active_jobs(path, list_runs(path))
+        except AutoError:
+            continue
+        if not jobs:
+            continue
+        if not asked:
+            queue, asked = queue_jobs(), True
+        if queue is None:
+            continue
+        tries = seen.setdefault("tries", {})
+        gone = [job for job in jobs if job not in queue and tries.get(job, 0) < WAKE_TRIES]
+        for job in gone:
+            tries[job] = tries.get(job, 0) + 1
+        if gone:
+            woken.append((name, [f"{jobs[job]} (job {job})" for job in gone]))
+    return woken
+
+
+def wake_tick(config: dict, name: str, gone: list[str], should_stop, beat, say) -> dict:
+    """A tick in project NAME alone, because its own jobs GONE left the queue; the full tick stays due when it was."""
+    due = next_due(config)
+    say(f"wake: {name}: {', '.join(gone)} left the queue")
+    ledger_add(event="wake", project=name, runs=gone)
+    result = run_tick(config, only=name, should_stop=should_stop, beat=beat, respect_control=True, say=say)
+    if result.get("result") == "ok":
+        last = read_json(AUTO / "last_tick.json", {})
+        if isinstance(last, dict) and last.get("tick") == result.get("tick"):
+            write_json(AUTO / "last_tick.json", {**last, "due": stamp(due), "wake": name})
+    return result
 
 
 def stopper(flag: dict):
@@ -2837,6 +2925,7 @@ def loop() -> int:
     log(f"loop started on {HOST} pid {os.getpid()} ({session})")
     failures = 0
     idle_until = now()
+    wake_seen: dict = {}
     try:
         while not flag.get("signal"):
             try:
@@ -2856,6 +2945,13 @@ def loop() -> int:
             due = max(next_due(config), idle_until)
             if not wanted.get("kick") and now() < due:
                 beat(state="waiting", next_tick=stamp(due))
+                try:
+                    for name, gone in wake_projects(config, wake_seen):
+                        result = wake_tick(config, name, gone, stopper(flag), beat, log)
+                        log(f"wake tick {result.get('tick')}: {result.get('result')}, {result.get('agents', 0)} agents, "
+                            f"{result.get('failures', 0)} failed")
+                except Exception as exc:  # a broken wake must not end the loop; the full tick still comes
+                    log(f"wake failed: {exc!r}\n{traceback.format_exc()}")
                 time.sleep(POLL)
                 continue
             if wanted.get("kick"):

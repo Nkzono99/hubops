@@ -143,6 +143,10 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
   （`weekly`）、人の書き込み（`research/INBOX.md` に「済 T…」の付いていない行があり、前回から変わった）。期間（`start`〜`end`）の後は
   計画をやめ、最終報告（`research/REPORT.md`）を 1 回書かせます。1 日の agent の時間が `agent_minutes_per_day` に達したら、翌日まで起こしません。
   状態は `auto/research/NAME.json` にあります。指示は `templates/auto_research.md` です。
+- **tick の間に起こす（`wake_min`）**: `[research.NAME]` に `wake_min = 5` と書くと、ループは tick を待つ間、その分数ごとに `squeue` を見て、
+  auto が投入したその project の job が queue から抜けていたら、その project だけの tick をすぐに回します（`loop.log` に `wake: NAME: RUN (job N) left the queue`、
+  台帳に `wake`）。全体の tick の予定は動かしません。同じ job で起こすのは 3 回までで、`squeue` が答えないときは起こさず、次の全体の tick に任せます。
+  書かなければ（0）、完了した run は次の全体の tick（`interval_min`）で渡ります。
 - **投入（gate）**: `hub auto submit RUN... --kind research|smoke [--smoke RUN]`（継続は `--kind continue`）。次を確かめます。
   - 研究モードの project で、hub-auto が作った run であること。
   - 入力が `[research.NAME.fixed]` の値と一致し、基準 run（`base_run`）から変えた key が `[research.NAME.ranges]` の範囲の中にあること。

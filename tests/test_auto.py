@@ -1086,6 +1086,51 @@ class ResearchTest(AutoBase):
         with unittest.mock.patch("sys.stderr", quiet):
             self.assertEqual(self.auto.main(["cancel-own", "A1", "--why", "x", "--project", "demo"]), 2)
 
+    def test_a_job_that_left_the_queue_wakes_a_tick_in_its_project_alone(self) -> None:
+        self.own("R1")["status"] = "running"
+        (self.project / "runs/R1/manifest.toml").write_text(
+            (self.project / "runs/R1/manifest.toml").read_text(encoding="utf-8").replace(
+                'job = { ', 'job = { "attempts" = [{ "job_id" = "77" }], ', 1), encoding="utf-8")
+        self.own("R2")["status"] = "completed"   # not waiting or running: no job to watch
+        self.assertEqual(self.auto.own_active_jobs(self.project, self.runs), {"77": "R1"})
+        queue: list = [{"77", "5"}]
+        self.auto.queue_jobs = lambda: queue[0]
+        seen: dict = {}
+        self.assertEqual(self.auto.wake_projects(self.config, seen), [])      # wake_min is 0: off
+        self.research(wake_min=5)
+        self.assertEqual(self.auto.wake_projects(self.config, seen), [])      # the job is still in the queue
+        queue[0] = {"5"}
+        self.assertEqual(self.auto.wake_projects(self.config, seen), [])      # looked less than wake_min ago
+        later = self.auto.now()
+        for n in range(1, 5):
+            later += timedelta(minutes=6)
+            woken = self.auto.wake_projects(self.config, seen, at=later)
+            self.assertEqual(woken, [("demo", ["R1 (job 77)"])] if n <= self.auto.WAKE_TRIES else [])
+        seen.clear()
+        queue[0] = None                                                         # squeue did not answer
+        self.assertEqual(self.auto.wake_projects(self.config, seen), [])
+        seen.clear()
+        self.auto.cmd_hold(self.auto.parser().parse_args(["hold", "demo", "--why", "x"]), True)
+        queue[0] = set()
+        self.assertEqual(self.auto.wake_projects(self.config, seen), [])      # a held project is left alone
+
+    def test_a_wake_tick_keeps_the_time_the_full_tick_was_due(self) -> None:
+        self.research(wake_min=5)
+        started = self.auto.now() - timedelta(minutes=30)
+        self.auto.write_json(self.auto.AUTO / "last_tick.json", {"tick": "T0", "started": self.auto.stamp(started),
+                                                                  "result": "ok"})
+        due = self.auto.next_due(self.config)
+        self.assertEqual(due, self.auto.parse_time(self.auto.stamp(started))
+                         + timedelta(minutes=float(self.config["auto"]["interval_min"])))
+        said: list[str] = []
+        result = self.auto.wake_tick(self.config, "demo", ["R1 (job 77)"], lambda: "", lambda **_: None, said.append)
+        self.assertEqual(result["result"], "ok")
+        self.assertIn("wake: demo: R1 (job 77) left the queue", said[0])
+        last = self.auto.read_json(self.auto.AUTO / "last_tick.json", {})
+        self.assertEqual((last["tick"], last["wake"]), (result["tick"], "demo"))
+        self.assertEqual(self.auto.next_due(self.config), due)
+        self.assertEqual([e["runs"] for e in self.auto.ledger() if e["event"] == "wake"], [["R1 (job 77)"]])
+
     def test_enable_again_keeps_research_mode_and_only_research_agents_are_guarded(self) -> None:
         quiet = open(os.devnull, "w")
         self.addCleanup(quiet.close)

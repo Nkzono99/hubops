@@ -35,6 +35,10 @@ $triggers
   行末への「済 $tick」の追記、`research/weekly/`、`research/` の下の新しい file、自分の解析の script・図・表、
   `runo new` で作る run、自分の run と仕事の一覧の run への `runo note RUN "..." --by hub-auto`。
   既存の notes・解析 README には末尾に日付付きで足すだけにする。論文、hub の file、他の project には書かない。
+- **board の表は書き直す。** 人が見る board.html に出るのは、`analysis/README.md` の最初の `<!-- board -->` 〜 `<!-- /board -->` の
+  区間だけである。この区間は足すのではなく、tick のたびに「いまの答え」に書き直してよい: charter の問いごとに 1 行ほど、
+  「見出し」（問いなしで通じる結論）、「要点」（決め手の数値入りで 80 字前後）、「条件」（自律研究、単一 seed、2D などの限界）、図。
+  合否の経緯や古い smoke の行は載せない（LOG にある）。区間を 2 つ以上作らない。
   git の commit はしない（tick の後に hub auto がまとめて commit する）。
 - charter が project 内のシミュレータ改修を認めていれば、agent がパッチを作り、必要なビルド・テストを
   $analysis_limit の計算ジョブで行ってよい。差分と再現手順を project に残し、ビルド生成物は project 内に置く。
@@ -94,6 +98,8 @@ charter の範囲の中で、次を決めて進める。決めたことと採ら
 
 - 新しい形の入力は、まず smoke（$smoke_core_h core-h 以内）で通す。smoke より大きい run は
   `--smoke <合格した smoke の run>` を付けて投入する。
+  smoke は本計算と同じ格子・粒子数・箱にして、時間だけを短くするのを基本にする。上限に合わせて粒子数や箱を変えると、
+  本計算がその設定を引き継いで系列の比較に交絡が入る。上限に入らないときは、変えるものと理由を `why` に書く。
 - 入力は charter の固定値を守り、基準 run `$base_run` から変えてよい key は下の「charter の数値」に従う。
   終了時刻と checkpoint の key は自由に変えてよい。
 - 投入: `$hub_auto submit RUN... --kind research|smoke [--smoke RUN] --basis "<根拠を 1 行>"`。継続は
