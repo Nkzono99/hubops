@@ -431,18 +431,30 @@ def reserved(job: dict) -> float:
     return job_cores(job) * walltime_hours(job.get("walltime", ""))
 
 
+def attempt_hours(attempt: dict, job: dict) -> float:
+    """Hours one attempt of a job ran.
+
+    A finished attempt counts the scheduler's ``elapsed``. ``finished_at`` is not the end of the job
+    when runops learned of it from a sync (a TIMEOUT leaves no exit file, so it is the time of the
+    sync: R20261129-0002 ran 1 h and was counted as 1 h 53 min). Without ``elapsed`` the span
+    finish − start counts, but no more than the walltime. A running attempt counts up to now.
+    """
+    start = parse_time(attempt.get("started_at", ""))
+    if not attempt.get("finished_at"):
+        return max((now() - start).total_seconds(), 0.0) / 3600 if start else 0.0
+    elapsed = str(attempt.get("elapsed", "")).strip()
+    if re.fullmatch(r"(?:\d+-)?\d+:[0-5]\d:[0-5]\d", elapsed):
+        return walltime_hours(elapsed)
+    end = parse_time(attempt["finished_at"])
+    hours = max((end - start).total_seconds(), 0.0) / 3600 if start and end else 0.0
+    limit = walltime_hours(attempt.get("walltime", "") or job.get("walltime", ""))
+    return min(hours, limit) if limit else hours
+
+
 def used(data: dict) -> float:
-    """Core-hours a run has used: cores × (finish − start) over its attempts (a running one up to now)."""
+    """Core-hours a run has used: cores × the hours of its attempts (a running one up to now)."""
     job = data.get("job", {})
-    cores = job_cores(job)
-    total = 0.0
-    for attempt in job.get("attempts", []) or []:
-        start = parse_time(attempt.get("started_at", ""))
-        if start is None:
-            continue
-        end = parse_time(attempt.get("finished_at", "")) or now()
-        total += max((end - start).total_seconds(), 0.0) / 3600 * cores
-    return total
+    return job_cores(job) * sum(attempt_hours(attempt, job) for attempt in job.get("attempts", []) or [])
 
 
 # ---------------------------------------------------------------- ledger
@@ -489,9 +501,7 @@ def outcome(event: dict, cache: dict, found: dict[str, Path]) -> tuple[float, bo
         if str(attempt.get("job_id")) != str(event.get("job_id")):
             continue
         if attempt.get("finished_at"):
-            start, end = parse_time(attempt.get("started_at", "")), parse_time(attempt["finished_at"])
-            hours = (end - start).total_seconds() / 3600 if start and end else 0.0
-            return max(hours, 0.0) * int(event.get("cores") or 1), False
+            return attempt_hours(attempt, data.get("job", {})) * int(event.get("cores") or 1), False
         return cost, data.get("run", {}).get("status") in ACTIVE
     return cost, False
 

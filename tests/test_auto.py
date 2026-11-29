@@ -292,6 +292,22 @@ class AutoTest(AutoBase):
         self.assertEqual(spent["approved"], 1000)
         self.assertEqual(spent["active_cores"], 10)
 
+    def test_a_job_noticed_late_counts_the_time_it_ran(self) -> None:
+        # A TIMEOUT leaves no exit file, so runops sets finished_at to the time of the sync that
+        # noticed it: the job ran 1 h and the manifest spans 1 h 53 min (R20261129-0002).
+        end = self.auto.now() - timedelta(hours=1)
+        start = end - timedelta(minutes=113)
+        late = {"job_id": "21", "started_at": self.auto.stamp(start), "finished_at": self.auto.stamp(end),
+                "slurm_state": "TIMEOUT"}
+        job = {"processes": 20, "cores": 1, "threads": 1, "walltime": "1:00:00"}
+        timed = self.add_run("T", status="failed", job=job, attempts=[{**late, "elapsed": "01:00:06"}])
+        bare = self.add_run("B", status="failed", job=job, attempts=[{**late, "job_id": "22"}])
+        self.assertAlmostEqual(self.auto.used(self.auto.manifest(self.project, timed["run_dir"])), 20 * 3606 / 3600, places=3)
+        self.assertAlmostEqual(self.auto.used(self.auto.manifest(self.project, bare["run_dir"])), 20.0, places=3)
+        events = [{"at": self.auto.stamp(), "event": "submit", "project": "demo", "partition": "gr20001a", "cores": 20,
+                   "kind": "smoke", "run": "T", "run_dir": timed["run_dir"], "job_id": "21", "reserved_core_h": 20}]
+        self.assertAlmostEqual(self.auto.usage(self.config, events)["total"], 20 * 3606 / 3600, places=3)
+
     # ------------------------------------------------------------ the sbatch wrapper
 
     def test_job_requests_read_directives_and_command_line_options(self) -> None:
