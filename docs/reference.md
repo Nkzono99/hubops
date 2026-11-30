@@ -147,6 +147,18 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
   auto が投入したその project の job が queue から抜けていたら、その project だけの tick をすぐに回します（`loop.log` に `wake: NAME: RUN (job N) left the queue`、
   台帳に `wake`）。全体の tick の予定は動かしません。同じ job で起こすのは 3 回までで、`squeue` が答えないときは起こさず、次の全体の tick に任せます。
   書かなければ（0）、完了した run は次の全体の tick（`interval_min`）で渡ります。
+- **点検（`review_hours`、既定 24）**: 研究の agent は毎回の tick で直前の結果と次の 1 本に目が向くので、研究全体の向きのずれ
+  （目的の範囲の一部しか計算していない、系列の中で設定が揃っていない、同じ点の確認が続く、高い計算が期間の終わりに残る など）を
+  二つの仕組みで拾います。
+  - 自分の点検: 次の一手を決める tick では、agent が PLAN の「## 点検」を決まった観点（目的までの距離、比べられるか、確認の深さ、
+    答えていない量、残りの計算と枠、予想の外れ方）で書き直し、出た点を「次の実験」の順位に反映します（`templates/auto_research.md` の 3 節）。
+  - 別の agent の点検: 前の点検から `review_hours` 時間たち、`LOG.md` が変わっていれば、その tick では研究の agent の前に、経緯を持たない
+    別の agent を読み取りだけの sandbox で起こします（`templates/auto_review.md`）。charter・PLAN・週報・LOG・run の一覧を外から読み、
+    「結論か次の一手を変えうる点」（最大 5、`[R1]`…）と「進め方の案」（最大 3、`[I1]`…）を挙げ、hub がそれを
+    `research/reviews/YYYY-MM-DD-TICK.md` に保存します。続けて起こす研究の agent には `answer` として渡し、agent は各項目に
+    採る（PLAN のどこに入れたか）・採らない（理由）を答え、LOG に「点検への対応」を書き、項目の末尾に「→ 済 T…」を足します。
+    点検は合否ではなく、従うかは研究の agent が決めます。答える項目が無ければ研究の agent は起こしません。点検の時間も
+    `agent_minutes_per_day` に数え、台帳に `review` を残します。`review_hours = 0` で止まります。
 - **投入（gate）**: `hub auto submit RUN... --kind research|smoke [--smoke RUN]`（継続は `--kind continue`）。次を確かめます。
   - 研究モードの project で、hub-auto が作った run であること。
   - 入力が `[research.NAME.fixed]` の値と一致し、基準 run（`base_run`）から変えた key が `[research.NAME.ranges]` の範囲の中にあること。

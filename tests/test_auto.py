@@ -35,8 +35,9 @@ FAKE_AGENT = textwrap.dedent("""\
     args = sys.argv[1:]
     sys.stdin.read()
     last = args[args.index("--output-last-message") + 1]
+    review = args[args.index("--sandbox") + 1] == "read-only" and os.environ.get("FAKE_REVIEW") is not None
     with open(last, "w") as f:
-        f.write("- 解析: fake agent was here\\n")
+        f.write(os.environ["FAKE_REVIEW"] if review else "- 解析: fake agent was here\\n")
     time.sleep(float(os.environ.get("FAKE_AGENT_SLEEP", "0")))
     if os.environ.get("FAKE_AGENT_TOUCH"):
         with open(os.environ["FAKE_AGENT_TOUCH"], "a") as f:
@@ -763,7 +764,11 @@ class ResearchTest(AutoBase):
                                              "derive": True, "branch": True})
         self.base_config = (self.auto.AUTO / "config.toml").read_text(encoding="utf-8")
         today = self.auto.now().date()
-        self.research(start=(today - timedelta(days=2)).isoformat(), end=(today + timedelta(days=20)).isoformat())
+        # the last weekly review falls before the term starts, whatever weekday the tests run on;
+        # the separate review is off unless a test turns it on
+        quiet = self.auto.WEEKDAYS[(today - timedelta(days=3)).weekday()].title()
+        self.research(start=(today - timedelta(days=2)).isoformat(), end=(today + timedelta(days=20)).isoformat(),
+                      weekly=f"{quiet} 00:00", review_hours=0)
         self.base_params = {"species": [{"wp": 2.0, "temperature_ev": 10.0}], "geometry": {"radius_um": 50},
                             "jobcon": {"nstep": 1000}, "memo": {"note": "base"}}
         self.add_run(self.BASE, status="completed", by="human", adapter="emses", params=self.base_params,
@@ -810,6 +815,7 @@ class ResearchTest(AutoBase):
     # ------------------------------------------------------------ the table
 
     def test_a_research_table_is_checked_before_anything_uses_it(self) -> None:
+        self.research(weekly="Mon 09:00")
         rs = self.auto.research_settings(self.config, "demo")
         self.assertEqual(rs["autonomy"], 0.3)
         self.assertEqual(rs["end_at"] - rs["start_at"], timedelta(days=23))
@@ -1082,6 +1088,56 @@ class ResearchTest(AutoBase):
         self.assertIn("!! ", report)
         self.assertEqual([e["event"] for e in self.auto.ledger() if e["event"] == "protected"], ["protected"])
         self.assertIsNotNone(self.auto.research_state("demo").get("plan_at"))
+
+    def test_a_read_only_review_comes_before_the_research_agent_which_answers_it(self) -> None:
+        self.research(review_hours=24)
+        self.configure_fake_agent(sleep=0)
+        os.environ["FAKE_REVIEW"] = ("## 1. 結論か次の一手を変えうる点\n- [R1] 半径の範囲が目的の一部だけ。根拠: PLAN。\n\n"
+                                     "## 2. 進め方の案\n- [I1] 大きい半径を先に見積もる。\n")
+        self.addCleanup(os.environ.pop, "FAKE_REVIEW", None)
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertEqual(result["agents"], 1)
+        tick_dir = next((self.auto.AUTO / "ticks").glob("T*"))
+        self.assertIn("点検者", (tick_dir / "demo.review.prompt.md").read_text(encoding="utf-8"))
+        reviews = sorted((self.project / "research" / "reviews").glob("*.md"))
+        self.assertEqual(len(reviews), 1)
+        self.assertIn("[R1] 半径の範囲", reviews[0].read_text(encoding="utf-8"))
+        prompt = (tick_dir / "demo.prompt.md").read_text(encoding="utf-8")
+        self.assertIn("answer（別の agent の点検に答える", prompt)
+        self.assertIn("[R1] 半径の範囲", prompt)
+        self.assertNotIn("$", prompt.split("## 起きた理由")[1].split("## 最初に読むもの")[0])
+        events = [e for e in self.auto.ledger() if e["event"] in ("review", "agent")]
+        self.assertEqual([(e["event"], e.get("items")) for e in events], [("review", 2), ("agent", None)])
+        self.assertIn("answer", events[1]["research"])
+        state = self.auto.research_state("demo")
+        self.assertTrue(state["review_at"] and state["review_sha"] and state["review_log_sha"])
+        self.assertIn("review", Path(result["report"]).read_text(encoding="utf-8"))
+        # the same review neither runs again within review_hours nor asks again for answers it already asked for
+        triggers, _ = self.auto.research_triggers(self.config, self.auto.research_settings(self.config, "demo"),
+                                                  "demo", self.project, self.runs, [], self.auto.ledger())
+        self.assertFalse({"review", "answer"} & {t["kind"] for t in triggers})
+        # an answer anywhere in an item's block closes it
+        text = reviews[0].read_text(encoding="utf-8").replace(
+            "根拠: PLAN。", "根拠: PLAN。\n  続き → 済 T20261130-000000（採る: 次の実験 1）")
+        reviews[0].write_text(text, encoding="utf-8")
+        self.assertEqual([line[:6] for line in self.auto.review_open(reviews[0])], ["- [I1]"])
+
+    def test_a_review_with_nothing_to_answer_does_not_wake_the_research_agent(self) -> None:
+        self.research(review_hours=24)
+        self.configure_fake_agent(sleep=0)
+        os.environ["FAKE_REVIEW"] = "## 1. 結論か次の一手を変えうる点\n- なし\n\n## 2. 進め方の案\n- なし\n"
+        self.addCleanup(os.environ.pop, "FAKE_REVIEW", None)
+        self.own("R1")["status"] = "running"   # something of auto's own runs: no plan is due
+        self.auto.save_research_state("demo", {"plan_at": self.auto.stamp(), "weekly_at": self.auto.stamp()})
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertEqual([e["event"] for e in self.auto.ledger() if e["event"] in ("review", "agent")], ["review"])
+        self.assertIn("答える項目なし", Path(result["report"]).read_text(encoding="utf-8"))
+        self.research(review_hours=0)
+        (self.project / "LOG.md").write_text("# Log\n\nchanged\n", encoding="utf-8")
+        self.auto.save_research_state("demo", {"plan_at": self.auto.stamp(), "weekly_at": self.auto.stamp()})
+        triggers, _ = self.auto.research_triggers(self.config, self.auto.research_settings(self.config, "demo"),
+                                                  "demo", self.project, self.runs, [], self.auto.ledger())
+        self.assertNotIn("review", [t["kind"] for t in triggers])
 
     def test_cancel_own_stops_only_auto_runs_that_wait_or_run(self) -> None:
         calls = []

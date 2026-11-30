@@ -1084,11 +1084,12 @@ RESEARCH_DEFAULTS: dict = {
     "charter": "research/CHARTER.md", "base_run": "", "start": "", "end": "", "partitions": [],
     "autonomy": 0.3, "week_core_h": 0, "term_core_h": 0, "per_run_core_h": 0, "per_tick_core_h": 0,
     "smoke_core_h": 20, "max_cores": 0, "plan_min_hours": 6, "weekly": "Mon 09:00",
-    "agent_minutes_per_day": 240, "early_check_min": 30, "wake_min": 0, "free": ["memo", "memo.*"],
-    "fixed": {}, "ranges": {},
+    "agent_minutes_per_day": 240, "early_check_min": 30, "wake_min": 0, "review_hours": 24,
+    "free": ["memo", "memo.*"], "fixed": {}, "ranges": {},
 }
 RESEARCH_NUMBERS = ("autonomy", "week_core_h", "term_core_h", "per_run_core_h", "per_tick_core_h", "smoke_core_h",
-                    "max_cores", "plan_min_hours", "agent_minutes_per_day", "early_check_min", "wake_min")
+                    "max_cores", "plan_min_hours", "agent_minutes_per_day", "early_check_min", "wake_min",
+                    "review_hours")
 SMOKE_PASS = re.compile(r"^\s*(?:\[[^\]]*\]\s*)?smoke\s*合格\s*[:：]")
 MISSING = object()
 
@@ -1519,6 +1520,36 @@ def inbox_open(path: Path) -> list[str]:
     return [line for line in lines if line.startswith("- ") and not INBOX_DONE.search(line)]
 
 
+REVIEW_ITEM = re.compile(r"^- \[[RI]\d+\]")
+
+
+def latest_review(project: Path) -> Path | None:
+    """The newest review under research/reviews/ (named YYYY-MM-DD-TICK.md, so the names sort by time)."""
+    found = sorted((project / "research" / "reviews").glob("*.md"))
+    return found[-1] if found else None
+
+
+def review_open(path: Path | None) -> list[str]:
+    """Items of a review (``- [R1] …``, ``- [I1] …``) the research agent has not answered 「→ 済 T…」 yet."""
+    if path is None:
+        return []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    items: list[list[str]] = []
+    current: list[str] | None = None
+    for line in lines:
+        if REVIEW_ITEM.match(line):
+            current = [line]
+            items.append(current)
+        elif current is not None and line.strip() and not line.startswith(("- ", "#")):
+            current.append(line)  # the item wrapped onto more lines; the answer may sit at its end
+        else:
+            current = None
+    return [item[0] for item in items if not any(INBOX_DONE.search(line) for line in item)]
+
+
 def early_runs(rs: dict, project: Path, runs: list[dict], state: dict, at: datetime) -> list[dict]:
     """Auto's running runs that started early_check_min ago and have not moved yet (checked once per job)."""
     seen = state.get("early", {}) if isinstance(state.get("early"), dict) else {}
@@ -1572,6 +1603,16 @@ def research_triggers(config: dict, rs: dict, name: str, project: Path, runs: li
     opened = inbox_open(inbox)
     if opened and file_sha(inbox) != state.get("inbox_sha", ""):
         triggers.append({"kind": "inbox", "lines": opened[-10:], "why": f"{len(opened)} open lines in research/INBOX.md"})
+    last_review = parse_time(state.get("review_at", ""))
+    if (in_term and float(rs["review_hours"]) > 0 and file_sha(project / "LOG.md") != state.get("review_log_sha", "")
+            and (last_review is None or at - last_review >= timedelta(hours=float(rs["review_hours"])))):
+        triggers.append({"kind": "review", "why": "LOG.md changed since the last review"
+                         + (f" ({hm(state.get('review_at'))})" if last_review else "")
+                         + "; a separate agent reads the research first"})
+    review = latest_review(project)
+    pending = review_open(review)
+    if pending and file_sha(review) != state.get("review_sha", ""):
+        triggers.append(answer_trigger(project, review, pending))
     if in_term and not held(name, submits=True):
         spent = research_usage(config, rs, events)
         left = autonomous_left(rs, spent)
@@ -1594,6 +1635,11 @@ def research_triggers(config: dict, rs: dict, name: str, project: Path, runs: li
     return triggers, notes
 
 
+def answer_trigger(project: Path, review: Path, pending: list[str]) -> dict:
+    return {"kind": "answer", "path": str(review.relative_to(project)), "lines": pending[:8],
+            "why": f"{len(pending)} items of {review.relative_to(project)} have no answer yet"}
+
+
 def after_research_agent(name: str, project: Path, work: dict, minutes: float, at: datetime) -> None:
     """Remember what this agent was woken for, so the same reason does not wake the next tick."""
     state = research_state(name)
@@ -1608,6 +1654,8 @@ def after_research_agent(name: str, project: Path, work: dict, minutes: float, a
         for run in trigger.get("runs", []) if trigger["kind"] == "early" else []:
             state.setdefault("early", {})[run["id"]] = run["job_id"]
     state["inbox_sha"] = file_sha(project / "research" / "INBOX.md")
+    review = latest_review(project)
+    state["review_sha"] = file_sha(review) if review else ""
     day = at.date().isoformat()
     spent = {d: m for d, m in (state.get("minutes") or {}).items() if d >= (at.date() - timedelta(days=14)).isoformat()}
     spent[day] = round(float(spent.get(day, 0) or 0) + minutes, 1)
@@ -1700,6 +1748,9 @@ def research_line(config: dict, name: str) -> str:
             f"{rs['term_core_h']:,.0f} core-h; cores {spent['active_cores']}"
             + (f"/{rs['max_cores']:g}" if rs["max_cores"] else "")
             + f"; last plan {hm(state.get('plan_at'))}, weekly {hm(state.get('weekly_at'))}"
+            + (f", review {hm(state.get('review_at'))}" if state.get("review_at") else "")
+            + (f" ({len(review_open(latest_review(member(name))))} items unanswered)"
+               if name in members() and review_open(latest_review(member(name))) else "")
             + (f"; latest report {weekly[-1].name}" if weekly else "")
             + ("" if rs["base_run"] else "; base_run not set (smoke only)"))
 
@@ -2353,9 +2404,10 @@ TRIGGER_WORDS = {
     "completed": "completed（自分の run の完了・失敗。解析する）",
     "early": "early（起動後に進捗が動かない run。2 節）",
     "plan": "plan（次の実験を計画して投入する。3 節）",
-    "weekly": "weekly（週の振り返り。6 節）",
+    "weekly": "weekly（週の振り返り。7 節）",
     "inbox": "inbox（人の書き込み。5 節）",
-    "final": "final（期間が終わった。7 節の最終報告だけを書く）",
+    "answer": "answer（別の agent の点検に答える。6 節）",
+    "final": "final（期間が終わった。8 節の最終報告だけを書く）",
 }
 
 
@@ -2369,6 +2421,9 @@ def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
                       f"{json.dumps(r['progress'], ensure_ascii=False) if r['progress'] else 'なし'}）" for r in trigger["runs"]]
         if trigger["kind"] == "inbox":
             lines += [f"  - {line[2:]}" for line in trigger.get("lines", [])]
+        if trigger["kind"] == "answer":
+            lines.append(f"  - 点検の file: `{trigger['path']}`。答えていない項目の書き出し:")
+            lines += [f"    - {line[2:][:160]}" for line in trigger.get("lines", [])]
     fixed = "\n".join(f"  - `{k}` = {v!r}" for k, v in rs["fixed"].items()) or "  - なし"
     open_ = "*" in rs["free"]
     ranges = "\n".join(f"  - `{k}`: {describe_rule(r)}" for k, r in rs["rules"]) or (
@@ -2388,6 +2443,97 @@ def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
     }
 
 
+REVIEW_HEAD = """# 点検 {tick}（{at:%Y-%m-%d %H:%M}）
+
+hub auto が研究の agent とは別に起こした点検者（読み取りだけ、前の経緯を持たない）が、charter・PLAN・LOG・run の一覧を
+外から読んで挙げた点。合否ではない。研究の agent は各項目の末尾に「→ 済 T…（採る: … / 採らない: …）」を足して答える。
+
+"""
+
+
+def review_runs_table(project: Path, runs: list[dict], base: str, limit: int = 60) -> str:
+    """hub-auto's runs and the base run, newest first as runo lists them, for the reviewer."""
+    rows = ["| run | 状態 | run_dir | 資源（p×c、walltime） | 親 | why（先頭） |", "|---|---|---|---|---|---|"]
+    for run in runs:
+        data = manifest(project, run.get("run_dir", ""))
+        if data.get("origin", {}).get("created_by") != CREATOR and run.get("id") != base:
+            continue
+        res = run.get("resources") or {}
+        why = " ".join(str(data.get("run", {}).get("why", "") or "").split()).replace("|", "/")
+        rows.append(f"| {run.get('id')} | {run.get('status', '')} | {run.get('run_dir', '')} | "
+                    f"{res.get('processes', '?')}×{res.get('cores', '?')}、{res.get('walltime') or run.get('walltime', '')} | "
+                    f"{run.get('parent_run') or '-'} | {why[:200]}{'…' if len(why) > 200 else ''} |")
+        if len(rows) - 2 >= limit:
+            break
+    return "\n".join(rows) if len(rows) > 2 else "（まだ無い）"
+
+
+def review_prompt(config: dict, rs: dict, name: str, project: Path, tick: str, state: dict) -> str:
+    weekly = sorted((project / "research" / "weekly").glob("*.md"))
+    last = latest_review(project)
+    lines = int(state.get("review_log_lines") or 0)
+    try:
+        runs = list_runs(project)
+    except AutoError:
+        runs = []
+    mapping = {
+        "project": name, "project_dir": str(project), "tick": tick, "today": now().strftime("%Y-%m-%d"),
+        "charter": rs["charter"],
+        "weekly_latest": f"`{weekly[-1].relative_to(project)}`" if weekly else "（まだ無い）",
+        "last_review": f"`{last.relative_to(project)}`" if last else "（初回なので無い）",
+        "log_since": (f"前回の点検（{hm(state.get('review_at'))}）の後に足されたのは {lines + 1} 行目から。そこを中心に、"
+                      "結論が前の見出しに頼っていれば前も読む。" if last and lines else "初回なので全体の見出しを読む。"),
+        "research_budget": research_budget_text(config, rs), "runs_table": review_runs_table(project, runs, rs["base_run"]),
+    }
+    return Template((TEMPLATES / "auto_review.md").read_text(encoding="utf-8")).safe_substitute(mapping)
+
+
+def run_review(config: dict, work: dict, tick: str, tick_dir: Path, should_stop, beat, say) -> dict:
+    """A separate agent with no history and a read-only sandbox reads the research before the research agent does.
+
+    Its last message becomes research/reviews/DATE-TICK.md; the items it lists ([R1] …, [I1] …) go to the
+    research agent of the same tick as an ``answer`` trigger. The review is advice, never a gate.
+    """
+    name, project = work["project"], Path(work["dir"])
+    rs = research_settings(config, name)
+    state = research_state(name)
+    prompt = review_prompt(config, rs, name, project, tick, state)
+    (tick_dir / f"{name}.review.prompt.md").write_text(prompt, encoding="utf-8")
+    log = project / "LOG.md"
+    log_sha, log_lines = file_sha(log), len(log.read_text(encoding="utf-8", errors="replace").splitlines()) \
+        if log.is_file() else 0
+    say(f"review in {name}")
+    beat(state="agent", project=name, tick=tick)
+    result = run_agent(config, name, project, tick, tick_dir, prompt, should_stop, beat,
+                       label=f"{name}.review", sandbox="read-only")
+    at = now()
+    text = result["last"].strip()
+    items = [line for line in text.splitlines() if REVIEW_ITEM.match(line)]
+    path = ""
+    if result["exit"] == 0 and not result["reason"] and "## 1." in text:
+        out = project / "research" / "reviews" / f"{at:%Y-%m-%d}-{tick}.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(REVIEW_HEAD.format(tick=tick, at=at) + text + "\n", encoding="utf-8")
+        path = str(out.relative_to(project))
+    state = research_state(name)
+    state.update(review_at=stamp(at), review_log_sha=log_sha, review_log_lines=log_lines)
+    day = at.date().isoformat()
+    spent = dict(state.get("minutes") or {})
+    spent[day] = round(float(spent.get(day, 0) or 0) + float(result["minutes"] or 0), 1)
+    state["minutes"] = spent
+    save_research_state(name, state)
+    ledger_add(event="review", tick=tick, project=name, exit=result["exit"], reason=result["reason"],
+               minutes=result["minutes"], items=len(items), path=path)
+    say(f"review in {name} ended: exit {result['exit']} {result['reason']} ({result['minutes']} min, {len(items)} items)")
+    research = work["research"]
+    answer = [t for t in research["triggers"] if t["kind"] == "answer"]
+    if path:
+        pending = review_open(project / path)
+        answer = [answer_trigger(project, project / path, pending)] if pending else []
+    research["triggers"] = [t for t in research["triggers"] if t["kind"] not in ("review", "answer")] + answer
+    return {**result, "path": path, "items": len(items)}
+
+
 def stop_group(proc: subprocess.Popen) -> None:
     """TERM the agent's process group, then KILL what is left after 20 s."""
     for sig, wait in ((signal.SIGTERM, 20), (signal.SIGKILL, 5)):
@@ -2403,11 +2549,12 @@ def stop_group(proc: subprocess.Popen) -> None:
 
 
 def run_agent(config: dict, name: str, project: Path, tick: str, tick_dir: Path, prompt: str,
-              should_stop, beat, extra_env: dict | None = None) -> dict:
+              should_stop, beat, extra_env: dict | None = None, label: str = "", sandbox: str = "") -> dict:
     settings = config["auto"]
-    last = tick_dir / f"{name}.last.md"
+    label = label or name
+    last = tick_dir / f"{label}.last.md"
     command = [
-        *settings["runner"], "--skip-git-repo-check", "--cd", str(project), "--sandbox", settings["sandbox"],
+        *settings["runner"], "--skip-git-repo-check", "--cd", str(project), "--sandbox", sandbox or settings["sandbox"],
         "--add-dir", str(AUTO), "--output-last-message", str(last), "--json", *settings["runner_args"], "-",
     ]
     env = {
@@ -2416,8 +2563,8 @@ def run_agent(config: dict, name: str, project: Path, tick: str, tick_dir: Path,
     }
     start = time.monotonic()
     reason = ""
-    with open(tick_dir / f"{name}.events.jsonl", "w", encoding="utf-8") as out, \
-            open(tick_dir / f"{name}.stderr.txt", "w", encoding="utf-8") as err:
+    with open(tick_dir / f"{label}.events.jsonl", "w", encoding="utf-8") as out, \
+            open(tick_dir / f"{label}.stderr.txt", "w", encoding="utf-8") as err:
         try:
             proc = subprocess.Popen(command, cwd=project, stdin=subprocess.PIPE, stdout=out, stderr=err,
                                     text=True, env=env, start_new_session=True)
@@ -2460,6 +2607,10 @@ def describe_event(event: dict) -> str:
         return f"submitted {event.get('run')} ({event.get('kind')}, {size}, job {event.get('job_id')}): {event.get('basis', '')}"
     if kind in ("submit-failed", "submit-unknown"):
         return f"{kind} {event.get('run')}: {event.get('error', '')}"
+    if kind == "review":
+        if event.get("path"):
+            return f"review {event['path']} ({event.get('items', 0)} items, {event.get('minutes', 0):g} min)"
+        return f"review failed: exit {event.get('exit')} {event.get('reason', '')} ({event.get('minutes', 0):g} min)"
     if kind == "propose":
         return f"proposal #{event.get('proposal')}: {event.get('title', '')}"
     if kind == "defer":
@@ -2724,31 +2875,41 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
                 claim(name, rid, tick, float(config["auto"]["claim_hours"]), "hub auto tick")
             ledger_add(event="work", tick=tick, project=name, runs=ids,
                        proposals=[p["id"] for p in work["proposals"]])
-            prompt = build_prompt(config, work, tick)
-            (tick_dir / f"{name}.prompt.md").write_text(prompt, encoding="utf-8")
             result: dict = {"project": name, "runs": ids}
             if agents:
-                why = ", ".join(t["kind"] for t in (work.get("research") or {}).get("triggers", []))
-                say(f"agent in {name} for {len(ids)} runs" + (f" (research: {why})" if why else ""))
-                beat(state="agent", project=name, tick=tick)
                 before = git_changes(path)
                 guarded = protected_paths(config, name, path)
                 saved = snapshot(guarded)
                 shas = {"HUB_AUTO_CONFIG_SHA": file_sha(guarded[0]), "HUB_AUTO_CHARTER_SHA": file_sha(guarded[1])} \
                     if guarded else {}
-                result.update(run_agent(config, name, path, tick, tick_dir, prompt, should_stop, beat, extra_env=shas))
-                say(f"agent in {name} ended: exit {result['exit']} {result['reason']} ({result['minutes']} min)")
-                ledger_add(event="agent", tick=tick, project=name, runs=len(ids), exit=result["exit"],
-                           reason=result["reason"], minutes=result["minutes"],
-                           **({"research": why} if why else {}))
+            if agents and any(t["kind"] == "review" for t in (work.get("research") or {}).get("triggers", [])):
+                reviewed = run_review(config, work, tick, tick_dir, should_stop, beat, say)
+                if reviewed["reason"] and reviewed["reason"] != "timeout":
+                    stop_reason = reviewed["reason"]
+                    break
+            prompt = build_prompt(config, work, tick)
+            (tick_dir / f"{name}.prompt.md").write_text(prompt, encoding="utf-8")
+            if agents:
+                why = ", ".join(t["kind"] for t in (work.get("research") or {}).get("triggers", []))
+                if ids or work["proposals"] or why:
+                    say(f"agent in {name} for {len(ids)} runs" + (f" (research: {why})" if why else ""))
+                    beat(state="agent", project=name, tick=tick)
+                    result.update(run_agent(config, name, path, tick, tick_dir, prompt, should_stop, beat,
+                                            extra_env=shas))
+                    say(f"agent in {name} ended: exit {result['exit']} {result['reason']} ({result['minutes']} min)")
+                    ledger_add(event="agent", tick=tick, project=name, runs=len(ids), exit=result["exit"],
+                               reason=result["reason"], minutes=result["minutes"],
+                               **({"research": why} if why else {}))
+                    if work.get("research") is not None:
+                        after_research_agent(name, path, dict(work, tick=tick), float(result["minutes"] or 0), started)
+                else:  # only a review was due and it left nothing to answer
+                    result.update(exit=0, reason="", minutes=0, last="- 点検: 答える項目なし（研究の agent は起こさない）")
                 result["protected"] = restore_changed(saved, tick_dir, name)
                 if result["protected"]:
                     reason = f"an agent changed a protected file in {name} ({tick}); see ./hub auto report"
                     set_control(want="paused", now=False, reason=reason)
                     ledger_add(event="protected", tick=tick, project=name, changes=result["protected"])
                     say(f"paused: {reason}")
-                if work.get("research") is not None:
-                    after_research_agent(name, path, dict(work, tick=tick), float(result["minutes"] or 0), started)
                 result["commit"] = commit_agent_changes(path, tick, before,
                                                         push=bool(config["auto"].get("push_after_commit")))
                 if result["commit"]:
@@ -3825,7 +3986,8 @@ def cmd_research(args) -> int:
     print(line or f"{args.name} is not in research mode")
     state = research_state(args.name)
     if state:
-        print("  state: " + ", ".join(f"{k} {hm(state[k])}" for k in ("plan_at", "weekly_at", "final_at") if state.get(k))
+        print("  state: " + ", ".join(f"{k} {hm(state[k])}" for k in ("plan_at", "weekly_at", "review_at", "final_at")
+                                      if state.get(k))
               + f"; agent minutes today {float((state.get('minutes') or {}).get(now().date().isoformat(), 0)):g}")
     return 0
 

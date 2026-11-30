@@ -67,6 +67,7 @@ grain = ["run.steps", "checkpoint.*", "output.*"]
 # agent_minutes_per_day = 240   # agent の 1 日の時間
 # early_check_min = 30          # 起動からこの分数たっても進捗が動かない run を agent に見せる
 # wake_min = 5                  # この分数ごとに queue を見て、auto の job が抜けていたらこの project だけ tick を回す（0 なら次の tick を待つ）
+# review_hours = 24             # この時間ごとに（LOG が変わっていれば）別の agent が読み取りだけで研究を点検し、研究の agent が答える（0 で止める）
 # free = ["memo", "memo.*"]     # 基準 run から自由に変えてよい key（終了時刻と checkpoint の key も自由）
 #
 # [research.NAME.fixed]          # 固定値。run の入力（flat な key）と照合し、違えば投入しない
