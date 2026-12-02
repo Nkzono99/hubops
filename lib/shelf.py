@@ -38,7 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projects import (  # noqa: E402
-    KINDS, SHELVES, is_due, load_shelf, put_row, save_shelf, shelf_lock, shelved, take_row,
+    KINDS, SHELVES, is_due, load_shelf, member_tool, put_row, save_shelf, shelf_lock, shelved, take_row,
 )
 
 try:
@@ -70,7 +70,7 @@ def places(kind: str, name: str) -> list[tuple[str, Path]]:
 def present(kind: str, state: str, link: Path) -> bool:
     if state != "active":
         return link.is_symlink() or link.is_dir()  # a broken link set aside can still be restored or listed
-    return (link / "runops.toml").is_file() if kind == "projects" else link.is_dir()
+    return member_tool(link) is not None if kind == "projects" else link.is_dir()
 
 
 def resolve(target: str) -> dict:
@@ -153,14 +153,15 @@ def absolutize(hub: Path, key: str, real: Path) -> list[Path]:
 
 def active_runs(project: Path) -> tuple[list[str], str]:
     """Ids of the runs whose jobs wait or run, and a note when they could not be listed."""
-    cmd = ["runo", "list", "--status", "submitted", "--status", "running", "--json"]  # no --brief: runops < 2.7
+    tool = member_tool(project) or "runo"  # obso for an obsops project
+    cmd = [tool, "list", "--status", "submitted", "--status", "running", "--json"]  # no --brief: runops < 2.7
     try:
         res = subprocess.run(cmd, cwd=project, capture_output=True, text=True, timeout=120)
         data = json.loads(res.stdout) if res.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
         return [], f"could not list its active runs ({exc})"
     if not isinstance(data, list):
-        return [], f"could not list its active runs (runo list exit {res.returncode})"
+        return [], f"could not list its active runs ({tool} list exit {res.returncode})"
     return [str(r.get("id", "?")) for r in data if isinstance(r, dict)], ""
 
 
@@ -278,7 +279,7 @@ def cmd_restore(args) -> int:
         print(f"!! {note}")
     if item["kind"] == "projects" and not entry.get("row"):
         print(f"!! no table row was kept for {key}; add one to AGENTS.md by hand")
-    if item["kind"] == "projects":
+    if item["kind"] == "projects" and member_tool(HUB / key) == "runo":
         print(f"  ./hub update skipped it while it was set aside; if skills are reported behind below, "
               f"run `runo update` in {key}")
         if auto_enabled(item["name"]):

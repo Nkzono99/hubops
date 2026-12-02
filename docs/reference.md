@@ -2,18 +2,20 @@
 
 普段の依頼ではエージェントが `./hub` を実行するため、人がコマンドを覚える必要はありません。
 run の作成・投入・中止など状態を変える `runo` コマンドは、対象 project に `cd` して実行します。
+`projects/` には runops project（`runops.toml`、`runo`）と obsops project（衛星観測データ解析、`obsops.toml`、`obso`）を
+並べられます。`./hub` は project ごとに `runo` か `obso` を選んで呼びます。
 
 ## `./hub` コマンド一覧
 
 | command | 用途 |
 |---|---|
-| `./hub attach NAME PATH SIM... --desc TEXT` | 既存の runops project を `projects/` に加える |
-| `./hub new NAME SIM... --desc TEXT` | `../project_NAME` に新しい project を作って加える |
+| `./hub attach NAME PATH SIM... --desc TEXT` | 既存の runops project か obsops project を `projects/` に加える（obsops では SIM を省ける） |
+| `./hub new NAME SIM... --desc TEXT` | `../project_NAME` に新しい project を作って加える（SIM が `obsops` なら `obso init`） |
 | `./hub detach NAME` | hub から外す（symlink と表の行だけを消す。実体は残る） |
 | `./hub defer TARGET [--why TEXT] [--until DATE]` | project か論文を「後回し」として `deferred/` へ移す（下の「外す・戻す」） |
 | `./hub archive TARGET [--why TEXT]` | 完了・停止した project か論文を `archive/` へ移す |
 | `./hub restore TARGET` / `./hub shelf` | 外したものを戻す / 外したものを一覧する |
-| `./hub sync` / `list [--json]` / `context` / `doctor` / `update` | 全 project で同じ `runo` を実行する（`sync` のたびに `board.html` も再生成） |
+| `./hub sync` / `list [--json]` / `context` / `doctor` / `update` | 全 project で同じ `runo`（obsops project では `obso`）を実行する（`update` は runops project だけ。`sync` のたびに `board.html` も再生成） |
 | `./hub status [--peek]` | 全 project の件数と active run、前回の確認以降に状態が変わった run、完了後に記録が無い run |
 | `./hub board` | `board.html` を hub directory に生成する（試作） |
 | `./hub slides [status\|new\|add\|build\|archive]` | 進捗スライドを `slides/` で管理し、Typst で PDF と 1 枚ごとの PNG にする |
@@ -98,6 +100,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 完了した run のうち誰も記録していないものの解析と、明らかに必要な追加計算（継続・小さい派生）、人が承認した分岐の投入を、
 決まった間隔で agent に任せます。対話の session が先に記録した run には手を出さない、取りこぼしを拾う役です。
+対象は runops project だけで、obsops project は `./hub auto enable` できません。
 
 1 回分（tick）の流れ:
 

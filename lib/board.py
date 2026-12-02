@@ -44,7 +44,8 @@ rest the text. A row with an empty answer is a question still open; it is listed
 findings of its line of work.
 
 Two things are derived from the run ledger, so the summary does not go stale unnoticed.
-``対象 run`` holds run directories in backticks (```runs/a/b/```) and run ids, and ``確認日`` is
+``対象 run`` holds run directories in backticks (```runs/a/b/```, ```results/topic/``` in an obsops
+project) and run ids, and ``確認日`` is
 ``YYYY-MM-DD`` or ``YYYY-MM-DD HH:MM``, the time up to which the answer covers the results:
 a finding whose runs completed after that time is marked as older than the results, and an
 open question whose runs are waiting or running is marked as being worked on.
@@ -175,7 +176,8 @@ def project_title(text: str, fallback: str) -> str:
 
 def selector(cell: str) -> tuple[list[str], set[str]]:
     """Run directories (with a trailing slash) and run ids named in a ``対象 run`` cell."""
-    prefixes = [p.rstrip("/") + "/" for p in re.findall(r"`([^`]+)`", cell) if p.startswith("runs/")]
+    # runs/ in a runops project, results/ in an obsops project
+    prefixes = [p.rstrip("/") + "/" for p in re.findall(r"`([^`]+)`", cell) if p.startswith(("runs/", "results/"))]
     return prefixes, st.run_ids_in(cell)
 
 

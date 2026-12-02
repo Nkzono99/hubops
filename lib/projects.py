@@ -2,6 +2,7 @@
 """Who the members of the hub are, and the project table in the hub AGENTS.md.
 
     projects.py list                             member projects in use (not set aside), one path a line
+    projects.py list --tools                     the same, each line "TOOL<TAB>PATH" (runo or obso)
     projects.py add NAME SIMULATOR DESCRIPTION   append a row (no-op if NAME is listed)
     projects.py remove NAME                      drop the row of NAME (and its notes on the shelf)
     projects.py shelf-line                       one line on what is set aside, or nothing
@@ -11,6 +12,9 @@ Where a link sits says what it is (lib/shelf.py moves it: ./hub defer / archive 
     projects/NAME, papers/NAME                      in use
     deferred/projects/NAME, deferred/papers/NAME    set aside, back later
     archive/projects/NAME, archive/papers/NAME      set aside, done or stopped
+
+A member is a runops project (``runops.toml``, worked with ``runo``) or an obsops project
+(``obsops.toml``, satellite data analysis, worked with ``obso``); ``member_tool`` tells which.
 
 ``member_paths`` and ``paper_paths`` return those in use unless asked for all, so every view and
 loop of the hub skips what is set aside. ``.hub/shelf.toml`` keeps notes on each one set aside
@@ -38,6 +42,16 @@ HEADER = "| dir | simulator | 内容 |"
 PAPER_HEADER = "| dir | source | 内容 |"
 SHELVES = {"deferred": "deferred", "archived": "archive"}  # state -> the directory under the hub that holds it
 KINDS = ("projects", "papers")
+# The file that marks a member project, and the command that works in it.
+MARKERS = {"runops.toml": "runo", "obsops.toml": "obso"}
+
+
+def member_tool(path: Path) -> str | None:
+    """``runo`` for a runops project, ``obso`` for an obsops project, None for anything else."""
+    for marker, tool in MARKERS.items():
+        if (path / marker).is_file():
+            return tool
+    return None
 
 
 # ---------------------------------------------------------------- the shelf
@@ -142,7 +156,7 @@ def shelf_line(hub: Path) -> str:
 # ---------------------------------------------------------------- members and papers
 
 def member_paths(hub: Path, shelved: bool = False) -> list[Path]:
-    """Member projects (links with a runops.toml) under projects/ and, from older hubs, the hub itself.
+    """Member projects (links with a runops.toml or obsops.toml) under projects/ and, from older hubs, the hub itself.
 
     With *shelved*, those under deferred/projects/ and archive/projects/ too. When a name sits in
     several places, projects/ wins, then the older layout.
@@ -152,7 +166,7 @@ def member_paths(hub: Path, shelved: bool = False) -> list[Path]:
     for parent in (*parents, hub, hub / "projects"):
         if parent.is_dir():
             for path in parent.iterdir():
-                if not path.name.startswith(".") and (path / "runops.toml").is_file():
+                if not path.name.startswith(".") and member_tool(path):
                     members[path.name] = path
     return [members[name] for name in sorted(members)]
 
@@ -224,6 +238,10 @@ def main(argv: list[str]) -> int:
     if argv == ["list"]:
         for member in member_paths(hub):
             print(member)
+        return 0
+    if argv == ["list", "--tools"]:
+        for member in member_paths(hub):
+            print(f"{member_tool(member)}\t{member}")
         return 0
     if argv == ["shelf-line"]:
         line = shelf_line(hub)

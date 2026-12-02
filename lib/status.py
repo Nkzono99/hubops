@@ -4,7 +4,8 @@
 Shows run counts, all active runs with progress, the runs whose status changed since the
 last look, and completed runs with no recorded conclusion. It reads ``runo context --json``
 and ``runo list ... --brief --json`` in each member (without ``--brief`` on a runops older
-than 2.7), each run's manifest, and ``LOG.md``, ``notes/`` and the analysis report files.
+than 2.7; ``obso`` in an obsops member), each run's manifest, and ``LOG.md``, ``notes/`` and
+the analysis report files.
 
 It never runs ``runo sync``; run ``./hub sync`` first for fresh states. The only thing it
 writes is ``.hub/status_seen.json``, the run statuses at the last look. ``--peek`` leaves
@@ -24,11 +25,12 @@ from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
 
-from projects import member_paths, shelf_line, shelved_projects
+from projects import member_paths, member_tool, shelf_line, shelved_projects
 
 # The hub directory (members, AGENTS.md, .hub/ state). ./hub exports it; run by hand, it is the cwd.
 HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
 STATES = ["--status", "submitted", "--status", "running"]
+RUNOPS_LIST_FLAGS = {"--all", "--scratch"}
 SEEN = HUB / ".hub" / "status_seen.json"
 SHOWN_IDS = 3
 RECORD_SUFFIXES = {".md", ".csv", ".json"}
@@ -54,8 +56,17 @@ def members() -> list[Path]:
 
 
 def runo_json(member: Path, args: list[str]) -> tuple[int, object]:
+    """``runo ARGS --json`` in a runops member, ``obso ARGS --json`` in an obsops member.
+
+    ``obso list`` shows every run and has no scratch runs, so the runops flags that widen the
+    list (``--all``, ``--scratch``) are left out there. Its rows carry the same keys the hub reads
+    (id, status, run_dir, label, case, job_id, elapsed).
+    """
+    tool = member_tool(member) or "runo"
+    if tool == "obso":
+        args = [a for a in args if a not in RUNOPS_LIST_FLAGS]
     res = subprocess.run(
-        ["runo", *args, "--json"], cwd=member, capture_output=True, text=True,
+        [tool, *args, "--json"], cwd=member, capture_output=True, text=True,
         env={**os.environ, "COLUMNS": "200"},
     )
     if res.returncode != 0:
@@ -71,7 +82,7 @@ def active_runs(member: Path) -> tuple[list[dict], str]:
     if code == 2:  # runops < 2.7: no --brief
         code, data = runo_json(member, ["list", *STATES])
     if code != 0 or not isinstance(data, list):
-        return [], f"runo list failed (exit {code})"
+        return [], f"{member_tool(member) or 'runo'} list failed (exit {code})"
     return data, ""
 
 
@@ -332,7 +343,7 @@ def main() -> int:
         if code == 0 and isinstance(ctx, dict):
             counts = " ".join(f"{k}={v}" for k, v in sorted(ctx.get("status_counts", {}).items()))
         else:
-            counts = f"!! runo context failed (exit {code})"
+            counts = f"!! {member_tool(member) or 'runo'} context failed (exit {code})"
             status = 1
         runs, problem = active_runs(member)
         if problem:
