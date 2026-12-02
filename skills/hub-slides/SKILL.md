@@ -6,13 +6,13 @@ description: Add a result to the hub's progress slides, or build and archive a d
 # 進捗スライド
 
 hub の `slides/` に、結果 1 つを card 1 つとして溜めていき、発表ごとの deck にまとめる。
-deck は PDF（と 1 枚ごとの PNG）になる。発表したら archive し、次の deck は前回からの差分だけで作る。
+deck は PDF（と 1 枚ごとの PNG）と、ブラウザで見る HTML になる。発表したら archive し、次の deck は前回からの差分だけで作る。
 
 ```
 slides/
 ├── <発表日>/INDEX.md          索引 = 並び順。project ごとの節に card を並べた表
 ├── <発表日>/cards/<slug>/     card.toml、図の写し、描いた図の script と data
-├── <発表日>/out/              deck.pdf、png/NN.png、check.json
+├── <発表日>/out/              deck.pdf、png/NN.png、deck.html、check.json
 ├── _library/<project>/<slug>/ 使い回す card（設定、模式図、モデルの説明）
 └── _archive/<発表日>/         発表済みの deck
 ```
@@ -82,7 +82,7 @@ open = "疑問（？で終える）、または次にやること"
 limits = "単一 seed など、結果の限界（小さく出る）"
 
 [[figures]]                      # 複数並べると、枚数分のスライドになる
-file = "fig.png"
+file = "fig.png"                 # PNG・JPEG・SVG
 from = "/LARGE1/…/project_dust_charging/analysis/…/fig.png"   # 元の図の実体の path。変わると build が知らせる
 sha256 = "…"
 label = "電位"                   # タイトルの後ろに付く。title = "…" なら、その枚だけ別のタイトル
@@ -115,6 +115,31 @@ asof = "2026-11-14"
 使い回す card を deck に入れるときは `./hub slides add DECK _library/<project>/<slug>`。
 `_library` の card を直すと、作業中の deck すべてに反映される（archive 済みの deck は写しを持つので変わらない）。
 
+## HTML 版と、動画・動く図
+
+build は `out/deck.html` も作る。1 file で完結し、ブラウザで開いてそのまま発表できる。→・Space・ホイールで次へ、
+`G` で節ごとの一覧、`S` で左にスライドの一覧（サイドバー）、`F` で全画面、`?` で操作の一覧が出る。
+
+時間変化や、条件を動かして見せたい図は、HTML 版でだけ動かせる。図の `[[figures]]` に書く。
+
+```toml
+[[figures]]
+file = "surface-noon.png"        # PDF と PNG に出る静止画。HTML 版でも、動画が流れ始めるまではこれが出る
+movie = "surface.mp4"            # MP4・WebM（GIF・WebP も可）。音なしで繰り返す（loop = false で 1 回だけ）
+
+[[figures]]
+file = "explorer_still.png"
+interactive = "explorer.html"    # 1 file で完結する HTML。図の箱いっぱいに表示される
+preload = true                   # 重い図（3D など）を、ほかの枚を見ている間に読み込んでおく
+```
+
+- 動画や HTML は card の directory に写し、元の場所は `[source]` に書く。静止画は動画のコマ（正午など、主張に合う時刻）か、
+  同じ画面の screenshot にし、どの時刻・設定かを `limits` に書く。
+- 配置は静止画の縦横比で決まる。動画も同じ縦横比で作る（違うと箱の中に余白ができる）。`marks` は動画や HTML の上にも重なる。
+- `interactive` の HTML は外部の file や CDN を読まない（sandbox の iframe に入れて開く。発表の場がオフラインでも動くように）。
+  キーとホイールは、図が使わなければ deck に戻る。表示されるたびに `{deck: "shown"}` の message が届くので、3D などはそれで描き直す。
+- build の最後に、HTML 版で動く枚が出る。`deck.html` を開いて、流れるか、箱に収まるかを確かめる。
+
 ## スライド用の図
 
 card の directory に `make_fig.py` と `data.csv` を置き、PNG を同じ場所に出す。
@@ -137,7 +162,7 @@ card の directory に `make_fig.py` と `data.csv` を置き、PNG を同じ場
 `./hub slides build DECK` は最後に 1 枚ごとの配置、図の面積、文の字数を出す。
 
 - `!!` は直すまで終了 status が 1 になる: 文がどの配置でも収まらない（削るか card を分ける。文字は縮めない）、
-  タイトルが空か 1 行に収まらない、card や図が無い。
+  タイトルが空か 1 行に収まらない、card や図が無い、動画・動く図かその静止画が無い。
 - `※` は目安を外れたときの注意: 文が 80 字超、文中の数値が 3 個以上、文のせいで図が小さい、
   元の図が写しの後に更新された（図を写し直すか、古い図のまま出す理由を `limits` に書く）。
 

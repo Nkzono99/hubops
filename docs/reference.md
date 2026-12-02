@@ -16,7 +16,7 @@ run の作成・投入・中止など状態を変える `runo` コマンドは�
 | `./hub sync` / `list [--json]` / `context` / `doctor` / `update` | 全 project で同じ `runo` を実行する（`sync` のたびに `board.html` も再生成） |
 | `./hub status [--peek]` | 全 project の件数と active run、前回の確認以降に状態が変わった run、完了後に記録が無い run |
 | `./hub board` | `board.html` を hub directory に生成する（試作） |
-| `./hub slides [status\|new\|add\|build\|archive]` | 進捗スライドを `slides/` で管理し、Typst で PDF と 1 枚ごとの PNG にする |
+| `./hub slides [status\|new\|add\|build\|archive]` | 進捗スライドを `slides/` で管理し、Typst で PDF、1 枚ごとの PNG、ブラウザで見る HTML にする |
 | `./hub logs [DIR [--apply]]` | hub・各 project・論文のジョブログを場所別に数え、`--apply` で `logs/` に集める |
 | `./hub relink [--check] [-v]` | skill の link と、project・論文の実体 directory に対する Claude Code 設定を揃える |
 | `./hub sessions` | この node で各 project に開いている tmux・claude・codex |
@@ -70,6 +70,8 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 ## 進捗スライド（`./hub slides`）
 
 結果 1 つを card（`card.toml` と図または CSV 表）にして project ごとの節に足し、Typst で PDF と 1 枚ごとの PNG にします。発表後は archive し、次の deck は前回からの差分だけで作ります。画像生成 AI による図には `ai_image` で印を付けられます。
+
+同じ deck を `out/deck.html` にも出します。1 file で完結し、キー・ホイールで送り、`G` で節ごとの一覧、`S` で左にスライドの一覧（サイドバー）を開きます。図に `movie`（MP4・WebM・GIF・WebP）か `interactive`（1 file で完結する HTML）を書くと、HTML 版ではその枚の図の場所で動画や操作できる図が動き、PDF と PNG には `file` の静止画が出ます。
 
 - 書式: [lib/slides.py](../lib/slides.py) の冒頭
 - 作り方: [skills/hub-slides/SKILL.md](../skills/hub-slides/SKILL.md)

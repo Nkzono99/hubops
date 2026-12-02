@@ -15,7 +15,7 @@ Layout, under ``<hub>/slides/``::
                                Each section opens with a cover slide (its 表示名 and 説明) unless
                                the deck says ``- 節の表紙: なし``
     <deck>/cards/<slug>/       card.toml and its figures (copies, so the deck keeps what was shown)
-    <deck>/out/                deck.pdf, png/NN.png, check.json
+    <deck>/out/                deck.pdf, png/NN.png, deck.html, check.json
     _library/<section>/<slug>/ cards reused across decks (setups, schematics, model explanations)
     _archive/<deck>/           presented decks, with a copy of the library cards they used
 
@@ -29,6 +29,12 @@ gets a fixed mark on the slide, so it is never taken for a plot of results. The 
 is recorded in card.toml and is not shown. Text heights are measured by Typst first
 (``typst query``), so the choice uses real line breaks.
 
+``deck.html`` is the same deck for a browser: one SVG per slide in the viewer of
+slides_viewer.html (keys, wheel, an overview by section, a slide list on the left). A figure with
+``movie = "x.mp4"`` (MP4, WebM, GIF, WebP) or ``interactive = "x.html"`` (a page complete in one
+file) plays there in the place of its figure, under a page with a hole in it (out/deck-html.typ);
+the PDF and the PNG show the figure's ``file`` as a still.
+
 ``build`` exits 1 when a check fails (text that does not fit, a title that is empty or longer
 than one line, a missing card or figure) and prints softer notes for text that is long or
 carries several numbers. Only the standard library is used; Typst >= 0.12 does the typesetting
@@ -37,8 +43,10 @@ carries several numbers. Only the standard library is used; Typst >= 0.12 does t
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import hashlib
+import html
 import json
 import os
 import re
@@ -46,6 +54,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import tomllib
 from datetime import date, datetime
 from pathlib import Path
@@ -77,6 +86,10 @@ DECK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 AI_MARK = "生成AI画像"          # shown on a figure whose card says ai_image
 KINDS = {"new": "新規", "recap": "おさらい"}
 INDEX_HEADER = "| card | 区分 | タイトル | 追加日 |\n|---|---|---|---|\n"
+VIEWER = Path(__file__).resolve().parent / "slides_viewer.html"
+MOVIES = {".mp4": ("video", "video/mp4"), ".m4v": ("video", "video/mp4"), ".webm": ("video", "video/webm"),
+          ".gif": ("image", "image/gif"), ".webp": ("image", "image/webp")}
+FRONT = "表紙と今回行ったこと"    # the first two pages, as a section of the HTML overview
 
 
 def preamble(font: str) -> str:
@@ -115,7 +128,7 @@ def plain_len(s: str) -> int:
     return len(s.replace("**", ""))
 
 
-def image_size(path: Path) -> tuple[int, int]:
+def image_size(path: Path) -> tuple[float, float]:
     data = path.read_bytes()[:65536]
     if data[:8] == b"\x89PNG\r\n\x1a\n":
         return struct.unpack(">II", data[16:24])
@@ -127,7 +140,16 @@ def image_size(path: Path) -> tuple[int, int]:
                 h, w = struct.unpack(">HH", data[i + 5:i + 9])
                 return w, h
             i += 2 + size
-    die(f"{path}: only PNG and JPEG figures are supported")
+    tag = re.search(rb"<svg\b[^>]*>", data) if path.suffix.lower() == ".svg" else None
+    if tag:   # SVG: the viewBox, else width and height in px or pt
+        num = rb"([-+]?[\d.]+(?:[eE][-+]?\d+)?)"
+        box = re.search(rb"viewBox\s*=\s*[\"']\s*" + rb"[\s,]+".join([num] * 4), tag.group(0))
+        if box and float(box.group(3)) > 0 and float(box.group(4)) > 0:
+            return float(box.group(3)), float(box.group(4))
+        w, h = (re.search(rb"\b" + key + rb"\s*=\s*[\"']\s*" + num + rb"\s*(?:px|pt)?\s*[\"']", tag.group(0)) for key in (b"width", b"height"))
+        if w and h and float(w.group(1)) > 0 and float(h.group(1)) > 0:
+            return float(w.group(1)), float(h.group(1))
+    die(f"{path}: only PNG, JPEG and SVG figures are supported (an SVG needs a viewBox, or a width and height)")
 
 
 def sha256(path: Path) -> str:
@@ -225,6 +247,22 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                             page["stale"] = sha256(orig) != sha256(path)
                     else:
                         problems.append(f"{page['id']}: 図が無い（{path}）")
+                plays = [key for key in ("movie", "interactive") if fig.get(key)]
+                if len(plays) > 1:
+                    problems.append(f"{page['id']}: movie と interactive は 1 枚にどちらか一方")
+                elif plays:
+                    key = plays[0]
+                    path = cdir / fig[key]
+                    if not path.is_file():
+                        problems.append(f"{page['id']}: {'動画' if key == 'movie' else '動く図'}が無い（{path}）")
+                    elif key == "movie" and path.suffix.lower() not in MOVIES:
+                        problems.append(f"{page['id']}: 動画は {', '.join(MOVIES)} のどれか（{path.name}）")
+                    elif not fig.get("file"):
+                        problems.append(f"{page['id']}: {key} には PDF に出す静止画の file が要る")
+                    else:
+                        page[key] = path
+                        page["loop"] = bool(fig.get("loop", True))
+                        page["preload"] = bool(fig.get("preload", False))
                 if fig.get("table"):
                     path = cdir / fig["table"]
                     rows = []
@@ -381,8 +419,15 @@ def mark_typst(m: dict, fw: float, fh: float) -> str:
             f"stroke: (paint: {color}, thickness: 2pt, dash: \"dashed\")))")
 
 
-def page_typst(page: dict, lay: dict, number: int, root: Path) -> str:
-    out = ["#page["]
+def moving(page: dict) -> bool:
+    """Whether the HTML deck plays something in the place of the figure of this slide."""
+    return bool(page.get("movie") or page.get("interactive")) and page["figure"] is not None
+
+
+def page_typst(page: dict, lay: dict, number: int, root: Path, hole: bool = False) -> str:
+    """One slide. With ``hole`` (the HTML deck, for a movie or an interactive figure) the page is not filled and the
+    figure is left out, so what plays under the page shows through; marks on the figure stay on top of it."""
+    out = ["#page(fill: none)[" if hole else "#page["]
     out.append(f"#at({MX}, {TITLE_Y})[#block(width: {title_width(page):.1f}pt)[#title[{rich(page['title'])}]]]")
     if page["inset"]:
         iw = inset_width(page)
@@ -396,7 +441,8 @@ def page_typst(page: dict, lay: dict, number: int, root: Path) -> str:
         if page["ai_image"]:
             marks += (f"#place(bottom + right, dx: -4pt, dy: -4pt, box(fill: white.transparentize(8%), stroke: 0.7pt + muted, "
                       f"inset: (x: 6pt, y: 3pt), radius: 2pt, text(size: 11pt, fill: muted, {lit(AI_MARK)})))")
-        out.append(f"#at({x:.1f}, {y:.1f})[#box(width: {fw:.1f}pt, height: {fh:.1f}pt)[#place(top + left, image({lit(rel(page['figure'], root))}, width: {fw:.1f}pt, height: {fh:.1f}pt, fit: \"stretch\")){marks}]]")
+        image = "" if hole else f"#place(top + left, image({lit(rel(page['figure'], root))}, width: {fw:.1f}pt, height: {fh:.1f}pt, fit: \"stretch\"))"
+        out.append(f"#at({x:.1f}, {y:.1f})[#box(width: {fw:.1f}pt, height: {fh:.1f}pt)[{image}{marks}]]")
     if "table" in lay:
         x, y, size = lay["table"]
         out.append(f"#at({x:.1f}, {y:.1f})[#block(width: {PAGE_W - 2 * MX - (x - MX):.1f}pt)[{table_typst(page['table'], size)}]]")
@@ -464,6 +510,67 @@ def section_typst(name: str, about: str, number: int) -> str:
     out.append(f"#place(bottom + right, dx: -{MX}pt, dy: -10pt, text(size: 11pt, fill: muted, {lit(str(number))}))")
     out.append("]")
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------- the HTML deck
+
+def media_of(page: dict, lay: dict) -> dict:
+    """What plays under a slide of the HTML deck, over the box of its figure (in % of the page)."""
+    x, y, w, h = lay["fig"]
+    box = [round(x / PAGE_W * 100, 3), round(y / PAGE_H * 100, 3), round(w / PAGE_W * 100, 3), round(h / PAGE_H * 100, 3)]
+    if page.get("interactive"):
+        return {"kind": "frame", "html": page["interactive"].read_text(encoding="utf-8"), "box": box, "preload": page["preload"]}
+    kind, mime = MOVIES[page["movie"].suffix.lower()]
+    media = {"kind": kind, "mime": mime, "box": box, "data": base64.b64encode(page["movie"].read_bytes()).decode("ascii")}
+    if kind == "video":
+        media["loop"] = page["loop"]
+    return media
+
+
+def html_sections(report: list[dict]) -> list[dict]:
+    """The sections of the overview and the slide list: 0-based pages, a section cover included."""
+    groups, last = [{"name": FRONT, "pages": [0, 1]}], None
+    for r in report:
+        if r["section"] != last:
+            groups.append({"name": r["section"], "pages": []})
+            last = r["section"]
+        groups[-1]["pages"].append(r["page"] - 1)
+    return groups
+
+
+def deck_html(meta: dict, pages: list[dict], sections: list[dict]) -> str:
+    """The viewer with the deck in it. The data is JSON inside a script element, so nothing in it may close
+    the element or open an HTML comment there (an interactive figure is a whole page)."""
+    data = json.dumps({"pages": pages, "sections": sections}, ensure_ascii=False)
+    data = data.replace("</", "<\\/").replace("<!--", "<\\u0021--")
+    title = "　".join(x for x in (meta.get("題", "進捗報告"), meta.get("日付", "")) if x)
+    return VIEWER.read_text(encoding="utf-8").replace("__DECK_TITLE__", html.escape(title), 1).replace("__DECK_DATA__", data, 1)
+
+
+def svg_pages(typst: list[str], common: list[str], source: Path, into: Path, prefix: str) -> list[str]:
+    run(typst + ["compile"] + common + [str(source), str(into / f"{prefix}{{0p}}.svg")])
+    made = sorted(into.glob(f"{prefix}*.svg"), key=lambda p: int(p.stem[len(prefix):]))
+    return [p.read_text(encoding="utf-8") for p in made]
+
+
+def write_html(typst: list[str], common: list[str], out: Path, meta: dict, report: list[dict],
+               media: dict[int, dict], problems: list[str]) -> dict | None:
+    """out/deck.html from deck.typ, and from deck-html.typ for the slides where something plays."""
+    target = out / "deck.html"
+    target.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".svg-", dir=out) as tmp:
+        svgs = svg_pages(typst, common, out / "deck.typ", Path(tmp), "p")
+        holes = svg_pages(typst, common, out / "deck-html.typ", Path(tmp), "h") if media else svgs
+    if len(svgs) != len(report) + 2 or len(holes) != len(svgs):
+        problems.append(f"HTML のページ数が合わない（SVG {len(svgs)}・{len(holes)} 枚、予定は {len(report) + 2} 枚）")
+        return None
+    pages: list[dict] = [{"svg": s} for s in svgs]
+    for i, m in media.items():
+        pages[i] = {"svg": holes[i], "still": svgs[i], "media": m}
+    target.write_text(deck_html(meta, pages, html_sections(report)), encoding="utf-8")
+    return {"bytes": target.stat().st_size,
+            "movies": sorted(i + 1 for i, m in media.items() if m["kind"] != "frame"),
+            "interactive": sorted(i + 1 for i, m in media.items() if m["kind"] == "frame")}
 
 
 # ---------------------------------------------------------------- build
@@ -539,12 +646,15 @@ def cmd_build(argv: list[str]) -> int:
     if not fits:
         problems.append("「今回行ったこと」が2列でも収まらない。新規の card のタイトルを短くするか、節をまとめる")
     body, report = [head, front_typst(meta, agenda, columns)], []
+    holed = list(body)                 # the same deck for the HTML version, with holes where something plays
+    media: dict[int, dict] = {}        # 0-based page -> what plays there
     covers = meta.get("節の表紙", "あり").strip() not in ("なし", "無し", "no", "off")
     n, opened = 2, None
     for p in pages:
         n += 1
         if covers and p["section"] != opened:
             body.append(section_typst(p["section"], p["about"], n))
+            holed.append(body[-1])
             report.append({"page": n, "id": f"（{p['section']}）", "section": p["section"], "kind": "section", "title": p["section"],
                            "layout": "section", "figure_share": None, "text_chars": 0, "notes": []})
             n += 1
@@ -554,6 +664,11 @@ def cmd_build(argv: list[str]) -> int:
         else:
             lay = choose_layout(p, heights.get(p["id"], {}))
         body.append(page_typst(p, lay, n, root))
+        if moving(p) and "fig" in lay:
+            holed.append(page_typst(p, lay, n, root, hole=True))
+            media[n - 1] = media_of(p, lay)
+        else:
+            holed.append(body[-1])
         said = "".join(p["text"].get(k, "") for k in ("look", "found", "open"))
         chars = plain_len(said)
         notes = []
@@ -575,14 +690,20 @@ def cmd_build(argv: list[str]) -> int:
             alone = contain(aw, BOTTOM - TOP, p["px"][0] / p["px"][1])
             if "text" in lay and fw * fh < FIGURE_WARN * alone[0] * alone[1]:
                 notes.append(f"図が文なしのときの{fw * fh / (alone[0] * alone[1]):.0%}（目安{FIGURE_WARN:.0%}以上）。文を減らすと図が大きくなる")
-            if p["px"][0] < fw * 2 * 0.7:
+            if p["figure"].suffix.lower() != ".svg" and p["px"][0] < fw * 2 * 0.7:
                 notes.append(f"図の解像度が低い（幅{p['px'][0]}px を {fw * 2:.0f}px に拡大）")
         if p.get("stale"):
             notes.append("元の図が写しの後に更新されている")
         report.append({"page": n, "id": p["id"], "section": p["section"], "kind": p["kind"], "title": p["title"],
                        "layout": lay["mode"], "figure_share": round(share, 3) if share else None,
-                       "text_chars": chars, "ai_image": p["ai_image"], "notes": notes})
+                       "text_chars": chars, "ai_image": p["ai_image"],
+                       "movie": p["movie"].name if p.get("movie") else None,
+                       "interactive": p["interactive"].name if p.get("interactive") else None, "notes": notes})
     (out / "deck.typ").write_text("\n".join(body) + "\n", encoding="utf-8")
+    if media:
+        (out / "deck-html.typ").write_text("\n".join(holed) + "\n", encoding="utf-8")
+    else:
+        (out / "deck-html.typ").unlink(missing_ok=True)
     for old in (out / "png").glob("*.png"):
         old.unlink()
     # Untagged: an older poppler reports a syntax error for the tags Typst writes by default.
@@ -594,17 +715,23 @@ def cmd_build(argv: list[str]) -> int:
     made = len(list((out / "png").glob("*.png")))
     if made != len(report) + 2:
         problems.append(f"ページ数が合わない（{made} 枚、予定は {len(report) + 2} 枚）")
+    shown = write_html(typst, common, out, meta, report, media, problems)
     (out / "check.json").write_text(json.dumps({
         "built": datetime.now().astimezone().isoformat(timespec="seconds"), "typst": run(typst + ["--version"]).stdout.strip(),
-        "font": font, "pages": made, "problems": problems, "slides": report}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        "font": font, "pages": made, "html": shown, "problems": problems, "slides": report}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     print(f"{deck.name}: {made} 枚 -> {out / 'deck.pdf'}")
+    if shown:
+        print(f"{' ' * len(deck.name)}  HTML -> {out / 'deck.html'}（{shown['bytes'] / 1e6:.1f} MB）")
     for r in report:
         share = f"{r['figure_share']:.0%}" if r["figure_share"] else " - "
         print(f"  {r['page']:>2} {r['layout']:<7} 図{share:>4} 文{r['text_chars']:>4}字  {r['id']}" + ("  ※ " + "、".join(r["notes"]) if r["notes"] else ""))
     marked = [r["page"] for r in report if r.get("ai_image")]
     if marked:
         print(f"  「{AI_MARK}」の印: {', '.join(str(n) for n in marked)} 枚目")
+    for label, key in (("動画", "movies"), ("動く図", "interactive")):
+        if shown and shown[key]:
+            print(f"  HTML 版で{label}が出る: {', '.join(str(n) for n in shown[key])} 枚目（PDF と PNG は静止画）")
     for msg in problems:
         print(f"  !! {msg}")
     return 1 if problems else 0

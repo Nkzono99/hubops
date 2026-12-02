@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import io
 import json
+import re
 import struct
 import sys
 import tempfile
@@ -60,13 +62,18 @@ elif args[0] == "query":
         out.append({"id": ident, "w": width, "h": height})
     print(json.dumps(out))
 elif args[0] == "compile":
-    files = [a for a in args[1:] if a.endswith((".typ", ".pdf", ".png"))]
+    files = [a for a in args[1:] if a.endswith((".typ", ".pdf", ".png", ".svg"))]
     source, target = Path(files[0]), files[1]
     if target.endswith(".pdf"):
         Path(target).write_bytes(b"%PDF-fake")
     else:
-        for n in range(source.read_text(encoding="utf-8").count("#page[")):
-            Path(target.replace("{0p}", f"{n + 1:02d}")).write_bytes(b"png")
+        text = source.read_text(encoding="utf-8")
+        for n in range(text.count("#page[") + text.count("#page(fill: none)[")):
+            page = Path(target.replace("{0p}", f"{n + 1:02d}"))
+            if target.endswith(".svg"):
+                page.write_text(f'<svg data-from="{source.name}" data-page="{n + 1}"></svg>', encoding="utf-8")
+            else:
+                page.write_bytes(b"png")
 '''
 
 
@@ -219,6 +226,8 @@ class SlidesTest(unittest.TestCase):
         check = json.loads((deck / "out/check.json").read_text(encoding="utf-8"))
         self.assertEqual((check["pages"], check["problems"]), (4, []))     # title, agenda, section cover, card
         self.assertTrue((deck / "out/deck.pdf").is_file() and (deck / "out/png/04.png").is_file())
+        self.assertTrue((deck / "out/deck.html").is_file() and not (deck / "out/deck-html.typ").exists())
+        self.assertEqual((check["html"]["movies"], check["html"]["interactive"]), ([], []))
         self.assertEqual([(x["page"], x["layout"]) for x in check["slides"]], [(3, "section"), (4, "below")])
         self.assertIn("文に数値が3個", "".join(check["slides"][1]["notes"]))
         source = (deck / "out/deck.typ").read_text(encoding="utf-8")
@@ -244,6 +253,60 @@ class SlidesTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("タイトルが1行に収まらない", out)
         self.assertIn("文が収まらない", out)
+
+    def test_movies_and_interactive_figures_play_in_the_html_deck(self) -> None:
+        s = self.slides
+        self.call(s.cmd_new, "20261127", "--title", "個別ミーティング")
+        self.call(s.cmd_add, "20261127", "surface", "--section", "alpha", "--title", "表面の帯電",
+                  "--figure", str(self.alpha / "analysis/scan/out/a.png"))
+        card = self.card("20261127", "surface")
+        (card.parent / "m.mp4").write_bytes(b"\0\0\0\x20ftypisom")
+        (card.parent / "v.html").write_text("<!doctype html><p>動く図</p><!-- 閉じない注釈 <script>x()</script>", encoding="utf-8")
+        text = card.read_text(encoding="utf-8").replace('found = ""', 'found = "朝に**負**になる。"')
+        text = text.replace("[[figures]]\nfile = \"a.png\"", '[[figures]]\nfile = "a.png"\nmovie = "m.mp4"\nlabel = "動画"', 1)
+        card.write_text(text.replace("# 出どころ", '[[figures]]\nfile = "a.png"\ninteractive = "v.html"\npreload = true\n\n# 出どころ'),
+                        encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 0, out)
+        self.assertIn("HTML 版で動画が出る: 4 枚目", out)
+        self.assertIn("HTML 版で動く図が出る: 5 枚目", out)
+        deck = self.hub / "slides/20261127/out"
+        check = json.loads((deck / "check.json").read_text(encoding="utf-8"))
+        self.assertEqual((check["html"]["movies"], check["html"]["interactive"]), ([4], [5]))
+        self.assertEqual([(x["movie"], x["interactive"]) for x in check["slides"][1:]], [("m.mp4", None), (None, "v.html")])
+        # The PDF shows the still; the HTML version has a page with a hole where the figure plays.
+        self.assertEqual((deck / "deck.typ").read_text(encoding="utf-8").count("/cards/surface/a.png"), 2)
+        holed = (deck / "deck-html.typ").read_text(encoding="utf-8")
+        self.assertEqual((holed.count("#page(fill: none)["), holed.count("/cards/surface/a.png")), (2, 0))
+
+        page = (deck / "deck.html").read_text(encoding="utf-8")
+        self.assertIn("<title>個別ミーティング　", page)
+        self.assertIn('id="side"', page)                       # the slide list on the left
+        self.assertNotIn("<!-- 閉じない注釈", page)            # an open comment in the data would swallow the viewer
+        data = json.loads(re.search(r'<script id="deck" type="application/json">(.*?)</script>', page, re.S).group(1))
+        self.assertEqual(data["sections"], [{"name": "表紙と今回行ったこと", "pages": [0, 1]}, {"name": "高さの研究", "pages": [2, 3, 4]}])
+        self.assertEqual(['data-from="deck.typ"' in p["svg"] for p in data["pages"]], [True, True, True, False, False])
+        movie, frame = data["pages"][3], data["pages"][4]
+        self.assertIn('data-from="deck-html.typ" data-page="4"', movie["svg"])
+        self.assertIn('data-from="deck.typ" data-page="4"', movie["still"])
+        self.assertEqual((movie["media"]["kind"], movie["media"]["mime"], movie["media"]["loop"]), ("video", "video/mp4", True))
+        self.assertEqual(base64.b64decode(movie["media"]["data"]), b"\0\0\0\x20ftypisom")
+        self.assertTrue(all(0 <= v <= 100 for v in movie["media"]["box"]))
+        self.assertEqual((frame["media"]["kind"], frame["media"]["preload"]), ("frame", True))
+        self.assertIn("<script>x()</script>", frame["media"]["html"])
+
+        (card.parent / "m.mp4").unlink()
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 1)
+        self.assertIn("動画が無い", out)
+
+    def test_an_svg_figure_is_sized_by_its_view_box(self) -> None:
+        s = self.slides
+        svg = self.hub / "f.svg"
+        svg.write_text('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 1600 800"></svg>', encoding="utf-8")
+        self.assertEqual(s.image_size(svg), (1600.0, 800.0))
+        svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="320pt" height="240pt"></svg>', encoding="utf-8")
+        self.assertEqual(s.image_size(svg), (320.0, 240.0))
 
     def test_a_table_is_set_in_the_largest_type_that_fits(self) -> None:
         s = self.slides

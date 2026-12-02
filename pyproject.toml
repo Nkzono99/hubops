@@ -36,6 +36,7 @@ packages = ["src/runops_hub"]
 "lib/shelf.py" = "runops_hub/_runtime/lib/shelf.py"
 "lib/status.py" = "runops_hub/_runtime/lib/status.py"
 "lib/slides.py" = "runops_hub/_runtime/lib/slides.py"
+"lib/slides_viewer.html" = "runops_hub/_runtime/lib/slides_viewer.html"
 "skills" = "runops_hub/_runtime/skills"
 "templates/AGENTS.md" = "runops_hub/_runtime/templates/AGENTS.md"
 "templates/vscode-settings.json" = "runops_hub/_runtime/templates/vscode-settings.json"
@@ -45,4 +46,4 @@ packages = ["src/runops_hub"]
 "LICENSE" = "runops_hub/_runtime/LICENSE"
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/hub", "/lib/*.py", "/skills", "/templates", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]
+include = ["/src", "/hub", "/lib/*.py", "/lib/*.html", "/skills", "/templates", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]
