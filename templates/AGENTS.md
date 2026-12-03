@@ -113,7 +113,9 @@ project の追加・作成、runops の準備、以後の操作は agent が行�
   path を指定して commit する。
 
 論文を加えるときは `ln -s <実体への相対 path> papers/<name>` し、上の表に行を足して（表は手で保つ）`./hub relink` を
-実行する。一旦手を離す論文は `./hub archive papers/<name>`（再開予定なら `defer`）で外す。
+実行する。source に obsops project があれば、その `obsops.toml` の `[clean] extra_paths` に論文の実体への
+相対 path を足す（`obso clean` が、論文の `numbers.tex` などに run ID が書かれた run を残す）。
+一旦手を離す論文は `./hub archive papers/<name>`（再開予定なら `defer`）で外す。
 
 ## 自動運用（hub auto）
 
