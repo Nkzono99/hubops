@@ -145,7 +145,12 @@ project の追加・作成、runops の準備、以後の操作は agent が行�
   --kind research|smoke` など）を通った投入は、charter と枠で事前に承認したものとする。人はその project で run を直接作らず、
   `research/INBOX.md`（`./hub auto tell NAME "..."`）に書くか、先に `./hub auto hold NAME --why ...` する。charter と
   `auto/config.toml` を直すのは、研究モードの agent が動いていないとき（動いている間に変わると、戻して pause する）。
-- **止める・再開する**: `./hub auto pause [--now]`、`resume`、`stop [--now]`。どの ssh session・login node からでも効く。
+  直す前に `./hub auto pause --wait`（tick と agent が終わるまで待って戻る）、直したら `resume`。
+- **研究の役は 3 つ: 実験、点検、聞き役。** 実験（解析・計画・投入）は `[auto] runner`。点検（`review_hours`）は reader から
+  毎回 1 つをランダムに選び、聞き役（`directions_hours`）は使える reader 全部へ「この先どこへ進むと面白い成果になるか」を聞いて
+  `research/directions/` に残す。研究の agent が各項目に採る・採らないを答える。reader は `auto/config.toml` の `[readers.NAME]`、
+  使えないモデル（未契約、利用上限）はしばらく飛ばす。状態は `./hub auto readers`。
+- **止める・再開する**: `./hub auto pause [--now] [--wait]`、`resume`、`stop [--now]`。どの ssh session・login node からでも効く。
 
 ## Skills
 

@@ -130,7 +130,8 @@ USAGE = """usage: ./hub auto COMMAND [args]
 for people (any login node; the state lives in auto/ on the shared file system)
   status                       loop, budget used, claims, holds, questions, proposals (default)
   start [--foreground]         start the loop in a detached tmux session on this node (hub-auto-<hub>-xxxx)
-  pause [--now]                let the running agent finish, then wait (--now: stop it too)
+  pause [--now] [--wait]       let the running agent finish, then wait (--now: stop it too; --wait: return
+                               only when no tick or agent runs, e.g. before editing a charter or config.toml)
   resume                       go on; starts the loop on this node when none is running
   stop [--now] [--force]       end the loop (--force: also kill it when it runs on this node)
   kick                         run the next tick now instead of at the next interval
@@ -3696,6 +3697,35 @@ def cmd_start(args) -> int:
     return 0
 
 
+def pause_settled() -> tuple[bool, str]:
+    """Whether a pause has taken hold: no tick runs and the loop, if one is alive, says it is paused.
+
+    The second value says what is still going on (empty when settled). A hung loop counts as settled
+    only once its tick lock is free: nothing can start an agent then.
+    """
+    tick = running_tick()
+    if tick:
+        return False, tick
+    state, beat = loop_state()
+    if state == "running" and beat.get("state") != "paused":
+        return False, f"the loop on {beat.get('host', '?')} has not answered yet ({beat.get('state', '?')})"
+    return True, ""
+
+
+def wait_for_pause(say=print, poll: float | None = None) -> None:
+    """Block until the pause has taken hold (./hub auto pause --wait); say what it waits for when that changes."""
+    step = min(POLL, 5.0) if poll is None else poll
+    last = None
+    while True:
+        settled, doing = pause_settled()
+        if settled:
+            return
+        if doing != last:
+            say(f"waiting: {doing}")
+            last = doing
+        time.sleep(step)
+
+
 def cmd_pause(args) -> int:
     set_control(want="paused", now=args.now)
     state, beat = loop_state()
@@ -3707,6 +3737,15 @@ def cmd_pause(args) -> int:
     else:
         print(f"paused: the loop on {beat.get('host')} waits within {POLL:g} s"
               + (", stopping the running agent" if args.now and beat.get("state") == "agent" else ""))
+    if args.wait:
+        sys.stdout.flush()  # the lines above reach a pipe or a log before the wait starts
+        try:
+            wait_for_pause(say=lambda text: print(text, flush=True))
+        except KeyboardInterrupt:
+            print("\nstopped waiting; auto stays paused, an agent may still be running (./hub auto status)")
+            return 130
+        print("settled: no tick or agent is running; the charter and auto/config.toml can be edited now "
+              "(./hub auto resume to go on)")
     return 0
 
 
@@ -4304,6 +4343,8 @@ project の中で、決めた計算資源の枠の中なら、必須でない規
 ## 固定する条件（必須）
 
 問いを決める物理パラメータの値と単位、simulator、基準 run（人が smoke を通したもの）。
+入力の値で照合する固定値（`[research.{name}.fixed]`）は、問いそのものを決める値だけにする。条件を変えた比較が研究の中身なら
+置かなくてよく、そのときは「何を対象にし、結論をどの値に直して書くか」をここに書く。
 
 ## 動かしてよいもの
 
@@ -4325,7 +4366,12 @@ charter と `auto/config.toml` の変更、固定する条件を変えた計算�
 
 ## 終わり方
 
-すべての問いに答えが出た、期間が終わった、総額を使った、2 週続けて問いに進展が無い。
+- 目的に答える絵が描けたら、REPORT を書いて終える。絵とは、(a) 閾値の内か外かではなく曲線とその幅で示し、
+  (b) なぜそうなるかの機構を基準になる解や見積もりと照らして説明し、(c) 幾何・箱・時刻などの近似に頼る結論を区別したもの。
+- 問いの判定を満たしただけでは終えない。判定は進み具合の目安で、満たした後も、PLAN の「面白くなりそうな線」から採った問いが
+  残り、枠と期間があれば続ける。残す問いは、残す理由を REPORT に書く。
+- 期間が終わった、総額を使った。
+- 2 週続けてどの問いにも進展が無い。そのときは自分の投入を hold して人に方針を聞く。
 """
 
 PLAN_SKELETON = """# 計画（最終更新: まだ無い）
@@ -4594,6 +4640,7 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("loop")
     p = sub.add_parser("pause")
     p.add_argument("--now", action="store_true")
+    p.add_argument("--wait", action="store_true")
     sub.add_parser("resume")
     p = sub.add_parser("stop")
     p.add_argument("--now", action="store_true")

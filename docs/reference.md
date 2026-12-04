@@ -238,7 +238,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 - **取り消し**: `hub auto cancel-own RUN... --why TEXT` は、hub-auto が作って待機・実行中の run だけを止めます（台帳に残る）。
 - **charter と枠の保護**: 研究モードの agent の前後で `auto/config.toml` と charter を比べ、変わっていれば元に戻して hub auto を
   pause し、報告に出します（変わった方は `auto/ticks/ID/NAME.changed.*` に残る）。agent の実行中に変わると、その後の投入はすべて
-  拒否されます。**人がこの 2 つを直すときは、研究モードの agent が動いていないとき（`./hub auto status` で確かめる）か、pause してから。**
+  拒否されます。**人がこの 2 つを直すときは、先に `./hub auto pause --wait`（tick と agent が終わるまで待って戻る。`pause` だけでは動いている agent を待たない）、直したら `resume`。**
 - **人の command**: `./hub auto research init NAME`（`research/CHARTER.md` の雛形、`PLAN.md`、`INBOX.md`、`weekly/` を作る。
   既にある file は上書きしない。member の AGENTS.md に研究モードの注記を足す）、`./hub auto research status NAME`、
   `./hub auto tell NAME "..."`（INBOX に日付付きの 1 行を足す）。`./hub auto status` と `usage` に研究モードの行が出ます。
@@ -255,6 +255,9 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 | `reports/`、`ticks/`、`loop.log` | tick ごとの報告、tick の作業 file（`keep_tick_days` 日で消える）、ループのログ |
 
 止める・再開する command は `auto/control.json` を書くだけなので、どの ssh session・login node からでも効きます。
+`./hub auto pause` は書いたらすぐ戻り、動いている agent はそのまま最後まで動きます。`./hub auto pause --wait` は、tick と agent が
+終わり、ループが paused と答えるまで待ってから戻ります（何を待っているかを 1 行ずつ出す。Ctrl-C で待つのをやめても pause は残る）。
+charter や `auto/config.toml` を直す前、`.hub/runtime/` を入れ替える前に使います。
 `/LARGE0`・`/LARGE1` の flock は login node をまたぐため、別の node から `start` してもループは 2 つになりません。
 ループの process が別の node で固まったとき（`status` が HUNG と出す）だけは、その node で `./hub auto stop --force` が要ります。
 

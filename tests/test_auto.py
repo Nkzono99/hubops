@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 import unittest.mock
@@ -372,6 +373,28 @@ class AutoTest(AutoBase):
         self.auto.unlock(handle)
         self.auto.set_control(want="paused", now=True)
         self.assertEqual((self.auto.control()["want"], self.auto.control()["now"]), ("paused", True))
+
+    def test_pause_wait_returns_only_when_no_tick_runs_and_the_loop_says_paused(self) -> None:
+        self.assertEqual(self.auto.pause_settled(), (True, ""))  # no loop, no tick
+        tick = self.auto.try_lock("tick.lock")
+        self.auto.write_json(self.auto.AUTO / "current_tick.json", {"tick": "T1", "project": "demo", "state": "agent"})
+        settled, doing = self.auto.pause_settled()
+        self.assertFalse(settled)
+        self.assertIn("tick T1 running", doing)
+        said = []
+        timer = threading.Timer(0.3, lambda: self.auto.unlock(tick))
+        timer.start()
+        started = time.monotonic()
+        self.auto.wait_for_pause(say=said.append, poll=0.05)
+        timer.join()
+        self.assertGreaterEqual(time.monotonic() - started, 0.25)
+        self.assertEqual(len(said), 1)  # one line for one thing waited for
+        loop = self.auto.try_lock("loop.lock")  # a live loop that has not answered the pause yet
+        self.auto.write_json(self.auto.AUTO / "heartbeat.json", {"at": self.auto.stamp(), "host": "n1", "state": "waiting"})
+        self.assertFalse(self.auto.pause_settled()[0])
+        self.auto.write_json(self.auto.AUTO / "heartbeat.json", {"at": self.auto.stamp(), "host": "n1", "state": "paused"})
+        self.assertEqual(self.auto.pause_settled(), (True, ""))
+        self.auto.unlock(loop)
 
     def test_enable_and_disable_keep_the_rest_of_the_config(self) -> None:
         self.auto.set_project_table("other", {"analyze": True, "continue": False, "derive": False})
