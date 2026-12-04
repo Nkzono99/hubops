@@ -36,14 +36,19 @@ packages = ["src/runops_hub"]
 "lib/shelf.py" = "runops_hub/_runtime/lib/shelf.py"
 "lib/status.py" = "runops_hub/_runtime/lib/status.py"
 "lib/slides.py" = "runops_hub/_runtime/lib/slides.py"
+"lib/slides_viewer.html" = "runops_hub/_runtime/lib/slides_viewer.html"
+"lib/slide_views.py" = "runops_hub/_runtime/lib/slide_views.py"
+"lib/slide_views" = "runops_hub/_runtime/lib/slide_views"
 "skills" = "runops_hub/_runtime/skills"
 "templates/AGENTS.md" = "runops_hub/_runtime/templates/AGENTS.md"
 "templates/vscode-settings.json" = "runops_hub/_runtime/templates/vscode-settings.json"
 "templates/member_section.md" = "runops_hub/_runtime/templates/member_section.md"
+"templates/member_section_obsops.md" = "runops_hub/_runtime/templates/member_section_obsops.md"
 "templates/auto_config.toml" = "runops_hub/_runtime/templates/auto_config.toml"
 "templates/auto_tick.md" = "runops_hub/_runtime/templates/auto_tick.md"
 "templates/auto_research.md" = "runops_hub/_runtime/templates/auto_research.md"
+"templates/auto_review.md" = "runops_hub/_runtime/templates/auto_review.md"
 "LICENSE" = "runops_hub/_runtime/LICENSE"
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/hub", "/lib/*.py", "/skills", "/templates", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]
+include = ["/src", "/hub", "/lib/*.py", "/lib/*.html", "/lib/slide_views", "/skills", "/templates", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]

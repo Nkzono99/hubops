@@ -27,10 +27,11 @@ a table instead of a figure (``table = "x.csv"``), set in the largest type that 
 made, even in part, by an image-generation model carries ``ai_image = "tool"`` in its card and
 gets a fixed mark on the slide, so it is never taken for a plot of results. The source of a card
 is recorded in card.toml and is not shown. Text heights are measured by Typst first
-(``typst query``), so the choice uses real line breaks.
+(``typst query``), so the choice uses real line breaks. A figure is PNG, JPEG or SVG.
 
-The same pages also go into ``deck.html``, one file to present from a browser, with an overview of
-all slides by section. A figure may name a movie (``movie = "x.mp4"``, webm, gif or animated webp)
+The same pages also go into ``deck.html``, one file to present from a browser in the viewer of
+slides_viewer.html, with an overview of all slides by section and a slide list on the left
+(S, kept open across visits, ``?side=1`` / ``?side=0``). A figure may name a movie (``movie = "x.mp4"``, webm, gif or animated webp)
 or an interactive page (``interactive = "x.html"``, one self-contained file) beside its still
 (``file``): the PDF and the PNG show the still, and the HTML puts the movie or the page in the
 figure's place, under the marks. Two kinds of figure are made by the build from data named in the
@@ -95,6 +96,7 @@ KINDS = {"new": "新規", "recap": "おさらい"}
 MOVIE_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".gif": "image/gif", ".webp": "image/webp"}
 MOVIE_WARN = 30e6              # bytes of one movie; the whole deck.html is loaded at once
 INDEX_HEADER = "| card | 区分 | タイトル | 追加日 |\n|---|---|---|---|\n"
+VIEWER = Path(__file__).resolve().parent / "slides_viewer.html"   # the HTML deck around the slides
 
 
 def preamble(font: str) -> str:
@@ -133,7 +135,7 @@ def plain_len(s: str) -> int:
     return len(s.replace("**", ""))
 
 
-def image_size(path: Path) -> tuple[int, int]:
+def image_size(path: Path) -> tuple[float, float]:
     data = path.read_bytes()[:65536]
     if data[:8] == b"\x89PNG\r\n\x1a\n":
         return struct.unpack(">II", data[16:24])
@@ -145,7 +147,16 @@ def image_size(path: Path) -> tuple[int, int]:
                 h, w = struct.unpack(">HH", data[i + 5:i + 9])
                 return w, h
             i += 2 + size
-    die(f"{path}: only PNG and JPEG figures are supported")
+    tag = re.search(rb"<svg\b[^>]*>", data) if path.suffix.lower() == ".svg" else None
+    if tag:   # SVG: the viewBox, else width and height in px or pt
+        num = rb"([-+]?[\d.]+(?:[eE][-+]?\d+)?)"
+        box = re.search(rb"viewBox\s*=\s*[\"']\s*" + rb"[\s,]+".join([num] * 4), tag.group(0))
+        if box and float(box.group(3)) > 0 and float(box.group(4)) > 0:
+            return float(box.group(3)), float(box.group(4))
+        w, h = (re.search(rb"\b" + key + rb"\s*=\s*[\"']\s*" + num + rb"\s*(?:px|pt)?\s*[\"']", tag.group(0)) for key in (b"width", b"height"))
+        if w and h and float(w.group(1)) > 0 and float(h.group(1)) > 0:
+            return float(w.group(1)), float(h.group(1))
+    die(f"{path}: only PNG, JPEG and SVG figures are supported (an SVG needs a viewBox, or a width and height)")
 
 
 def movie_size(path: Path) -> tuple[int, int] | None:
@@ -607,9 +618,10 @@ def media_entry(page: dict, fig: tuple[float, float, float, float], notes: list[
 
 
 def deck_html(title: str, svgs: list[str], stills: dict[int, str], media: dict[int, dict], sections: list[dict]) -> str:
-    """One self-contained file: the pages as SVG text (decoded one at a time), the movies and
-    interactive figures, and the sections for the overview. A page with media also keeps its
-    still, for the overview."""
+    """One self-contained file: the viewer of slides_viewer.html with the pages as SVG text (decoded one
+    at a time), the movies and interactive figures, and the sections for the overview and the slide list
+    on the left. A page with media also keeps its still, for those thumbnails. The data is JSON inside a
+    script element, so nothing in it may close the element or open an HTML comment there."""
     pages = []
     for k, svg in enumerate(svgs, start=1):
         page = {"svg": svg}
@@ -620,344 +632,8 @@ def deck_html(title: str, svgs: list[str], stills: dict[int, str], media: dict[i
         pages.append(page)
     data = (json.dumps({"pages": pages, "sections": sections}, ensure_ascii=False, separators=(",", ":"))
             .replace("</", "<\\/").replace("<!--", "\\u003c!--"))
-    return (HTML_DECK.replace("__TITLE__", html.escape(title)).replace("__RATIO__", f"{PAGE_W:g} / {PAGE_H:g}")
-            .replace("__DECK__", data))
+    return VIEWER.read_text(encoding="utf-8").replace("__DECK_TITLE__", html.escape(title), 1).replace("__DECK_DATA__", data, 1)
 
-
-HTML_DECK = r"""<!doctype html>
-<html lang="ja">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>__TITLE__</title>
-<style>
-html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; user-select: none; -webkit-user-select: none;
-             font-family: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif; }
-img { -webkit-user-drag: none; }
-body.idle { cursor: none; }
-#stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-         width: min(100vw, calc(100vh * __RATIO__)); aspect-ratio: __RATIO__; background: #fff; }
-#stage > * { position: absolute; display: block; }
-#stage > .page { left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
-#stage > .media { object-fit: contain; z-index: 0; border: 0; background: #fff; }
-.hud { position: fixed; z-index: 3; font-size: 14px; line-height: 1.7; color: #333; }
-#help { right: 12px; bottom: 12px; display: none; background: #fff; border: 1px solid #bbb; border-radius: 4px; padding: 8px 14px; }
-#help.on { display: block; }
-#jump { left: 84px; bottom: 10px; font-size: 18px; }
-#open-grid { left: 12px; bottom: 12px; padding: 3px 12px; font: inherit; color: #333; background: #fff; border: 1px solid #bbb;
-             border-radius: 4px; cursor: pointer; opacity: 0; transition: opacity .2s; }
-body.moving #open-grid { opacity: 1; }
-#grid { position: fixed; inset: 0; z-index: 4; display: none; background: #1f1f1f; color: #ddd; }
-#grid.on { display: flex; }
-#grid nav { width: 220px; flex: none; padding: 16px 0; border-right: 1px solid #3a3a3a; overflow-y: auto; }
-#grid nav .back { display: block; margin: 0 16px 22px; width: 42px; height: 42px; border: 2px solid #ccc; border-radius: 50%;
-                  background: none; color: #ccc; font-size: 20px; line-height: 1; cursor: pointer; }
-#grid nav h2 { margin: 0 16px 12px; font-size: 22px; font-weight: 600; color: #eee; }
-#grid nav a { display: block; margin: 2px 10px; padding: 6px 10px; border-radius: 3px; color: #ccc; font-size: 14px; cursor: pointer; }
-#grid nav a.on { background: #E36C0A; color: #fff; }
-#grid main { flex: 1; overflow-y: auto; padding: 6px 40px 40px; }
-#grid h3 { margin: 22px 0 12px; font-size: 15px; font-weight: 600; color: #ccc; }
-#grid .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 20px 34px; }
-#grid figure { margin: 0; cursor: pointer; }
-#grid figure img { display: block; box-sizing: border-box; width: 100%; aspect-ratio: __RATIO__; background: #fff;
-                   border: 3px solid #1f1f1f; border-radius: 3px; }
-#grid figure.sel img { border-color: #E36C0A; }
-#grid figcaption { margin-top: 4px; font-size: 15px; color: #aaa; }
-#grid figure.sel figcaption { color: #E36C0A; }
-</style>
-</head>
-<body>
-<div id="stage"></div>
-<button id="open-grid" class="hud" type="button">一覧</button>
-<div id="jump" class="hud"></div>
-<div id="help" class="hud">→ Space PageDown ホイール：次　← PageUp：前<br>
-↓ か G か左下の「一覧」：一覧（← → ↓ で選び、クリックか Enter でその枚へ、↑ か Esc で取り消し）<br>
-Home／End：最初／最後　数字のあと Enter：その枚へ<br>
-F：全画面　K か動画のクリック：動画の停止・再生　?：この表示</div>
-<div id="grid"><nav><button class="back" type="button" title="戻る">←</button><h2>セクション</h2></nav><main></main></div>
-<script id="deck" type="application/json">__DECK__</script>
-<script>
-"use strict";
-const deck = JSON.parse(document.getElementById("deck").textContent);
-const pages = deck.pages, sections = deck.sections;
-const $ = id => document.getElementById(id);
-const stage = $("stage"), jump = $("jump"), help = $("help"), grid = $("grid"), gridMain = grid.querySelector("main");
-const urls = new Map(), blobs = new Map(), sectionOf = [];
-sections.forEach((s, k) => s.pages.forEach(i => { sectionOf[i] = k; }));
-let cur = -1, sel = 0, gifUrl = null, typed = "", idle = 0, built = false;
-const kept = new Map(), KEEP = 8;          // interactive figures stay loaded (hidden) once made
-let warming = false;
-let wheelSum = 0, wheelLast = 0, wheelHold = false;
-
-// Keys and the wheel inside an interactive figure come back to the deck unless the figure used them.
-const RELAY = `<script>(() => {
-  const own = t => /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable;
-  addEventListener("keydown", e => {
-    if ((e.defaultPrevented || own(e.target)) && e.key !== "Escape") return;
-    parent.postMessage({ deck: "key", key: e.key, shiftKey: e.shiftKey }, "*");
-  });
-  addEventListener("wheel", e => {
-    if (!e.defaultPrevented && !e.ctrlKey) parent.postMessage({ deck: "wheel", dy: e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY }, "*");
-  });
-})();<\/script>`;
-
-function blobUrl(key, make) {
-  if (!urls.has(key)) urls.set(key, URL.createObjectURL(make()));
-  return urls.get(key);
-}
-const svgUrl = i => blobUrl("p" + i, () => new Blob([pages[i].svg], { type: "image/svg+xml" }));
-const stillUrl = i => blobUrl("s" + i, () => new Blob([pages[i].still], { type: "image/svg+xml" }));
-const thumbUrl = i => pages[i].still ? stillUrl(i) : svgUrl(i);
-function mediaBlob(i) {
-  if (!blobs.has(i)) {
-    const m = pages[i].media, s = atob(m.data), a = new Uint8Array(s.length);
-    for (let k = 0; k < s.length; k++) a[k] = s.charCodeAt(k);
-    blobs.set(i, new Blob([a], { type: m.mime }));
-  }
-  return blobs.get(i);
-}
-function mediaElement(i) {
-  const m = pages[i].media;
-  let el;
-  if (m.kind === "frame") {                // an interactive figure: its own page, isolated from the deck
-    el = document.createElement("iframe");
-    el.setAttribute("sandbox", "allow-scripts");
-    el.addEventListener("load", () => { el.dataset.ready = "1"; }, { once: true });
-    el.srcdoc = m.html + RELAY;
-    el.addEventListener("mouseleave", () => { el.blur(); window.focus(); });
-  } else if (m.kind === "image") {         // GIF, WebP: a new URL each time, so it starts from its first frame
-    el = new Image();
-    el.src = URL.createObjectURL(mediaBlob(i));
-  } else {
-    el = document.createElement("video");
-    el.muted = true; el.playsInline = true; el.loop = m.loop; el.preload = "auto";
-    el.src = blobUrl("m" + i, () => mediaBlob(i));
-  }
-  el.className = "media";
-  [el.style.left, el.style.top, el.style.width, el.style.height] = m.box.map(v => v + "%");
-  return el;
-}
-
-function pageImage(url) {
-  const page = new Image();
-  page.className = "page"; page.alt = ""; page.draggable = false; page.src = url;
-  return page;
-}
-// A movie or an interactive figure can take a while: the page first shows the still of the PDF,
-// and the figure replaces it once it is ready. Interactive figures are kept loaded (hidden) after
-// their first visit, and those marked preload (the 3D surfaces) are loaded one by one while the
-// browser is idle, so they are usually ready on arrival and keep their view.
-function frameOf(i) {
-  let el = kept.get(i);
-  if (el) { kept.delete(i); kept.set(i, el); return el; }   // most recently used last
-  el = mediaElement(i);
-  el.style.visibility = "hidden";
-  stage.prepend(el);
-  kept.set(i, el);
-  for (const [k, old] of kept) {
-    if (kept.size <= KEEP) break;
-    if (k !== i && k !== cur) { old.remove(); kept.delete(k); }
-  }
-  return el;
-}
-function shown(frame) {                    // tell a figure it is on screen again (a 3D view redraws)
-  try { frame.contentWindow.postMessage({ deck: "shown" }, "*"); } catch (e) {}
-}
-function warm() {                          // one figure marked preload at a time, after the current page, when idle
-  if (warming) return;
-  warming = true;
-  const later = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 1500));
-  later(() => {
-    for (let d = 1; d < pages.length; d++) {
-      const i = (cur + d) % pages.length, m = pages[i].media;
-      if (!m || m.kind !== "frame" || !m.preload || kept.has(i)) continue;
-      const el = frameOf(i);
-      el.addEventListener("load", () => { warming = false; setTimeout(warm, 800); }, { once: true });
-      return;
-    }
-    warming = false;
-  });
-}
-async function show(i) {
-  i = Math.max(0, Math.min(pages.length - 1, i));
-  if (i === cur) return;
-  cur = i;
-  if (document.activeElement && document.activeElement.tagName === "IFRAME") { document.activeElement.blur(); window.focus(); }
-  const m = pages[i].media;
-  const media = m ? (m.kind === "frame" ? frameOf(i) : mediaElement(i)) : null;
-  const waiting = !!(media && pages[i].still && (m.kind === "frame" || m.kind === "video") && media.dataset.ready !== "1");
-  const page = pageImage(waiting ? stillUrl(i) : svgUrl(i));
-  try { await page.decode(); } catch (e) {}
-  if (cur !== i) return;                  // moved on while this page was decoding
-  stage.querySelectorAll("video").forEach(v => { if (v !== media) v.pause(); });
-  const keep = new Set(kept.values());
-  for (const c of [...stage.children]) {
-    if (c === media) continue;
-    if (keep.has(c)) c.style.visibility = "hidden"; else c.remove();
-  }
-  if (media) { media.style.visibility = ""; if (!media.isConnected) stage.prepend(media); }
-  stage.append(page);
-  if (waiting) {
-    let done = false;
-    const reveal = async () => {
-      if (done) return;
-      done = true;
-      const hole = pageImage(svgUrl(i));
-      try { await hole.decode(); } catch (e) {}
-      if (cur === i && page.isConnected) page.replaceWith(hole);
-      if (m.kind === "frame") shown(media);
-    };
-    // The figure may have finished loading while the still was decoding: then reveal at once.
-    if (m.kind === "frame") {
-      media.addEventListener("load", reveal, { once: true });
-      if (media.dataset.ready === "1") reveal();
-    } else {
-      media.addEventListener("playing", reveal, { once: true });
-      if (!media.paused && media.readyState >= 3) reveal();
-    }
-  } else if (media && m.kind === "frame") shown(media);
-  if (gifUrl) URL.revokeObjectURL(gifUrl);
-  gifUrl = media && media.tagName === "IMG" ? media.src : null;
-  if (media && media.tagName === "VIDEO") media.play().catch(() => {});
-  history.replaceState(null, "", "#" + (i + 1));
-  if (i + 1 < pages.length) new Image().src = svgUrl(i + 1);
-  warm();
-}
-function toggle() {
-  const v = stage.querySelector("video");
-  if (v) v.paused ? v.play() : v.pause();
-}
-
-// The overview: every slide by section, like a slide sorter.
-function buildGrid() {
-  const nav = grid.querySelector("nav");
-  sections.forEach((s, k) => {
-    const a = document.createElement("a");
-    a.textContent = s.name; a.dataset.k = k;
-    a.addEventListener("click", () => {
-      gridMain.querySelector(`section[data-k="${k}"]`).scrollIntoView({ block: "start" });
-      select(s.pages[0]);
-    });
-    nav.append(a);
-    const sec = document.createElement("section"), h = document.createElement("h3"), box = document.createElement("div");
-    sec.dataset.k = k; h.textContent = s.name; box.className = "thumbs";
-    for (const i of s.pages) {
-      const f = document.createElement("figure"), im = new Image(), c = document.createElement("figcaption");
-      f.dataset.i = i; im.loading = "lazy"; im.alt = ""; im.src = thumbUrl(i); c.textContent = i + 1;
-      f.append(im, c);
-      f.addEventListener("click", () => closeGrid(i));
-      box.append(f);
-    }
-    sec.append(h, box);
-    gridMain.append(sec);
-  });
-  grid.querySelector(".back").addEventListener("click", () => closeGrid(cur));
-  built = true;
-}
-const figureOf = i => gridMain.querySelector(`figure[data-i="${i}"]`);
-function select(i, block) {
-  i = Math.max(0, Math.min(pages.length - 1, i));
-  gridMain.querySelectorAll("figure.sel").forEach(f => f.classList.remove("sel"));
-  const f = figureOf(i);
-  f.classList.add("sel");
-  f.scrollIntoView({ block: block || "nearest" });
-  sel = i;
-  grid.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", +a.dataset.k === sectionOf[i]));
-}
-function vertical(dir) {                   // the nearest slide in the row above or below
-  const r0 = figureOf(sel).getBoundingClientRect(), cx = r0.left + r0.width / 2;
-  const rows = [...gridMain.querySelectorAll("figure")].map(f => [f, f.getBoundingClientRect()])
-    .filter(([, r]) => dir * (r.top - r0.top) > 5);
-  if (!rows.length) return;
-  const next = dir > 0 ? Math.min(...rows.map(([, r]) => r.top)) : Math.max(...rows.map(([, r]) => r.top));
-  const row = rows.filter(([, r]) => Math.abs(r.top - next) < 5);
-  row.sort((a, b) => Math.abs(a[1].left + a[1].width / 2 - cx) - Math.abs(b[1].left + b[1].width / 2 - cx));
-  select(+row[0][0].dataset.i);
-}
-function openGrid() {
-  if (!built) buildGrid();
-  grid.classList.add("on");
-  stage.querySelectorAll("video").forEach(v => v.pause());
-  select(cur, "center");
-}
-function closeGrid(i) {
-  grid.classList.remove("on");
-  cur = -1;                                // show again, so a movie starts from its beginning
-  show(i);
-}
-
-function onKey(e) {
-  const k = e.key;
-  if (grid.classList.contains("on")) {
-    if (k === "ArrowRight") select(sel + 1);
-    else if (k === "ArrowLeft") select(sel - 1);
-    else if (k === "ArrowDown") vertical(1);
-    else if (k === "ArrowUp") closeGrid(cur);   // ↓ opens the overview, ↑ cancels it
-    else if (k === "Home") select(0);
-    else if (k === "End") select(pages.length - 1);
-    else if (k === "Enter" || k === " ") closeGrid(sel);
-    else if (["Escape", "g", "G"].includes(k)) closeGrid(cur);
-    else return false;
-    return true;
-  }
-  if (/^[0-9]$/.test(k)) { typed += k; jump.textContent = typed; return true; }
-  if (k === "Enter" && typed) { show(parseInt(typed, 10) - 1); typed = ""; jump.textContent = ""; return true; }
-  typed = ""; jump.textContent = "";
-  if ((k === " " && e.shiftKey) || ["ArrowLeft", "PageUp", "Backspace", "p"].includes(k)) show(cur - 1);
-  else if ([" ", "ArrowRight", "PageDown", "Enter", "n"].includes(k)) show(cur + 1);
-  else if (["ArrowDown", "g", "G"].includes(k)) openGrid();
-  else if (k === "Home") show(0);
-  else if (k === "End") show(pages.length - 1);
-  else if (k === "f" || k === "F") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
-  else if (k === "k" || k === "K") toggle();
-  else if (k === "?" || k === "h") help.classList.toggle("on");
-  else if (k === "Escape") help.classList.remove("on");
-  else return false;
-  return true;
-}
-// One page per wheel gesture: after a turn, wait for the wheel to rest (a trackpad keeps sending while it coasts).
-function onWheel(dy) {
-  if (grid.classList.contains("on")) return;
-  const now = performance.now(), quiet = now - wheelLast > 250;
-  wheelLast = now;
-  if (wheelHold && !quiet) return;
-  wheelHold = false;
-  if (quiet) wheelSum = 0;
-  wheelSum += dy;
-  if (Math.abs(wheelSum) >= 40) {
-    show(cur + Math.sign(wheelSum));
-    wheelSum = 0;
-    wheelHold = true;
-  }
-}
-
-document.addEventListener("keydown", e => {
-  if (e.altKey || e.ctrlKey || e.metaKey) return;
-  if (onKey(e)) e.preventDefault();
-});
-document.addEventListener("wheel", e => { if (!e.ctrlKey) onWheel(e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY); }, { passive: true });
-window.addEventListener("message", e => {
-  const f = [...stage.querySelectorAll("iframe")].find(x => x.contentWindow === e.source);
-  if (!f || !e.data || typeof e.data !== "object") return;
-  if (e.data.deck === "key") {
-    if (e.data.key === "Escape") { f.blur(); window.focus(); }
-    else onKey({ key: String(e.data.key), shiftKey: !!e.data.shiftKey });
-  } else if (e.data.deck === "wheel") onWheel(Number(e.data.dy) || 0);
-});
-stage.addEventListener("click", e => { if (e.target.tagName === "VIDEO") toggle(); });
-$("open-grid").addEventListener("click", e => { e.currentTarget.blur(); openGrid(); });
-document.addEventListener("mousemove", () => {
-  document.body.classList.remove("idle");
-  document.body.classList.add("moving");
-  clearTimeout(idle);
-  idle = setTimeout(() => { document.body.classList.add("idle"); document.body.classList.remove("moving"); }, 2000);
-});
-window.addEventListener("hashchange", () => show(parseInt(location.hash.slice(1), 10) - 1 || 0));
-show((parseInt(location.hash.slice(1), 10) || 1) - 1);
-</script>
-</body>
-</html>
-"""
 
 
 # ---------------------------------------------------------------- build
@@ -1077,7 +753,7 @@ def cmd_build(argv: list[str]) -> int:
             alone = contain(aw, BOTTOM - TOP, p["px"][0] / p["px"][1])
             if "text" in lay and fw * fh < FIGURE_WARN * alone[0] * alone[1]:
                 notes.append(f"図が文なしのときの{fw * fh / (alone[0] * alone[1]):.0%}（目安{FIGURE_WARN:.0%}以上）。文を減らすと図が大きくなる")
-            if p["px"][0] < fw * 2 * 0.7:
+            if p["figure"].suffix.lower() != ".svg" and p["px"][0] < fw * 2 * 0.7:
                 notes.append(f"図の解像度が低い（幅{p['px'][0]}px を {fw * 2:.0f}px に拡大）")
         if p.get("stale"):
             notes.append("元の図が写しの後に更新されている")

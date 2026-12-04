@@ -83,7 +83,7 @@ open = "疑問（？で終える）、または次にやること"
 limits = "単一 seed など、結果の限界（小さく出る）"
 
 [[figures]]                      # 複数並べると、枚数分のスライドになる
-file = "fig.png"
+file = "fig.png"                 # PNG・JPEG・SVG
 from = "/LARGE1/…/project_dust_charging/analysis/…/fig.png"   # 元の図の実体の path。変わると build が知らせる
 sha256 = "…"
 label = "電位"                   # タイトルの後ろに付く。title = "…" なら、その枚だけ別のタイトル
@@ -170,13 +170,15 @@ card の directory に `make_fig.py` と `data.csv` を置き、PNG を同じ場
   （別の file を読むと build が `※` で知らせる。CDN から読む library は、発表の場でネットにつながっているときだけ動く）。
   HTML 版はこの file を図の枠の大きさで置くので、中身は枠いっぱい（`width: 100%`、`height: 100%`）に描く。
   ページ送りのキーとホイールは、図が使わなければ（`preventDefault` しない、入力欄に focus が無い）deck に戻る。
-  Esc か、マウスを図の外に出すと deck の操作に戻る。例はコマのスライダー（hub の `slides/_tools/html-demo/cards/offset-decay/make_slider.py`）。
+  Esc か、マウスを図の外に出すと deck の操作に戻る。その枚が表示されるたびに `{deck: "shown"}` の message が届くので、
+  3D などはそれで描き直す。例はコマのスライダー（hub の `slides/_tools/html-demo/cards/offset-decay/make_slider.py`）。
 - **図への書き込みは動画の上に重なる。** `marks` はどのコマでも正しい場所と名前だけにする。時刻や、動くものの名前は
   動画のコマの中に描く。
 - **PNG では静止画しか見えない。** 動画は最初・途中・最後のコマを開いて、文や label と食い違わないか確かめる。
   HTML 版での見え方は、site で使える headless browser があれば撮って確かめる（場所は hub の `slides/README.md`）。
 - **発表。** `out/deck.html` をブラウザで開き、F で全画面、→ ← かホイールで送る（数字のあと Enter でその枚へ、
-  ↓ か G で節ごとの一覧を開き ↑ か Esc で取り消す、? で操作の一覧）。動画はその枚に入ると頭から流れ、K か動画のクリックで止まる（mp4・webm）。
+  ↓ か G で節ごとの一覧を開き ↑ か Esc で取り消す、S で左にスライドの一覧（サイドバー）、? で操作の一覧）。
+  サイドバーの開閉は次に開いたときも残り、URL の `?side=1` / `?side=0` で指定できる。動画はその枚に入ると頭から流れ、K か動画のクリックで止まる（mp4・webm）。
   図と動画は file に埋め込まれるので、deck.html 1 つを持っていけばよい。
 
 ## build が作る図
@@ -203,7 +205,7 @@ HTML 版では、動画や触れる図の枚はまず PDF と同じ静止画を�
 `./hub slides build DECK` は最後に 1 枚ごとの配置、図の面積、文の字数を出す。
 
 - `!!` は直すまで終了 status が 1 になる: 文がどの配置でも収まらない（削るか card を分ける。文字は縮めない）、
-  タイトルが空か 1 行に収まらない、card や図が無い。
+  タイトルが空か 1 行に収まらない、card や図が無い、動画・動く図かその静止画が無い。
 - `※` は目安を外れたときの注意: 文が 80 字超、文中の数値が 3 個以上、文のせいで図が小さい、
   元の図が写しの後に更新された（図を写し直すか、古い図のまま出す理由を `limits` に書く）、
   動画と静止画の縦横比が違う、動画が大きい。

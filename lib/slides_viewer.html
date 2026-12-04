@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__DECK_TITLE__</title>
+<!-- The HTML deck of `./hub slides build` (lib/slides.py): one SVG per slide, compiled by Typst, in a small viewer.
+     A movie or an interactive figure lies under its page, whose SVG has a hole where the figure is; the still of the
+     PDF shows until the figure is ready. slides.py fills in the title and the deck data (the JSON block below). -->
+<style>
+html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; user-select: none; -webkit-user-select: none;
+             font-family: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif; }
+img { -webkit-user-drag: none; }
+body.idle { cursor: none; }
+#stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+         width: min(100vw, calc(100vh * 960 / 540)); aspect-ratio: 960 / 540; background: #fff; }
+#stage > * { position: absolute; display: block; }
+#stage > .page { left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+#stage > .media { object-fit: contain; z-index: 0; border: 0; background: #fff; }
+.hud { position: fixed; z-index: 3; font-size: 14px; line-height: 1.7; color: #333; }
+#help { right: 12px; bottom: 12px; display: none; background: #fff; border: 1px solid #bbb; border-radius: 4px; padding: 8px 14px; }
+#help.on { display: block; }
+#jump { left: 176px; bottom: 10px; font-size: 18px; }
+#open-grid, #open-side { bottom: 12px; padding: 3px 12px; font: inherit; color: #333; background: #fff; border: 1px solid #bbb;
+                         border-radius: 4px; cursor: pointer; opacity: 0; transition: opacity .2s; }
+#open-grid { left: 12px; }
+#open-side { left: 76px; }
+body.moving #open-grid, body.moving #open-side { opacity: 1; }
+#grid { position: fixed; inset: 0; z-index: 4; display: none; background: #1f1f1f; color: #ddd; }
+#grid.on { display: flex; }
+#grid nav { width: 220px; flex: none; padding: 16px 0; border-right: 1px solid #3a3a3a; overflow-y: auto; }
+#grid nav .back { display: block; margin: 0 16px 22px; width: 42px; height: 42px; border: 2px solid #ccc; border-radius: 50%;
+                  background: none; color: #ccc; font-size: 20px; line-height: 1; cursor: pointer; }
+#grid nav h2 { margin: 0 16px 12px; font-size: 22px; font-weight: 600; color: #eee; }
+#grid nav a { display: block; margin: 2px 10px; padding: 6px 10px; border-radius: 3px; color: #ccc; font-size: 14px; cursor: pointer; }
+#grid nav a.on { background: #E36C0A; color: #fff; }
+#grid main { flex: 1; overflow-y: auto; padding: 6px 40px 40px; }
+#grid h3 { margin: 22px 0 12px; font-size: 15px; font-weight: 600; color: #ccc; }
+#grid .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 20px 34px; }
+#grid figure { margin: 0; cursor: pointer; }
+#grid figure img { display: block; box-sizing: border-box; width: 100%; aspect-ratio: 960 / 540; background: #fff;
+                   border: 3px solid #1f1f1f; border-radius: 3px; }
+#grid figure.sel img { border-color: #E36C0A; }
+#grid figcaption { margin-top: 4px; font-size: 15px; color: #aaa; }
+#grid figure.sel figcaption { color: #E36C0A; }
+/* The slide list on the left, like the thumbnails beside the slide in a presentation program (S or 「サイドバー」). */
+#side { position: fixed; left: 0; top: 0; bottom: 0; width: 248px; z-index: 2; display: none; overflow-y: auto; overflow-x: hidden;
+        background: #f0f0f0; border-right: 1px solid #d0d0d0; padding: 6px 0 40px; box-sizing: border-box; scrollbar-width: thin; }
+body.side #side { display: block; }
+body.side #stage { left: calc(248px + (100vw - 248px) / 2); width: min(calc(100vw - 248px), calc(100vh * 960 / 540)); }
+body.side #open-grid { left: 260px; }
+body.side #open-side { left: 324px; }
+body.side #jump { left: 424px; }
+#side h4 { margin: 10px 10px 6px; font-size: 13px; font-weight: 600; color: #333; cursor: pointer; }
+#side h4::before { content: "▾ "; color: #777; }
+#side section.fold h4::before { content: "▸ "; }
+#side section.fold .items { display: none; }
+#side .item { display: flex; align-items: flex-start; gap: 6px; margin: 0 10px 10px 4px; cursor: pointer; }
+#side .num { width: 22px; flex: none; text-align: right; font-size: 13px; color: #555; padding-top: 2px; }
+#side img { display: block; flex: 1; min-width: 0; width: 100%; aspect-ratio: 960 / 540; background: #fff; box-sizing: border-box;
+            border: 1px solid #c8c8c8; border-radius: 3px; }
+#side .item:hover img { border-color: #999; }
+#side .item.on img { border: 2px solid #E36C0A; }
+#side .item.on .num { color: #E36C0A; font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="side"></div>
+<div id="stage"></div>
+<button id="open-grid" class="hud" type="button">一覧</button>
+<button id="open-side" class="hud" type="button">サイドバー</button>
+<div id="jump" class="hud"></div>
+<div id="help" class="hud">→ Space PageDown ホイール：次　← PageUp：前<br>
+↓ か G か左下の「一覧」：一覧（← → ↓ で選び、クリックか Enter でその枚へ、↑ か Esc で取り消し）<br>
+S か左下の「サイドバー」：左にスライドの一覧（節ごと、クリックでその枚へ）<br>
+Home／End：最初／最後　数字のあと Enter：その枚へ<br>
+F：全画面　K か動画のクリック：動画の停止・再生　?：この表示</div>
+<div id="grid"><nav><button class="back" type="button" title="戻る">←</button><h2>セクション</h2></nav><main></main></div>
+<script id="deck" type="application/json">__DECK_DATA__</script>
+<script>
+"use strict";
+const deck = JSON.parse(document.getElementById("deck").textContent);
+const pages = deck.pages, sections = deck.sections;
+const $ = id => document.getElementById(id);
+const stage = $("stage"), jump = $("jump"), help = $("help"), grid = $("grid"), gridMain = grid.querySelector("main"), side = $("side");
+const urls = new Map(), blobs = new Map(), sectionOf = [];
+sections.forEach((s, k) => s.pages.forEach(i => { sectionOf[i] = k; }));
+let cur = -1, sel = 0, gifUrl = null, typed = "", idle = 0, built = false, sideMade = false;
+const kept = new Map(), KEEP = 8;          // interactive figures stay loaded (hidden) once made
+const SIDE_KEY = "deck-sidebar";           // whether the slide list is open, kept across visits
+let warming = false;
+let wheelSum = 0, wheelLast = 0, wheelHold = false;
+
+// Keys and the wheel inside an interactive figure come back to the deck unless the figure used them.
+const RELAY = `<script>(() => {
+  const own = t => /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable;
+  addEventListener("keydown", e => {
+    if ((e.defaultPrevented || own(e.target)) && e.key !== "Escape") return;
+    parent.postMessage({ deck: "key", key: e.key, shiftKey: e.shiftKey }, "*");
+  });
+  addEventListener("wheel", e => {
+    if (!e.defaultPrevented && !e.ctrlKey) parent.postMessage({ deck: "wheel", dy: e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY }, "*");
+  });
+})();<\/script>`;
+
+function blobUrl(key, make) {
+  if (!urls.has(key)) urls.set(key, URL.createObjectURL(make()));
+  return urls.get(key);
+}
+const svgUrl = i => blobUrl("p" + i, () => new Blob([pages[i].svg], { type: "image/svg+xml" }));
+const stillUrl = i => blobUrl("s" + i, () => new Blob([pages[i].still], { type: "image/svg+xml" }));
+const thumbUrl = i => pages[i].still ? stillUrl(i) : svgUrl(i);
+function mediaBlob(i) {
+  if (!blobs.has(i)) {
+    const m = pages[i].media, s = atob(m.data), a = new Uint8Array(s.length);
+    for (let k = 0; k < s.length; k++) a[k] = s.charCodeAt(k);
+    blobs.set(i, new Blob([a], { type: m.mime }));
+  }
+  return blobs.get(i);
+}
+function mediaElement(i) {
+  const m = pages[i].media;
+  let el;
+  if (m.kind === "frame") {                // an interactive figure: its own page, isolated from the deck
+    el = document.createElement("iframe");
+    el.setAttribute("sandbox", "allow-scripts");
+    el.addEventListener("load", () => { el.dataset.ready = "1"; }, { once: true });
+    el.srcdoc = m.html + RELAY;
+    el.addEventListener("mouseleave", () => { el.blur(); window.focus(); });
+  } else if (m.kind === "image") {         // GIF, WebP: a new URL each time, so it starts from its first frame
+    el = new Image();
+    el.src = URL.createObjectURL(mediaBlob(i));
+  } else {
+    el = document.createElement("video");
+    el.muted = true; el.playsInline = true; el.loop = m.loop; el.preload = "auto";
+    el.src = blobUrl("m" + i, () => mediaBlob(i));
+  }
+  el.className = "media";
+  [el.style.left, el.style.top, el.style.width, el.style.height] = m.box.map(v => v + "%");
+  return el;
+}
+
+function pageImage(url) {
+  const page = new Image();
+  page.className = "page"; page.alt = ""; page.draggable = false; page.src = url;
+  return page;
+}
+// A movie or an interactive figure can take a while: the page first shows the still of the PDF,
+// and the figure replaces it once it is ready. Interactive figures are kept loaded (hidden) after
+// their first visit, and those marked preload are loaded one by one while the browser is idle,
+// so they are usually ready on arrival and keep their view.
+function frameOf(i) {
+  let el = kept.get(i);
+  if (el) { kept.delete(i); kept.set(i, el); return el; }   // most recently used last
+  el = mediaElement(i);
+  el.style.visibility = "hidden";
+  stage.prepend(el);
+  kept.set(i, el);
+  for (const [k, old] of kept) {
+    if (kept.size <= KEEP) break;
+    if (k !== i && k !== cur) { old.remove(); kept.delete(k); }
+  }
+  return el;
+}
+function shown(frame) {                    // tell a figure it is on screen again (a 3D view redraws)
+  try { frame.contentWindow.postMessage({ deck: "shown" }, "*"); } catch (e) {}
+}
+function warm() {                          // one figure marked preload at a time, after the current page, when idle
+  if (warming) return;
+  warming = true;
+  const later = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 1500));
+  later(() => {
+    for (let d = 1; d < pages.length; d++) {
+      const i = (cur + d) % pages.length, m = pages[i].media;
+      if (!m || m.kind !== "frame" || !m.preload || kept.has(i)) continue;
+      const el = frameOf(i);
+      el.addEventListener("load", () => { warming = false; setTimeout(warm, 800); }, { once: true });
+      return;
+    }
+    warming = false;
+  });
+}
+async function show(i) {
+  i = Math.max(0, Math.min(pages.length - 1, i));
+  if (i === cur) return;
+  cur = i;
+  markSide(i);
+  if (document.activeElement && document.activeElement.tagName === "IFRAME") { document.activeElement.blur(); window.focus(); }
+  const m = pages[i].media;
+  const media = m ? (m.kind === "frame" ? frameOf(i) : mediaElement(i)) : null;
+  const waiting = !!(media && pages[i].still && (m.kind === "frame" || m.kind === "video") && media.dataset.ready !== "1");
+  const page = pageImage(waiting ? stillUrl(i) : svgUrl(i));
+  try { await page.decode(); } catch (e) {}
+  if (cur !== i) return;                  // moved on while this page was decoding
+  stage.querySelectorAll("video").forEach(v => { if (v !== media) v.pause(); });
+  const keep = new Set(kept.values());
+  for (const c of [...stage.children]) {
+    if (c === media) continue;
+    if (keep.has(c)) c.style.visibility = "hidden"; else c.remove();
+  }
+  if (media) { media.style.visibility = ""; if (!media.isConnected) stage.prepend(media); }
+  stage.append(page);
+  if (waiting) {
+    let done = false;
+    const reveal = async () => {
+      if (done) return;
+      done = true;
+      const hole = pageImage(svgUrl(i));
+      try { await hole.decode(); } catch (e) {}
+      if (cur === i && page.isConnected) page.replaceWith(hole);
+      if (m.kind === "frame") shown(media);
+    };
+    // The figure may have finished loading while the still was decoding: then reveal at once.
+    if (m.kind === "frame") {
+      media.addEventListener("load", reveal, { once: true });
+      if (media.dataset.ready === "1") reveal();
+    } else {
+      media.addEventListener("playing", reveal, { once: true });
+      if (!media.paused && media.readyState >= 3) reveal();
+    }
+  } else if (media && m.kind === "frame") shown(media);
+  if (gifUrl) URL.revokeObjectURL(gifUrl);
+  gifUrl = media && media.tagName === "IMG" ? media.src : null;
+  if (media && media.tagName === "VIDEO") media.play().catch(() => {});
+  history.replaceState(null, "", "#" + (i + 1));
+  if (i + 1 < pages.length) new Image().src = svgUrl(i + 1);
+  warm();
+}
+function toggle() {
+  const v = stage.querySelector("video");
+  if (v) v.paused ? v.play() : v.pause();
+}
+
+// The overview: every slide by section, like a slide sorter.
+function buildGrid() {
+  const nav = grid.querySelector("nav");
+  sections.forEach((s, k) => {
+    const a = document.createElement("a");
+    a.textContent = s.name; a.dataset.k = k;
+    a.addEventListener("click", () => {
+      gridMain.querySelector(`section[data-k="${k}"]`).scrollIntoView({ block: "start" });
+      select(s.pages[0]);
+    });
+    nav.append(a);
+    const sec = document.createElement("section"), h = document.createElement("h3"), box = document.createElement("div");
+    sec.dataset.k = k; h.textContent = s.name; box.className = "thumbs";
+    for (const i of s.pages) {
+      const f = document.createElement("figure"), im = new Image(), c = document.createElement("figcaption");
+      f.dataset.i = i; im.loading = "lazy"; im.alt = ""; im.src = thumbUrl(i); c.textContent = i + 1;
+      f.append(im, c);
+      f.addEventListener("click", () => closeGrid(i));
+      box.append(f);
+    }
+    sec.append(h, box);
+    gridMain.append(sec);
+  });
+  grid.querySelector(".back").addEventListener("click", () => closeGrid(cur));
+  built = true;
+}
+const figureOf = i => gridMain.querySelector(`figure[data-i="${i}"]`);
+function select(i, block) {
+  i = Math.max(0, Math.min(pages.length - 1, i));
+  gridMain.querySelectorAll("figure.sel").forEach(f => f.classList.remove("sel"));
+  const f = figureOf(i);
+  f.classList.add("sel");
+  f.scrollIntoView({ block: block || "nearest" });
+  sel = i;
+  grid.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", +a.dataset.k === sectionOf[i]));
+}
+function vertical(dir) {                   // the nearest slide in the row above or below
+  const r0 = figureOf(sel).getBoundingClientRect(), cx = r0.left + r0.width / 2;
+  const rows = [...gridMain.querySelectorAll("figure")].map(f => [f, f.getBoundingClientRect()])
+    .filter(([, r]) => dir * (r.top - r0.top) > 5);
+  if (!rows.length) return;
+  const next = dir > 0 ? Math.min(...rows.map(([, r]) => r.top)) : Math.max(...rows.map(([, r]) => r.top));
+  const row = rows.filter(([, r]) => Math.abs(r.top - next) < 5);
+  row.sort((a, b) => Math.abs(a[1].left + a[1].width / 2 - cx) - Math.abs(b[1].left + b[1].width / 2 - cx));
+  select(+row[0][0].dataset.i);
+}
+function openGrid() {
+  if (!built) buildGrid();
+  grid.classList.add("on");
+  stage.querySelectorAll("video").forEach(v => v.pause());
+  select(cur, "center");
+}
+function closeGrid(i) {
+  grid.classList.remove("on");
+  cur = -1;                                // show again, so a movie starts from its beginning
+  show(i);
+}
+
+// The slide list on the left: thumbnails by section (a heading folds its section), the current one marked.
+function buildSide() {
+  sections.forEach(s => {
+    const sec = document.createElement("section"), h = document.createElement("h4"), box = document.createElement("div");
+    h.textContent = s.name; box.className = "items";
+    h.addEventListener("click", () => sec.classList.toggle("fold"));
+    for (const i of s.pages) {
+      const it = document.createElement("div"), n = document.createElement("span"), im = new Image();
+      it.className = "item"; it.dataset.i = i; n.className = "num"; n.textContent = i + 1;
+      im.loading = "lazy"; im.alt = ""; im.draggable = false; im.src = thumbUrl(i);
+      it.append(n, im);
+      it.addEventListener("click", () => show(i));
+      box.append(it);
+    }
+    sec.append(h, box);
+    side.append(sec);
+  });
+  sideMade = true;
+}
+function markSide(i) {
+  if (!sideMade) return;
+  side.querySelectorAll(".item.on").forEach(e => e.classList.remove("on"));
+  const it = side.querySelector(`.item[data-i="${i}"]`);
+  if (!it) return;
+  it.classList.add("on");
+  it.closest("section").classList.remove("fold");
+  if (document.body.classList.contains("side")) it.scrollIntoView({ block: "nearest" });
+}
+function setSide(on, remember = true) {
+  if (on && !sideMade) buildSide();
+  document.body.classList.toggle("side", on);
+  if (remember) try { localStorage.setItem(SIDE_KEY, on ? "1" : "0"); } catch (e) {}
+  if (on) markSide(cur);
+}
+const toggleSide = () => setSide(!document.body.classList.contains("side"));
+
+function onKey(e) {
+  const k = e.key;
+  if (grid.classList.contains("on")) {
+    if (k === "ArrowRight") select(sel + 1);
+    else if (k === "ArrowLeft") select(sel - 1);
+    else if (k === "ArrowDown") vertical(1);
+    else if (k === "ArrowUp") closeGrid(cur);   // ↓ opens the overview, ↑ cancels it
+    else if (k === "Home") select(0);
+    else if (k === "End") select(pages.length - 1);
+    else if (k === "Enter" || k === " ") closeGrid(sel);
+    else if (["Escape", "g", "G"].includes(k)) closeGrid(cur);
+    else return false;
+    return true;
+  }
+  if (/^[0-9]$/.test(k)) { typed += k; jump.textContent = typed; return true; }
+  if (k === "Enter" && typed) { show(parseInt(typed, 10) - 1); typed = ""; jump.textContent = ""; return true; }
+  typed = ""; jump.textContent = "";
+  if ((k === " " && e.shiftKey) || ["ArrowLeft", "PageUp", "Backspace", "p"].includes(k)) show(cur - 1);
+  else if ([" ", "ArrowRight", "PageDown", "Enter", "n"].includes(k)) show(cur + 1);
+  else if (["ArrowDown", "g", "G"].includes(k)) openGrid();
+  else if (k === "s" || k === "S") toggleSide();
+  else if (k === "Home") show(0);
+  else if (k === "End") show(pages.length - 1);
+  else if (k === "f" || k === "F") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  else if (k === "k" || k === "K") toggle();
+  else if (k === "?" || k === "h") help.classList.toggle("on");
+  else if (k === "Escape") help.classList.remove("on");
+  else return false;
+  return true;
+}
+// One page per wheel gesture: after a turn, wait for the wheel to rest (a trackpad keeps sending while it coasts).
+function onWheel(dy) {
+  if (grid.classList.contains("on")) return;
+  const now = performance.now(), quiet = now - wheelLast > 250;
+  wheelLast = now;
+  if (wheelHold && !quiet) return;
+  wheelHold = false;
+  if (quiet) wheelSum = 0;
+  wheelSum += dy;
+  if (Math.abs(wheelSum) >= 40) {
+    show(cur + Math.sign(wheelSum));
+    wheelSum = 0;
+    wheelHold = true;
+  }
+}
+
+document.addEventListener("keydown", e => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (onKey(e)) e.preventDefault();
+});
+document.addEventListener("wheel", e => {   // the wheel over the slide list scrolls the list
+  if (!e.ctrlKey && !side.contains(e.target)) onWheel(e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY);
+}, { passive: true });
+window.addEventListener("message", e => {
+  const f = [...stage.querySelectorAll("iframe")].find(x => x.contentWindow === e.source);
+  if (!f || !e.data || typeof e.data !== "object") return;
+  if (e.data.deck === "key") {
+    if (e.data.key === "Escape") { f.blur(); window.focus(); }
+    else onKey({ key: String(e.data.key), shiftKey: !!e.data.shiftKey });
+  } else if (e.data.deck === "wheel") onWheel(Number(e.data.dy) || 0);
+});
+stage.addEventListener("click", e => { if (e.target.tagName === "VIDEO") toggle(); });
+$("open-grid").addEventListener("click", e => { e.currentTarget.blur(); openGrid(); });
+$("open-side").addEventListener("click", e => { e.currentTarget.blur(); toggleSide(); });
+document.addEventListener("mousemove", () => {
+  document.body.classList.remove("idle");
+  document.body.classList.add("moving");
+  clearTimeout(idle);
+  idle = setTimeout(() => { document.body.classList.add("idle"); document.body.classList.remove("moving"); }, 2000);
+});
+window.addEventListener("hashchange", () => show(parseInt(location.hash.slice(1), 10) - 1 || 0));
+{
+  let open = "0";                          // ?side=1 or ?side=0 in the URL wins over the state kept from the last visit
+  try { open = localStorage.getItem(SIDE_KEY) || "0"; } catch (e) {}
+  const asked = new URLSearchParams(location.search).get("side");
+  if (asked !== null) open = asked;
+  if (open === "1") setSide(true, false);
+}
+show((parseInt(location.hash.slice(1), 10) || 1) - 1);
+</script>
+</body>
+</html>

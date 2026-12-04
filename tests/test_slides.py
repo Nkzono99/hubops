@@ -275,6 +275,8 @@ class SlidesTest(unittest.TestCase):
         self.assertNotIn("/20261127/cards/height/a.png", web)    # the HTML page leaves a hole for the movie
         self.assertIn("#page(fill: none)[", web)
         page = (deck / "deck.html").read_text(encoding="utf-8")
+        self.assertIn("<title>個別ミーティング　", page)
+        self.assertIn('id="side"', page)                       # the slide list on the left (S)
         data = json.loads(page.split('type="application/json">', 1)[1].split("</script>", 1)[0])
         self.assertEqual(len(data["pages"]), 4)
         self.assertEqual([("media" in d, "still" in d) for d in data["pages"]], [(False, False)] * 3 + [(True, True)])
@@ -302,7 +304,8 @@ class SlidesTest(unittest.TestCase):
         text = card.read_text(encoding="utf-8")
         self.assertIn('# interactive = "x.html"', text)
         card.write_text(text.replace('# interactive = "x.html"', 'interactive = "viewer.html"'), encoding="utf-8")
-        page = '<!doctype html><script src="three.js"></script><script>document.title = "</script>"</script><body>3D</body>'
+        page = ('<!doctype html><script src="three.js"></script><script>document.title = "</script>"</script><body>3D</body>'
+                "<!-- 閉じない注釈")
         (card.parent / "viewer.html").write_text(page, encoding="utf-8")
         code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
         self.assertEqual(code, 0, out)
@@ -313,6 +316,7 @@ class SlidesTest(unittest.TestCase):
         self.assertIn("別の file を読む（three.js）", "".join(check["slides"][1]["notes"]))
         source = (deck / "deck.html").read_text(encoding="utf-8")
         data = json.loads(source.split('type="application/json">', 1)[1].split("</script>", 1)[0])   # a "</script>" in the figure stays escaped
+        self.assertNotIn("<!-- 閉じない注釈", source)          # an open comment in the data would swallow the viewer
         frame = data["pages"][3]["media"]
         self.assertEqual((frame["kind"], frame["html"]), ("frame", page))
         self.assertIn("#page(fill: none)[", (deck / "deck-html.typ").read_text(encoding="utf-8"))
@@ -397,6 +401,14 @@ class SlidesTest(unittest.TestCase):
         self.assertEqual((len(grid["frames"]), grid["start"]), (3, [1, 0]))
         flat = json.loads(data["pages"][4]["media"]["html"].split("const D = ", 1)[1].split(";\n", 1)[0])
         self.assertEqual((flat["params"][0]["values"], flat["fps"]), (["f-a1", "f-a2", "f-b1"], 2.0))
+
+    def test_an_svg_figure_is_sized_by_its_view_box(self) -> None:
+        s = self.slides
+        svg = self.hub / "f.svg"
+        svg.write_text('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 1600 800"></svg>', encoding="utf-8")
+        self.assertEqual(s.image_size(svg), (1600.0, 800.0))
+        svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="320pt" height="240pt"></svg>', encoding="utf-8")
+        self.assertEqual(s.image_size(svg), (320.0, 240.0))
 
     def test_the_size_of_a_movie_is_read_from_its_header(self) -> None:
         path = self.hub / "clip.mp4"
