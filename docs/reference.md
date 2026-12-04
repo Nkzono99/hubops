@@ -132,7 +132,9 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 - `./hub auto usage [--days N]` は、tick・agent・投入・質問・予約の数と、その間に終わった run を誰が記録したか
   （auto、対話の session、まだ誰も）を project ごとに出します。
 
-### 研究モード
+### 研究モード（実験的機能）
+
+始め方と運用の注意は [研究モード](research-mode.md)。設定の名前や既定値は今後も変わります。
 
 `[projects.NAME]` に `mode = "research"` と書き、`[research.NAME]` を足した project では、agent が人の書いた charter
 （`research/CHARTER.md`）の範囲で、次に何を計算するかまで決めて進めます。ほかの project は上の安全網のままです。

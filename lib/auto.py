@@ -149,7 +149,7 @@ for people (any login node; the state lives in auto/ on the shared file system)
   report [-n N]                the last N tick reports
   log [-f] [-n N]              the loop's own log
 
-research mode (a project with mode = "research" and a [research.NAME] table in auto/config.toml)
+research mode, experimental (a project with mode = "research" and a [research.NAME] table in auto/config.toml)
   research init NAME           make research/CHARTER.md (skeleton), PLAN.md, INBOX.md, weekly/ (never overwrites)
   research status NAME         the project's research budget and state
   tell NAME TEXT               add a dated line to NAME's research/INBOX.md; the next tick reads it

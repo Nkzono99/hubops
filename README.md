@@ -49,10 +49,13 @@ Linux 上で Git と [uv](https://docs.astral.sh/uv/getting-started/installation
 | 新しく計算を始める | 月面のダスト帯電を調べたい。既存 project で扱えるか見て、必要なら作って |
 | 更新する | hub 本体と各 project の runops を最新にして |
 | 完了した計算の解析と追加計算を任せる | `projects/crater` を hub auto の対象にして（以後は `./hub auto start` で定期実行） |
+| 研究を agent に進めさせる（実験的） | `projects/small_body` を研究モードにして。charter の下書きと週の計算資源の枠も作って |
 | 一覧から外す | 試しに作った `projects/trial_x` は後回しにして。投稿した `papers/sheath` は archive して |
 
 対象や目的が不足するときはエージェントが確認し、計算の投入は各 project の規則に従います。
 裏で動く `./hub` コマンドの詳細は [コマンド・運用リファレンス](docs/reference.md) にあります。
+hub auto の研究モード（指定した project で、人の書いた charter と計算資源の枠の中で agent が次の計算まで決める）は
+実験的な機能です。始め方は [研究モード](docs/research-mode.md) にあります。
 
 ## hub の中身
 
@@ -76,6 +79,7 @@ hub/
 ---
 
 [コマンド・運用リファレンス](docs/reference.md) ·
+[研究モード（実験的）](docs/research-mode.md) ·
 [進捗スライド skill](skills/hub-slides/SKILL.md) ·
 [開発・テスト](docs/development.md) ·
 [Apache-2.0](LICENSE)

@@ -46,8 +46,9 @@ emses = ["jobcon.nstep", "jobcon.jobnum", "jobcon.resume", "jobcon.checkpoint_*"
 emses_checkpoint = ["jobcon.nstep", "jobcon.jobnum", "jobcon.resume", "jobcon.checkpoint_*"]
 grain = ["run.steps", "checkpoint.*", "output.*"]
 
-# 研究モード（agent が charter の範囲で研究を進める project）。[projects.NAME] に mode = "research" と書き、
-# この表を足す。./hub auto research init NAME で research/ の雛形を作る。値の意味は docs/reference.md。
+# 研究モード（実験的機能。agent が charter の範囲で研究を進める project。始め方は docs/research-mode.md）。
+# [projects.NAME] に mode = "research" と書き、この表を足す。./hub auto research init NAME で research/ の雛形を作る。
+# 値の意味は docs/reference.md。
 #
 # [research.NAME]
 # charter = "research/CHARTER.md"
@@ -60,7 +61,8 @@ grain = ["run.steps", "checkpoint.*", "output.*"]
 # term_core_h = 20000           # 期間の総額
 # per_run_core_h = 800          # 1 本の上限
 # per_tick_core_h = 2500        # 1 回の tick で投入できる量（0 なら上限なし）
-# smoke_core_h = 20             # smoke 1 本の上限。これより大きい run は合格した smoke（--smoke RUN）が要る
+# smoke_core_h = 60             # smoke 1 本の上限。これより大きい run は合格した smoke（--smoke RUN）が要る。
+#                               # 小さすぎると agent が上限に合わせて粒子数や格子を落とす
 # max_cores = 256               # この project の待機・実行中の job のコア数（0 なら全体の max_cores だけ）
 # plan_min_hours = 6            # 計画の tick の最短間隔
 # weekly = "Mon 09:00"          # 週の振り返り
