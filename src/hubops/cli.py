@@ -22,7 +22,7 @@ def initialize(directory: Path) -> None:
     root = directory.expanduser().resolve()
     source = runtime_source()
     if root == source:
-        raise ValueError("choose a workspace directory outside the research-hub source directory")
+        raise ValueError("choose a workspace directory outside the hubops source directory")
     entry = root / "hub"
     state = root / ".hub"
     runtime = state / "runtime"
@@ -68,10 +68,10 @@ def initialize(directory: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="research-hub",
+        prog="hubops",
         description="Create a hub directory, then open an agent there to manage your projects.",
     )
-    parser.add_argument("--version", action="version", version=f"research-hub {__version__}")
+    parser.add_argument("--version", action="version", version=f"hubops {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init", help="create or refresh a hub directory; preserve its instructions and state")
     init.add_argument("directory", type=Path, nargs="?", default=Path("."), help="workspace directory (default: .)")
@@ -79,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         initialize(args.directory)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        print(f"research-hub: {exc}", file=sys.stderr)
+        print(f"hubops: {exc}", file=sys.stderr)
         return 2
     return 0
 

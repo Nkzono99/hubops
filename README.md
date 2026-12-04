@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg">
-  <img alt="research-hub: 実験・論文・進捗スライドを、1 つの入口からラインで回す。hub/ の下に projects/（runops）、papers/（paperops）、slides/（typst）と board.html が並んでいる。" src=".github/assets/hero-light.svg" width="100%">
+  <img alt="hubops: 実験・論文・進捗スライドを、1 つの入口からラインで回す。hub/ の下に projects/（runops）、papers/（paperops）、slides/（typst）と board.html が並んでいる。" src=".github/assets/hero-light.svg" width="100%">
 </picture>
 
 <p>
@@ -8,9 +8,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-5b6670" alt="License"></a>
 </p>
 
-research-hub は、[runops](https://github.com/Nkzono99/runops) や [paperops](https://github.com/Nkzono99/paperops) を個別に直接操作せず、
+hubops は、[runops](https://github.com/Nkzono99/runops) や [paperops](https://github.com/Nkzono99/paperops) を個別に直接操作せず、
 1 つの directory から AI エージェントと一緒に研究全体を回すための入口です。人が打つコマンドは最初の
-`research-hub init` だけで、実験・論文・進捗スライドを工場のラインのようにつなげて進められます。
+`hubops init` だけで、実験・論文・進捗スライドを工場のラインのようにつなげて進められます。
+`hubops init` で作った directory を hub と呼びます（hubops は道具、hub はそれで作った作業場所）。
 
 ## 実験から論文・スライドまで
 
@@ -26,7 +27,7 @@ research-hub は、[runops](https://github.com/Nkzono99/runops) や [paperops](h
 ## はじめる
 
 ```bash
-uvx --from git+https://github.com/Nkzono99/research-hub research-hub init ~/work/hub
+uvx --from git+https://github.com/Nkzono99/hubops hubops init ~/work/hub
 cd ~/work/hub
 codex  # Claude Code なら claude
 ```
@@ -34,7 +35,7 @@ codex  # Claude Code なら claude
 Linux 上で Git と [uv](https://docs.astral.sh/uv/getting-started/installation/) があれば動きます。
 `init` の path を省略すると現在の directory に作ります。repository の clone や `runops` の事前
 インストールは不要で、`AGENTS.md`（Claude Code 向けに `CLAUDE.md`）に手順が入り、必要な準備も
-エージェントが行います。hub 本体の更新も「hub を最新版にして」と頼めば、規則や記録を残したまま
+エージェントが行います。hubops の更新も「hub を最新版にして」と頼めば、規則や記録を残したまま
 更新されます。
 
 ## 頼めること
@@ -47,7 +48,7 @@ Linux 上で Git と [uv](https://docs.astral.sh/uv/getting-started/installation
 | 結果をまとめて比較する | 平坦面とクレーターの結果を比べて、図と `board.html` にまとめて |
 | 進捗スライドを作る | クレーターの比較結果を次回の進捗スライドに追加して、PDF にして |
 | 新しく計算を始める | 月面のダスト帯電を調べたい。既存 project で扱えるか見て、必要なら作って |
-| 更新する | hub 本体と各 project の runops を最新にして |
+| 更新する | hubops と各 project の runops を最新にして |
 | 完了した計算の解析と追加計算を任せる | `projects/crater` を hub auto の対象にして（以後は `./hub auto start` で定期実行） |
 | 研究を agent に進めさせる（実験的） | `projects/small_body` を研究モードにして。charter の下書きと週の計算資源の枠も作って |
 | 一覧から外す | 試しに作った `projects/trial_x` は後回しにして。投稿した `papers/sheath` は archive して |
@@ -70,12 +71,12 @@ hub/
 ├── papers/                各 paperops 論文への symlink（例: papers/sheath/）
 ├── archive/, deferred/    一覧から外した project・論文の symlink（./hub archive / defer）
 ├── slides/                進捗スライドの deck・card・archive
-└── .hub/                  hub 本体のコード・Python path・状態
+└── .hub/                  hubops のコード・Python path・状態
 ```
 
 一覧・規則・`board.html`・`slides/` は hub に置き、run や解析・論文の実体は各 directory に
 残します。`projects/` と `papers/` は symlink なので、それぞれを直接開いて単独で使うことも
-そのままできます。hub 本体のコードは `.hub/runtime/` に保存するため、`uvx` のキャッシュを削除
+そのままできます。hubops のコードは `.hub/runtime/` に保存するため、`uvx` のキャッシュを削除
 しても `./hub` は動きます。
 
 ---

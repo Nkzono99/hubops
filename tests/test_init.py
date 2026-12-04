@@ -13,7 +13,7 @@ from unittest.mock import patch
 from helpers import REPO
 
 sys.path.insert(0, str(REPO / "src"))
-from research_hub import cli  # noqa: E402
+from hubops import cli  # noqa: E402
 
 
 class InitTest(unittest.TestCase):

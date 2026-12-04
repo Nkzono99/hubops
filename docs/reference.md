@@ -236,12 +236,12 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 `/LARGE0`・`/LARGE1` の flock は login node をまたぐため、別の node から `start` してもループは 2 つになりません。
 ループの process が別の node で固まったとき（`status` が HUNG と出す）だけは、その node で `./hub auto stop --force` が要ります。
 
-## hub 本体の更新
+## hubops の更新
 
-`./hub update` は各 project の runops の更新です。hub 本体の更新は次を使います。
+`./hub update` は各 project の runops の更新です。hubops の更新は次を使います。
 
 ```bash
-uvx --refresh --from git+https://github.com/Nkzono99/research-hub research-hub init /path/to/hub
+uvx --refresh --from git+https://github.com/Nkzono99/hubops hubops init /path/to/hub
 ```
 
 この再初期化は `uvx` 方式で作った hub が対象です。clone 方式は、その repository で `git pull` します。どちらの方式でも、既存の `AGENTS.md`・`CLAUDE.md`・member 用の規則・追加済み project・論文・記録は上書きしません。新しいテンプレートの規則が必要なときは、エージェントが利用者の規則と照合して反映します。

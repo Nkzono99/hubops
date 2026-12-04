@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "research-hub"
+name = "hubops"
 version = "0.3.0"
 description = "An agent workspace for running research projects (runops simulations, obsops analyses) and their papers"
 readme = "README.md"
@@ -16,39 +16,39 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Nkzono99/research-hub"
-Issues = "https://github.com/Nkzono99/research-hub/issues"
+Homepage = "https://github.com/Nkzono99/hubops"
+Issues = "https://github.com/Nkzono99/hubops/issues"
 
 [project.scripts]
-research-hub = "research_hub.cli:main"
+hubops = "hubops.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/research_hub"]
+packages = ["src/hubops"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"hub" = "research_hub/_runtime/hub"
-"lib/auto.py" = "research_hub/_runtime/lib/auto.py"
-"lib/board.py" = "research_hub/_runtime/lib/board.py"
-"lib/logs.py" = "research_hub/_runtime/lib/logs.py"
-"lib/projects.py" = "research_hub/_runtime/lib/projects.py"
-"lib/relink.py" = "research_hub/_runtime/lib/relink.py"
-"lib/sessions.py" = "research_hub/_runtime/lib/sessions.py"
-"lib/shelf.py" = "research_hub/_runtime/lib/shelf.py"
-"lib/status.py" = "research_hub/_runtime/lib/status.py"
-"lib/slides.py" = "research_hub/_runtime/lib/slides.py"
-"lib/slides_viewer.html" = "research_hub/_runtime/lib/slides_viewer.html"
-"lib/slide_views.py" = "research_hub/_runtime/lib/slide_views.py"
-"lib/slide_views" = "research_hub/_runtime/lib/slide_views"
-"skills" = "research_hub/_runtime/skills"
-"templates/AGENTS.md" = "research_hub/_runtime/templates/AGENTS.md"
-"templates/vscode-settings.json" = "research_hub/_runtime/templates/vscode-settings.json"
-"templates/member_section.md" = "research_hub/_runtime/templates/member_section.md"
-"templates/member_section_obsops.md" = "research_hub/_runtime/templates/member_section_obsops.md"
-"templates/auto_config.toml" = "research_hub/_runtime/templates/auto_config.toml"
-"templates/auto_tick.md" = "research_hub/_runtime/templates/auto_tick.md"
-"templates/auto_research.md" = "research_hub/_runtime/templates/auto_research.md"
-"templates/auto_review.md" = "research_hub/_runtime/templates/auto_review.md"
-"LICENSE" = "research_hub/_runtime/LICENSE"
+"hub" = "hubops/_runtime/hub"
+"lib/auto.py" = "hubops/_runtime/lib/auto.py"
+"lib/board.py" = "hubops/_runtime/lib/board.py"
+"lib/logs.py" = "hubops/_runtime/lib/logs.py"
+"lib/projects.py" = "hubops/_runtime/lib/projects.py"
+"lib/relink.py" = "hubops/_runtime/lib/relink.py"
+"lib/sessions.py" = "hubops/_runtime/lib/sessions.py"
+"lib/shelf.py" = "hubops/_runtime/lib/shelf.py"
+"lib/status.py" = "hubops/_runtime/lib/status.py"
+"lib/slides.py" = "hubops/_runtime/lib/slides.py"
+"lib/slides_viewer.html" = "hubops/_runtime/lib/slides_viewer.html"
+"lib/slide_views.py" = "hubops/_runtime/lib/slide_views.py"
+"lib/slide_views" = "hubops/_runtime/lib/slide_views"
+"skills" = "hubops/_runtime/skills"
+"templates/AGENTS.md" = "hubops/_runtime/templates/AGENTS.md"
+"templates/vscode-settings.json" = "hubops/_runtime/templates/vscode-settings.json"
+"templates/member_section.md" = "hubops/_runtime/templates/member_section.md"
+"templates/member_section_obsops.md" = "hubops/_runtime/templates/member_section_obsops.md"
+"templates/auto_config.toml" = "hubops/_runtime/templates/auto_config.toml"
+"templates/auto_tick.md" = "hubops/_runtime/templates/auto_tick.md"
+"templates/auto_research.md" = "hubops/_runtime/templates/auto_research.md"
+"templates/auto_review.md" = "hubops/_runtime/templates/auto_review.md"
+"LICENSE" = "hubops/_runtime/LICENSE"
 
 [tool.hatch.build.targets.sdist]
 include = ["/src", "/hub", "/lib/*.py", "/lib/*.html", "/lib/slide_views", "/skills", "/templates", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]
