@@ -27,10 +27,12 @@ hubops は、[runops](https://github.com/Nkzono99/runops) や [paperops](https:/
 ## はじめる
 
 ```bash
-uvx --from git+https://github.com/Nkzono99/hubops hubops init ~/work/hub
+uvx hubops init ~/work/hub
 cd ~/work/hub
 codex  # Claude Code なら claude
 ```
+
+PyPI の release ではなく main の最新を使うときは `uvx --from git+https://github.com/Nkzono99/hubops hubops init ~/work/hub`。
 
 Linux 上で Git と [uv](https://docs.astral.sh/uv/getting-started/installation/) があれば動きます。
 `init` の path を省略すると現在の directory に作ります。repository の clone や `runops` の事前
