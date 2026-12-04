@@ -3,15 +3,23 @@
 
     projects.py list                             member projects in use (not set aside), one path a line
     projects.py list --tools                     the same, each line "TOOL<TAB>PATH" (runo or obso)
-    projects.py add NAME SIMULATOR DESCRIPTION   append a row (no-op if NAME is listed)
+    projects.py add NAME SIMULATOR DESCRIPTION [GROUP]   append a row (no-op if NAME is listed)
     projects.py remove NAME                      drop the row of NAME (and its notes on the shelf)
+    projects.py find NAME                        the link of NAME (in use, older layout, or set aside); exit 1 if none
+    projects.py groups                           the groups under projects/, one a line
     projects.py shelf-line                       one line on what is set aside, or nothing
 
-Where a link sits says what it is (lib/shelf.py moves it: ./hub defer / archive / restore):
+Where a link sits says what it is (lib/shelf.py moves it: ./hub defer / archive / restore / move):
 
-    projects/NAME, papers/NAME                      in use
-    deferred/projects/NAME, deferred/papers/NAME    set aside, back later
-    archive/projects/NAME, archive/papers/NAME      set aside, done or stopped
+    projects/NAME, projects/GROUP/NAME, papers/NAME   in use
+    deferred/projects/NAME, deferred/papers/NAME      set aside, back later
+    archive/projects/NAME, archive/papers/NAME        set aside, done or stopped
+
+Member projects may sit in groups: a real directory under ``projects/`` that is not itself a member
+(``projects/dust/dust_charging``; groups may nest, ``projects/obs/moon/NAME``). A group only sorts the
+links; the member is still known by its NAME alone (``./hub term NAME``, ``[projects.NAME]`` in
+``auto/config.toml``, ``PROJECT/RUN`` in hub auto), so names are unique across groups. What is set
+aside sits flat under ``deferred/projects/``, and its group is kept in ``.hub/shelf.toml`` for restore.
 
 A member is a runops project (``runops.toml``, worked with ``runo``) or an obsops project
 (``obsops.toml``, satellite data analysis, worked with ``obso``); ``member_tool`` tells which.
@@ -26,6 +34,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import sys
 from contextlib import contextmanager
 from datetime import date
@@ -39,6 +48,8 @@ except ModuleNotFoundError:  # pragma: no cover
 # AGENTS.md of the hub directory. ./hub exports the directory; run by hand, it is the cwd.
 AGENTS = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve() / "AGENTS.md"
 HEADER = "| dir | simulator | 内容 |"
+# A group under projects/ (lower_snake_case; nested groups are "a/b").
+GROUP_RE = re.compile(r"[a-z][a-z0-9_]*(?:/[a-z][a-z0-9_]*)*")
 PAPER_HEADER = "| dir | source | 内容 |"
 SHELVES = {"deferred": "deferred", "archived": "archive"}  # state -> the directory under the hub that holds it
 KINDS = ("projects", "papers")
@@ -155,20 +166,84 @@ def shelf_line(hub: Path) -> str:
 
 # ---------------------------------------------------------------- members and papers
 
+def in_projects(hub: Path) -> list[Path]:
+    """Members under projects/, its groups included, by path. A name may appear twice here (see duplicates)."""
+    def walk(parent: Path) -> list[Path]:
+        found = []
+        for path in sorted(parent.iterdir()):
+            if path.name.startswith("."):
+                continue
+            if member_tool(path):
+                found.append(path)
+            elif path.is_dir() and not path.is_symlink():  # a group; a link that is not a member is left alone
+                found += walk(path)
+        return found
+    root = hub / "projects"
+    return walk(root) if root.is_dir() else []
+
+
+def member_group(hub: Path, link: Path) -> str:
+    """The group of a member's link under projects/ ("" at the top, "dust", "obs/moon"); "" anywhere else."""
+    try:
+        rel = link.parent.relative_to(hub / "projects")
+    except ValueError:
+        return ""
+    return rel.as_posix() if rel.parts else ""
+
+
+def groups(hub: Path) -> list[str]:
+    """The groups under projects/, nested ones as "a/b", empty ones too."""
+    found = []
+    def walk(parent: Path) -> None:
+        for path in sorted(parent.iterdir()):
+            if not path.name.startswith(".") and path.is_dir() and not path.is_symlink() and not member_tool(path):
+                found.append(path.relative_to(hub / "projects").as_posix())
+                walk(path)
+    if (hub / "projects").is_dir():
+        walk(hub / "projects")
+    return found
+
+
+def duplicates(hub: Path) -> dict[str, list[Path]]:
+    """Names held by more than one link under projects/ or the shelf (the hub knows a member by its name)."""
+    seen: dict[str, list[Path]] = {}
+    shelf = [p for top in SHELVES.values() for p in sorted((hub / top / "projects").glob("*"))
+             if (hub / top / "projects").is_dir() and (p.is_symlink() or p.is_dir())]
+    for path in (*in_projects(hub), *shelf):
+        seen.setdefault(path.name, []).append(path)
+    return {name: paths for name, paths in seen.items() if len(paths) > 1}
+
+
 def member_paths(hub: Path, shelved: bool = False) -> list[Path]:
-    """Member projects (links with a runops.toml or obsops.toml) under projects/ and, from older hubs, the hub itself.
+    """Member projects (links with a runops.toml or obsops.toml) under projects/ (and its groups) and,
+    from older hubs, the hub itself.
 
     With *shelved*, those under deferred/projects/ and archive/projects/ too. When a name sits in
-    several places, projects/ wins, then the older layout.
+    several places, projects/ wins, then the older layout; within projects/, the first by path.
     """
     parents = [hub / top / "projects" for top in SHELVES.values()] if shelved else []
     members = {}
-    for parent in (*parents, hub, hub / "projects"):
+    for parent in (*parents, hub):
         if parent.is_dir():
             for path in parent.iterdir():
                 if not path.name.startswith(".") and member_tool(path):
                     members[path.name] = path
+    grouped: dict[str, Path] = {}
+    for path in in_projects(hub):
+        grouped.setdefault(path.name, path)
+    members.update(grouped)
     return [members[name] for name in sorted(members)]
+
+
+def find(hub: Path, name: str) -> Path | None:
+    """The link of member NAME: in use under projects/, else in the older layout, else set aside."""
+    for path in in_projects(hub):
+        if path.name == name:
+            return path
+    for link in (hub / name, *(hub / top / "projects" / name for top in SHELVES.values())):
+        if member_tool(link) or (link.parent != hub and link.is_symlink()):
+            return link
+    return None
 
 
 def paper_paths(hub: Path, shelved: bool = False) -> list[Path]:
@@ -194,12 +269,20 @@ def rows(lines: list[str], header: str = HEADER) -> tuple[int, int]:
     return start, end
 
 
-def row_prefixes(key: str) -> tuple[str, ...]:
-    """How a table row of the member or paper at KEY (path from the hub) starts."""
-    name = key.split("/")[-1]
+def row_pattern(key: str) -> re.Pattern:
+    """How a table row of the member or paper at KEY (``projects/NAME``, ``papers/NAME``) starts.
+
+    A member's row may name it in a group (``projects/dust/NAME/``) or in the older layout (``NAME/``).
+    """
+    name = re.escape(key.split("/")[-1])
     if key.startswith("papers/"):
-        return (f"| `papers/{name}/` ",)
-    return (f"| `projects/{name}/` ", f"| `{name}/` ")
+        return re.compile(rf"\| `papers/{name}/` ")
+    return re.compile(rf"\| `(?:projects/(?:[^`/|]+/)*)?{name}/` ")
+
+
+def row_path(name: str, group: str = "") -> str:
+    """The dir cell of a member's row: ``projects/NAME/`` or ``projects/GROUP/NAME/``."""
+    return f"projects/{group}/{name}/" if group else f"projects/{name}/"
 
 
 def take_row(hub: Path, key: str) -> tuple[str, str]:
@@ -210,7 +293,7 @@ def take_row(hub: Path, key: str) -> tuple[str, str]:
         start, end = rows(lines, header)
     except (OSError, ValueError):
         return "", f"no table headed {header!r} in {agents}; no row was moved"
-    found = [i for i in range(start + 2, end) if lines[i].startswith(row_prefixes(key))]
+    found = [i for i in range(start + 2, end) if row_pattern(key).match(lines[i])]
     if not found:
         return "", f"no row for {key} in the table of {agents}"
     row = lines.pop(found[0])
@@ -226,9 +309,38 @@ def put_row(hub: Path, key: str, row: str) -> str:
         start, end = rows(lines, header)
     except (OSError, ValueError):
         return f"no table headed {header!r} in {agents}; add this row by hand:\n  {row}"
-    if any(line.startswith(row_prefixes(key)) for line in lines[start:end]):
+    if any(row_pattern(key).match(line) for line in lines[start:end]):
         return ""
-    lines.insert(end, row)
+    lines.insert(group_end(lines, start, end, row) or end, row)
+    agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return ""
+
+
+def group_end(lines: list[str], start: int, end: int, row: str) -> int | None:
+    """One past the last row of ROW's group in the table (so a group's rows stay together); None if it has none."""
+    found = re.match(r"\| `projects/((?:[^`/|]+/)+)[^`/|]+/` ", row)
+    if found:
+        prefix = f"| `projects/{found.group(1)}"
+        same = [i for i in range(start + 2, end) if lines[i].startswith(prefix)]
+        if same:
+            return same[-1] + 1
+    return None
+
+
+def set_row_path(hub: Path, name: str, group: str) -> str:
+    """Point the row of member NAME at ``projects/GROUP/NAME/`` and keep it with its group. A note when it could not."""
+    agents = hub / "AGENTS.md"
+    try:
+        lines = agents.read_text(encoding="utf-8").splitlines()
+        start, end = rows(lines)
+    except (OSError, ValueError):
+        return f"no table headed {HEADER!r} in {agents}; change the row of {name} by hand"
+    found = [i for i in range(start + 2, end) if row_pattern(f"projects/{name}").match(lines[i])]
+    if not found:
+        return f"no row for projects/{name} in the table of {agents}"
+    old = lines.pop(found[0])
+    row = re.sub(r"^\| `[^`]*` ", lambda _: f"| `{row_path(name, group)}` ", old, count=1)
+    lines.insert(group_end(lines, start, end - 1, row) or found[0], row)  # the first of its group stays where it was
     agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return ""
 
@@ -243,6 +355,16 @@ def main(argv: list[str]) -> int:
         for member in member_paths(hub):
             print(f"{member_tool(member)}\t{member}")
         return 0
+    if len(argv) == 2 and argv[0] == "find":
+        link = find(hub, argv[1])
+        if link is None:
+            return 1
+        print(link)
+        return 0
+    if argv == ["groups"]:
+        for group in groups(hub):
+            print(group)
+        return 0
     if argv == ["shelf-line"]:
         line = shelf_line(hub)
         if line:
@@ -254,17 +376,19 @@ def main(argv: list[str]) -> int:
     except ValueError:
         print(f"!! project table header not found in {AGENTS}; edit the table by hand")
         return 1
-    if len(argv) == 4 and argv[0] == "add":
-        name, sim, desc = argv[1:]
-        if any(line.startswith((f"| `projects/{name}/` ", f"| `{name}/` ")) for line in lines[start:end]):
+    if len(argv) in (4, 5) and argv[0] == "add":
+        name, sim, desc = argv[1:4]
+        group = argv[4] if len(argv) == 5 else ""
+        if any(row_pattern(f"projects/{name}").match(line) for line in lines[start:end]):
             return 0
-        lines.insert(end, f"| `projects/{name}/` | {sim} | {desc} |")
+        row = f"| `{row_path(name, group)}` | {sim} | {desc} |"
+        lines.insert(group_end(lines, start, end, row) or end, row)
     elif len(argv) == 2 and argv[0] == "remove":
         name = argv[1]
         lines = [
             line
             for i, line in enumerate(lines)
-            if not (start < i < end and line.startswith((f"| `projects/{name}/` ", f"| `{name}/` ")))
+            if not (start < i < end and row_pattern(f"projects/{name}").match(line))
         ]
         with shelf_lock(hub):
             entries = load_shelf(hub)

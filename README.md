@@ -51,6 +51,7 @@ Linux 上で Git と [uv](https://docs.astral.sh/uv/getting-started/installation
 | 完了した計算の解析と追加計算を任せる | `projects/crater` を hub auto の対象にして（以後は `./hub auto start` で定期実行） |
 | 研究を agent に進めさせる（実験的） | `projects/small_body` を研究モードにして。charter の下書きと週の計算資源の枠も作って |
 | 一覧から外す | 試しに作った `projects/trial_x` は後回しにして。投稿した `papers/sheath` は archive して |
+| project をまとめる | ダスト系の project を `projects/dust/` にまとめて。観測の project は `obs` グループに入れて |
 
 対象や目的が不足するときはエージェントが確認し、計算の投入は各 project の規則に従います。
 裏で動く `./hub` コマンドの詳細は [コマンド・運用リファレンス](docs/reference.md) にあります。
@@ -64,7 +65,8 @@ hub/
 ├── AGENTS.md, CLAUDE.md   エージェントの入口。project 一覧と作業の規則
 ├── hub                    エージェントが使う ./hub
 ├── board.html             全 project の「分かっていること / 残る問い」（sync で更新）
-├── projects/              各 runops project・obsops project への symlink（例: projects/crater/）
+├── projects/              各 runops project・obsops project への symlink（例: projects/crater/）。
+│                          増えたらグループに分けられる（例: projects/terrain/crater/、./hub move）
 ├── papers/                各 paperops 論文への symlink（例: papers/sheath/）
 ├── archive/, deferred/    一覧から外した project・論文の symlink（./hub archive / defer）
 ├── slides/                進捗スライドの deck・card・archive

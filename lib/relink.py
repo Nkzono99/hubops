@@ -29,7 +29,7 @@ import os
 import sys
 from pathlib import Path
 
-from projects import member_paths, member_tool, paper_paths
+from projects import duplicates, member_paths, member_tool, paper_paths
 
 try:
     import tomllib
@@ -202,6 +202,9 @@ def main(argv: list[str]) -> int:
     new_settings, added, removed, dirs_error = plan_dirs(wanted)
     if dirs_error:
         warnings.append(dirs_error)
+    for name, links in sorted(duplicates(HUB).items()):  # the hub, auto and term know a member by its name alone
+        warnings.append(f"{name} is held by {len(links)} links ({', '.join(str(p.relative_to(HUB)) for p in links)}); "
+                        "the hub knows a member by its name alone, so keep one (detach the other or attach it under another name)")
     if not check:
         apply(changes)
         if not dirs_error:

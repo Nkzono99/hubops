@@ -5,13 +5,17 @@
     shelf.py defer TARGET [--why TEXT] [--until DATE]   back later: a trial, or a line of work put off
     shelf.py archive TARGET [--why TEXT]                done or stopped
     shelf.py restore TARGET                             in use again
-    (./hub shelf | defer | archive | restore; the last three relink afterwards)
+    shelf.py move NAME GROUP                            put a member project in a group (GROUP . for projects/ itself)
+    (./hub shelf | defer | archive | restore | move; all but shelf relink afterwards)
 
-TARGET is ``NAME``, ``projects/NAME`` or ``papers/NAME`` (a bare NAME that is both a project and a
-paper must say which); ``archive/projects/NAME`` and the like are understood too. Setting aside
-moves the link, not the data: ``projects/NAME`` becomes ``deferred/projects/NAME`` or
-``archive/projects/NAME`` (``papers/`` likewise), so ``projects/`` and ``papers/`` hold only what
-is in use. The real directory stays where it is and stays in Claude Code's working directories.
+TARGET is ``NAME``, ``projects/NAME``, ``projects/GROUP/NAME`` or ``papers/NAME`` (a bare NAME that
+is both a project and a paper must say which); ``archive/projects/NAME`` and the like are understood
+too. Setting aside moves the link, not the data: ``projects/NAME`` (or ``projects/GROUP/NAME``)
+becomes ``deferred/projects/NAME`` or ``archive/projects/NAME`` (``papers/`` likewise), so
+``projects/`` and ``papers/`` hold only what is in use. The group is kept in ``.hub/shelf.toml`` and
+``restore`` puts the link back in it. The real directory stays where it is and stays in Claude
+Code's working directories. ``move`` changes only where the link sits under ``projects/``: the name,
+``auto/config.toml`` and the runs stay as they are; the table row and the slides follow it as below.
 
 - ``./hub list``, ``context``, ``sync``, ``doctor``, ``update``, ``status``, ``board``, ``sessions``
   and ``logs`` skip it; ``./hub status`` and ``list`` end with one line on what is set aside.
@@ -38,7 +42,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projects import (  # noqa: E402
-    KINDS, SHELVES, is_due, load_shelf, member_tool, put_row, save_shelf, shelf_lock, shelved, take_row,
+    GROUP_RE, KINDS, SHELVES, in_projects, is_due, load_shelf, member_group, member_tool, put_row, save_shelf,
+    set_row_path, shelf_lock, shelved, take_row,
 )
 
 try:
@@ -60,10 +65,16 @@ class ShelfError(Exception):
 
 
 def places(kind: str, name: str) -> list[tuple[str, Path]]:
-    """(state, link) for every place KIND/NAME may sit: in use first, then the older layout, then set aside."""
-    found = [("active", HUB / kind / name)]
+    """(state, link) for every place KIND/NAME may sit: in use first (in any group), then the older layout,
+    then set aside."""
     if kind == "projects":
-        found.append(("active", HUB / name))
+        grouped = [p for p in in_projects(HUB) if p.name == name]
+        if len(grouped) > 1:
+            raise ShelfError(f"{name} sits in more than one group ({', '.join(str(p.relative_to(HUB)) for p in grouped)}); "
+                             "keep one by hand")
+        found = [("active", grouped[0] if grouped else HUB / kind / name), ("active", HUB / name)]
+    else:
+        found = [("active", HUB / kind / name)]
     return found + [(state, HUB / top / kind / name) for state, top in SHELVES.items()]
 
 
@@ -78,8 +89,10 @@ def resolve(target: str) -> dict:
     parts = target.strip().rstrip("/").split("/")
     if len(parts) == 3 and parts[0] in SHELVES.values():
         parts = parts[1:]
+    if len(parts) > 2 and parts[0] == "projects":  # projects/GROUP/NAME: the name is enough
+        parts = ["projects", parts[-1]]
     if len(parts) > 2 or (len(parts) == 2 and parts[0] not in KINDS) or not NAME_RE.fullmatch(parts[-1]):
-        raise ShelfError(f"{target!r}: give NAME, projects/NAME or papers/NAME")
+        raise ShelfError(f"{target!r}: give NAME, projects/NAME, projects/GROUP/NAME or papers/NAME")
     name = parts[-1]
     found = []
     for kind in ([parts[0]] if len(parts) == 2 else KINDS):
@@ -109,13 +122,21 @@ def move_link(src: Path, dst: Path) -> None:
         src.unlink()
     else:
         src.rename(dst)  # a member kept as a real directory inside the hub
-    top = src.parent.parent
-    if top.parent == HUB and top.name in SHELVES.values():  # drop archive/projects/ and archive/ once empty
-        for empty in (src.parent, top):
-            try:
-                empty.rmdir()
-            except OSError:
-                break
+    prune(src.parent)
+
+
+def prune(parent: Path) -> None:
+    """Drop PARENT and the directories above it once empty: a group left empty, archive/projects/ and archive/.
+
+    projects/ and papers/ themselves stay.
+    """
+    keep = {HUB, HUB / "projects", HUB / "papers"}
+    while parent not in keep and HUB in parent.parents:
+        try:
+            parent.rmdir()
+        except OSError:
+            break
+        parent = parent.parent
 
 
 def slide_sources(hub: Path) -> list[Path]:
@@ -149,6 +170,15 @@ def absolutize(hub: Path, key: str, real: Path) -> list[Path]:
             tmp.replace(path)
             changed.append(path)
     return changed
+
+
+def through(link: Path, key: str) -> str:
+    """The path from the hub through LINK (``projects/GROUP/NAME``), as the slides would write it.
+
+    A member in the older layout (the hub itself) is looked for as KEY, never as its bare name.
+    """
+    rel = link.relative_to(HUB)
+    return rel.as_posix() if len(rel.parts) > 1 else key
 
 
 def active_runs(project: Path) -> tuple[list[str], str]:
@@ -191,7 +221,8 @@ def cmd_list(_args) -> int:
         for item in here:
             e = notes.get(item["key"], {})
             until = f"  until {e['until']}" + (" (due)" if is_due(e) else "") if e.get("until") else ""
-            print(f"  {item['key']:<{width}}  since {e.get('since', '?')}{until}" + (f"  — {e['why']}" if e.get("why") else ""))
+            group = f"  (group {e['group']})" if e.get("group") else ""
+            print(f"  {item['key']:<{width}}  since {e.get('since', '?')}{until}{group}" + (f"  — {e['why']}" if e.get("why") else ""))
             real = item["link"].resolve()
             print(f"  {'':<{width}}  {real if real.exists() else f'!! {real} is gone'}")
     orphans = sorted(set(notes) - {i["key"] for i in items})
@@ -227,7 +258,8 @@ def cmd_set(state: str, args) -> int:
             elif ids:
                 warnings.append(f"{key}: {len(ids)} waiting or running runs; ./hub sync and status skip them until restored")
         dst = HUB / SHELVES[state] / kind / name
-        rewritten = absolutize(HUB, key, real) if item["state"] == "active" else []
+        group = member_group(HUB, item["link"]) if item["state"] == "active" else old.get("group", "")
+        rewritten = absolutize(HUB, through(item["link"], key), real) if item["state"] == "active" else []
         if item["link"] != dst:
             move_link(item["link"], dst)
         row = old.get("row", "")
@@ -237,7 +269,7 @@ def cmd_set(state: str, args) -> int:
                 warnings.append(note)
         entries[key] = {"since": old.get("since") if item["state"] == state else date.today().isoformat(),
                         "until": (args.until or old.get("until", "")) if state == "deferred" else "",
-                        "why": args.why or old.get("why", ""), "by": by(), "row": row}
+                        "why": args.why or old.get("why", ""), "by": by(), "group": group, "row": row}
         save_shelf(HUB, entries)
     entry = entries[key]
     verb = "kept" if item["state"] == state else ("moved" if item["state"] != "active" else "set aside")
@@ -267,14 +299,17 @@ def cmd_restore(args) -> int:
         key = item["key"]
         if item["state"] == "active":
             raise ShelfError(f"{key} is in use, not set aside (./hub shelf lists what is)")
-        dst = HUB / item["kind"] / item["name"]
-        move_link(item["link"], dst)
         entries = load_shelf(HUB)
         entry = entries.pop(key, {})
+        group = entry.get("group", "") if item["kind"] == "projects" else ""
+        dst = HUB / item["kind"] / group / item["name"] if group else HUB / item["kind"] / item["name"]
+        move_link(item["link"], dst)
         save_shelf(HUB, entries)
     note = put_row(HUB, key, entry["row"]) if entry.get("row") else ""
+    if not note and entry.get("row") and item["kind"] == "projects":
+        note = set_row_path(HUB, item["name"], group)  # the group may have changed while set aside (./hub move)
     print(f"restored {key} (it was {item['state']} since {entry.get('since', '?')}); "
-          f"link: {item['link'].relative_to(HUB)} -> {key}")
+          f"link: {item['link'].relative_to(HUB)} -> {dst.relative_to(HUB)}")
     if note:
         print(f"!! {note}")
     if item["kind"] == "projects" and not entry.get("row"):
@@ -284,6 +319,47 @@ def cmd_restore(args) -> int:
               f"run `runo update` in {key}")
         if auto_enabled(item["name"]):
             print(f"  hub auto: enabled in auto/config.toml, so the next tick looks at {item['name']} again")
+    return 0
+
+
+def cmd_move(args) -> int:
+    group = args.group.strip().strip("/")
+    group = "" if group in ("", ".", "projects") else group.removeprefix("projects/")
+    if group and not GROUP_RE.fullmatch(group):
+        raise ShelfError(f"group {args.group!r}: lower_snake_case, nested as a/b (or . for projects/ itself)")
+    with shelf_lock(HUB):
+        item = resolve(args.name if "/" in args.name else f"projects/{args.name}")
+        name, key = item["name"], item["key"]
+        if item["kind"] != "projects":
+            raise ShelfError(f"{key}: only member projects sit in groups")
+        here = HUB / "projects"
+        for part in group.split("/") if group else ():
+            here = here / part
+            if here.is_symlink() or member_tool(here) or (here.exists() and not here.is_dir()):
+                raise ShelfError(f"projects/{here.relative_to(HUB / 'projects')} is a member or a file, not a group")
+        if item["state"] != "active":  # set aside: restore puts it in the new group
+            entries = load_shelf(HUB)
+            entries.setdefault(key, {})["group"] = group
+            save_shelf(HUB, entries)
+            print(f"{key} is {item['state']}; ./hub restore {name} puts it in projects/{group + '/' if group else ''}{name}")
+            return 0
+        dst = HUB / "projects" / group / name if group else HUB / "projects" / name
+        if item["link"] == dst:
+            note = set_row_path(HUB, name, group)
+            print(f"{key} is already at {dst.relative_to(HUB)}" + (f"\n!! {note}" if note else ""))
+            return 0
+        old = item["link"].relative_to(HUB)
+        real = item["link"].resolve()
+        rewritten = absolutize(HUB, through(item["link"], key), real)
+        move_link(item["link"], dst)
+        note = set_row_path(HUB, name, group)
+    print(f"moved {name}: {old} -> {dst.relative_to(HUB)} (the data stays at {real}; "
+          "its name, auto/config.toml and its runs are unchanged)")
+    if rewritten:
+        print(f"  wrote the real path for {old}/ in {len(rewritten)} slide file(s): "
+              + ", ".join(str(p.relative_to(HUB)) for p in rewritten[:4]) + (", ..." if len(rewritten) > 4 else ""))
+    if note:
+        print(f"!! {note}")
     return 0
 
 
@@ -300,6 +376,9 @@ def main(argv: list[str]) -> int:
         p.add_argument("--force", action="store_true", help="set aside even with waiting or running jobs")
     p = sub.add_parser("restore", help="in use again")
     p.add_argument("target", help="NAME, projects/NAME or papers/NAME")
+    p = sub.add_parser("move", help="put a member project in a group under projects/")
+    p.add_argument("name", help="NAME (or projects/GROUP/NAME)")
+    p.add_argument("group", help="GROUP (nested as a/b), or . for projects/ itself")
     args = ap.parse_args(argv)
     if args.cmd == "archive":
         args.until = ""
@@ -308,6 +387,8 @@ def main(argv: list[str]) -> int:
             return cmd_list(args)
         if args.cmd == "restore":
             return cmd_restore(args)
+        if args.cmd == "move":
+            return cmd_move(args)
         return cmd_set({"defer": "deferred", "archive": "archived"}[args.cmd], args)
     except ShelfError as exc:
         print(f"!! {exc}", file=sys.stderr)

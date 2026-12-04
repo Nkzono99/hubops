@@ -11,10 +11,12 @@
 #       (./hub sync rewrites it too)
 #   ./hub relink [--check]   regenerate .claude/.agents skill symlinks from members, and keep the
 #       real paths of members and papers/* in .claude/settings.json permissions.additionalDirectories
-#   ./hub new NAME SIM... --desc TEXT          create ../project_NAME with runo init and add it
+#   ./hub new NAME SIM... [--group G] --desc TEXT          create ../project_NAME with runo init and add it
 #       (SIM obsops: an obsops project with obso init)
-#   ./hub attach NAME PATH SIM... --desc TEXT  add an existing runops or obsops project
+#   ./hub attach NAME PATH SIM... [--group G] --desc TEXT  add an existing runops or obsops project
 #       (SIM may be left out for an obsops project)
+#       --group G puts the link in projects/G/NAME (a group; nested as a/b). NAME stays unique in the hub.
+#   ./hub move NAME GROUP    put a member's link in projects/GROUP/ (. for projects/ itself; lib/shelf.py)
 #   ./hub detach NAME        drop a finished project from the hub (symlink only)
 #   ./hub defer TARGET [--why TEXT] [--until DATE]   move a project or paper's link to deferred/ (back later)
 #   ./hub archive TARGET [--why TEXT]   move it to archive/ (done or stopped; the data stays where it is)
@@ -31,7 +33,7 @@
 set -u
 code=$(dirname "$(readlink -f "$0")")
 cmd=${1:-}
-usage='usage: ./hub {list|context|sync|doctor|update|status|board|relink|new|attach|detach|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
+usage='usage: ./hub {list|context|sync|doctor|update|status|board|relink|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
        <repo>/hub init DIR'
 
 # lib/*.py need Python >= 3.11. Prefer the interpreter recorded by uvx init, then
@@ -94,24 +96,42 @@ relink() { "$PY" "$code/lib/relink.py" "$@"; }
 sessions() { "$PY" "$code/lib/sessions.py" || { echo "!! session listing failed (exit $?)"; return 1; }; }
 projects() { "$PY" "$code/lib/projects.py" "$@"; }
 
-# Whether NAME is used by a member, in use or set aside.
+# Whether NAME is used by a member (in use in any group, or set aside), or its link's place is taken.
 taken() {
   local at
-  for at in "$hub/projects/$1" "$hub/deferred/projects/$1" "$hub/archive/projects/$1"; do
+  projects find "$1" > /dev/null && return 0
+  for at in "$hub/projects/${group:+$group/}$1" "$hub/deferred/projects/$1" "$hub/archive/projects/$1"; do
     [ -e "$at" ] || [ -L "$at" ] && return 0
   done
-  is_project "$hub/$1"
+  return 1
 }
 
-# SIM... --desc TEXT (what follows the leading arguments of new / attach) -> sims, desc
+# SIM... [--group G] --desc TEXT (what follows the leading arguments of new / attach) -> sims, group, desc
 parse_sims_desc() {
-  sims=(); desc=""
+  sims=(); desc=""; group=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --desc) desc=${2:-}; shift 2 || shift ;;
       --desc=*) desc=${1#--desc=}; shift ;;
+      --group) group=${2:-}; shift 2 || shift ;;
+      --group=*) group=${1#--group=}; shift ;;
       *) sims+=("$1"); shift ;;
     esac
+  done
+  group=${group%/}; group=${group#projects/}
+}
+
+# Whether GROUP (set by parse_sims_desc) is a usable group: empty, or lower_snake_case parts that are
+# not members themselves.
+group_ok() {
+  [ -z "$group" ] && return 0
+  [[ "$group" =~ ^[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)*$ ]] || { echo "--group $group: lower_snake_case, nested as a/b" >&2; return 1; }
+  local at=$hub/projects part
+  for part in ${group//\// }; do
+    at=$at/$part
+    if [ -L "$at" ] || is_project "$at" || { [ -e "$at" ] && [ ! -d "$at" ]; }; then
+      echo "projects/${at#$hub/projects/} is a member or a file, not a group" >&2; return 1
+    fi
   done
 }
 
@@ -125,21 +145,18 @@ case "$cmd" in
   slides) shift; "$PY" "$code/lib/slides.py" "$@"; exit $? ;;
   auto) shift; "$PY" "$code/lib/auto.py" "$@"; exit $? ;;
   shelf) shift; "$PY" "$code/lib/shelf.py" list "$@"; exit $? ;;
-  defer|archive|restore) "$PY" "$code/lib/shelf.py" "$@" && relink; exit $? ;;
+  defer|archive|restore|move) "$PY" "$code/lib/shelf.py" "$@" && relink; exit $? ;;
   term|detach)
     name=${2:-}
     name=${name%/}
-    name=${name#archive/}
-    name=${name#deferred/}
-    name=${name#projects/}
-    if [[ -z "$name" || "$name" = .* || "$name" = */* ]]; then
+    case "$name" in papers/*|*/papers/*) echo "usage: ./hub $cmd NAME   (a member project, not a paper)" >&2; exit 2 ;; esac
+    name=${name##*/}   # projects/NAME, projects/GROUP/NAME, archive/projects/NAME: the name is enough
+    if [[ -z "$name" || "$name" = .* ]]; then
       echo "usage: ./hub $cmd NAME" >&2; exit 2
     fi
-    # in use, an older hub's layout, or set aside (./hub defer / archive)
-    for link in "$hub/projects/$name" "$hub/$name" "$hub/deferred/projects/$name" "$hub/archive/projects/$name"; do
-      is_project "$link" && break
-    done
-    if ! is_project "$link"; then
+    # in use (in any group), an older hub's layout, or set aside (./hub defer / archive)
+    link=$(projects find "$name") || link=""
+    if [ -z "$link" ] || ! is_project "$link"; then
       echo "usage: ./hub $cmd NAME   (NAME must be a member project in $hub)" >&2; exit 2
     fi
     dir=$(readlink -f "$link")
@@ -153,9 +170,11 @@ case "$cmd" in
         rm "$legacy" || exit 1
       fi
       rm "$link" || exit 1
-      case "$link" in  # drop archive/projects/ and archive/ once empty
-        "$hub/deferred/"*|"$hub/archive/"*) rmdir "$(dirname "$link")" 2>/dev/null && rmdir "$(dirname "$(dirname "$link")")" 2>/dev/null ;;
-      esac
+      # drop a group left empty, and archive/projects/ and archive/ once empty
+      d=$(dirname "$link")
+      while [ "$d" != "$hub" ] && [ "$d" != "$hub/projects" ] && [ "${d#$hub/}" != "$d" ] && rmdir "$d" 2>/dev/null; do
+        d=$(dirname "$d")
+      done
       projects remove "$name" && relink || exit 1
       echo "detached $name ($dir)"
       exit 0
@@ -174,9 +193,10 @@ case "$cmd" in
     name=${1:-}; [ $# -gt 0 ] && shift
     parse_sims_desc "$@"
     if ! [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || [ ${#sims[@]} -eq 0 ] || [ -z "$desc" ]; then
-      echo 'usage: ./hub new NAME SIM... --desc "one-line goal"   (NAME: lower_snake_case; SIM: emses, beach, generic, ..., or obsops for satellite data analysis)' >&2
+      echo 'usage: ./hub new NAME SIM... [--group GROUP] --desc "one-line goal"   (NAME: lower_snake_case; SIM: emses, beach, generic, ..., or obsops for satellite data analysis)' >&2
       exit 2
     fi
+    group_ok || exit 2
     dir="$(dirname "$hub")/project_$name"
     if taken "$name" || [ -e "$dir" ] || [ -L "$dir" ]; then
       echo "project $name or $dir already exists" >&2; exit 2
@@ -196,10 +216,11 @@ case "$cmd" in
       fi
     fi
     { echo; member_section "$kind"; } >> "$dir/AGENTS.md"
-    mkdir -p "$hub/projects" && ln -s "../../project_$name" "$hub/projects/$name" || exit 1
-    projects add "$name" "$(IFS=,; echo "${sims[*]}")" "$desc" || exit 1
+    at="$hub/projects${group:+/$group}"
+    mkdir -p "$at" && ln -s "$(realpath --relative-to="$at" "$dir")" "$at/$name" || exit 1
+    projects add "$name" "$(IFS=,; echo "${sims[*]}")" "$desc" "$group" || exit 1
     relink || exit 1
-    echo "created $name -> $dir"
+    echo "created $name -> $dir${group:+ (group $group)}"
     exit 0 ;;
   attach)
     shift
@@ -211,18 +232,20 @@ case "$cmd" in
       [ ${#sims[@]} -gt 0 ] || sims=(obsops)
     fi
     if ! [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || ! is_project "$path" || [ ${#sims[@]} -eq 0 ] || [ -z "$desc" ]; then
-      echo 'usage: ./hub attach NAME PATH SIM... --desc "one-line goal"   (PATH: an existing runops or obsops project; SIM may be left out for obsops)' >&2
+      echo 'usage: ./hub attach NAME PATH SIM... [--group GROUP] --desc "one-line goal"   (PATH: an existing runops or obsops project; SIM may be left out for obsops)' >&2
       exit 2
     fi
+    group_ok || exit 2
     if taken "$name"; then
       echo "project $name already exists" >&2; exit 2
     fi
     dir=$(cd "$path" && pwd -P)
-    mkdir -p "$hub/projects" && ln -s "$(realpath --relative-to="$hub/projects" "$dir")" "$hub/projects/$name" || exit 1
+    at="$hub/projects${group:+/$group}"
+    mkdir -p "$at" && ln -s "$(realpath --relative-to="$at" "$dir")" "$at/$name" || exit 1
     grep -q '^## runops hub$' "$dir/AGENTS.md" 2>/dev/null || { echo; member_section "$kind"; } >> "$dir/AGENTS.md"
-    projects add "$name" "$(IFS=,; echo "${sims[*]}")" "$desc" || exit 1
+    projects add "$name" "$(IFS=,; echo "${sims[*]}")" "$desc" "$group" || exit 1
     relink || exit 1
-    echo "attached $name -> $dir"
+    echo "attached $name -> $dir${group:+ (group $group)}"
     exit 0 ;;
   *) echo "$usage" >&2; exit 2 ;;
 esac
@@ -240,7 +263,8 @@ for line in "${lines[@]}"; do
   tool=${line%%$'\t'*}   # runo, or obso in an obsops project
   link=${line#*$'\t'}
   name=$(basename "$link")
-  echo "===== $name ($(readlink -f "$link"))"
+  label=${link#$hub/projects/}; label=${label#$hub/}   # NAME, or GROUP/NAME in a group
+  echo "===== $label ($(readlink -f "$link"))"
   if [ "$tool" = obso ] && [ "$cmd" = update ]; then
     echo "obsops project: nothing to update here (obsops itself is updated with pip or uv tool)"
     continue

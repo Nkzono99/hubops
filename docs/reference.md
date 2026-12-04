@@ -4,13 +4,15 @@
 run の作成・投入・中止など状態を変える `runo` コマンドは、対象 project に `cd` して実行します。
 `projects/` には runops project（`runops.toml`、`runo`）と obsops project（衛星観測データ解析、`obsops.toml`、`obso`）を
 並べられます。`./hub` は project ごとに `runo` か `obso` を選んで呼びます。
+project が増えたら `projects/` の下をグループに分けられます（下の「グループ」）。
 
 ## `./hub` コマンド一覧
 
 | command | 用途 |
 |---|---|
-| `./hub attach NAME PATH SIM... --desc TEXT` | 既存の runops project か obsops project を `projects/` に加える（obsops では SIM を省ける） |
-| `./hub new NAME SIM... --desc TEXT` | `../project_NAME` に新しい project を作って加える（SIM が `obsops` なら `obso init`） |
+| `./hub attach NAME PATH SIM... [--group G] --desc TEXT` | 既存の runops project か obsops project を `projects/`（`--group` なら `projects/G/`）に加える（obsops では SIM を省ける） |
+| `./hub new NAME SIM... [--group G] --desc TEXT` | `../project_NAME` に新しい project を作って加える（SIM が `obsops` なら `obso init`） |
+| `./hub move NAME GROUP` | project の link をグループ `projects/GROUP/` へ移す（`.` で `projects/` の直下へ戻す） |
 | `./hub detach NAME` | hub から外す（symlink と表の行だけを消す。実体は残る） |
 | `./hub defer TARGET [--why TEXT] [--until DATE]` | project か論文を「後回し」として `deferred/` へ移す（下の「外す・戻す」） |
 | `./hub archive TARGET [--why TEXT]` | 完了・停止した project か論文を `archive/` へ移す |
@@ -25,12 +27,47 @@ run の作成・投入・中止など状態を変える `runo` コマンドは�
 | `./hub term NAME` | project の tmux session に入る |
 | `./hub auto [status\|start\|pause\|resume\|stop\|tick\|enable\|...]` | 定期実行の agent（下の「定期実行の agent」）。`./hub auto help` で command 一覧 |
 
-## 外す・戻す（`./hub defer` / `archive` / `restore` / `shelf`）
+## グループ（`./hub move`、`--group`）
 
-試しに作った project や一旦終えた論文を、消さずに一覧から外します。`defer` は「後回し」（また戻る）、`archive` は「完了・停止」です。TARGET は `NAME`・`projects/NAME`・`papers/NAME` で、project と論文に同じ名前があるときは前に付けて区別します。
+project が増えたら、`projects/` の下を分野や種類ごとのグループに分けられます。グループは `projects/` の下の
+ふつうの directory で、中に project の symlink を置きます（`projects/dust/dust_charging`、`projects/obs/orbit_survey`）。
+グループの中にグループを作ることもできます（`projects/obs/moon/NAME`、`--group obs/moon`）。
 
 ```text
-projects/NAME, papers/NAME                     使っているもの
+projects/
+├── dust/
+│   ├── dust_charging -> ../../../project_dust_charging
+│   └── grain_packing -> ../../../project_grain_packing
+├── terrain/
+│   └── crater -> ../../../project_crater
+├── obs/
+│   └── orbit_survey -> ../../../orbit_survey
+└── trial_x -> ../../project_trial_x        グループに入れなくてもよい
+```
+
+- **project は名前だけで呼びます。** グループは link を並べ替えるだけで、`./hub term NAME`、`auto/config.toml` の
+  `[projects.NAME]`、hub auto の `PROJECT/RUN`、`./hub sessions` などはこれまでどおり名前（`dust_charging`）で指します。
+  そのため名前は hub 全体で 1 つにします（`new`・`attach` は別のグループにある同じ名前も断り、`./hub relink`・`doctor` は重なりを警告します）。
+- **入れる・移す**: `./hub new NAME SIM... --group dust --desc ...`、`./hub attach NAME PATH SIM... --group obs --desc ...`、
+  既にある project は `./hub move NAME dust`（`./hub move NAME .` で直下へ戻す）。グループの directory は必要なときに作られ、
+  最後の project が出ていくと消えます。グループの名前は lower_snake_case にし、project の link をグループにはできません。
+- **一緒に変わるもの**: `move` は hub の `AGENTS.md` の表の行を `projects/dust/NAME/` に書き換え、同じグループの行の
+  後ろへ動かします（グループの最初の 1 件は元の位置のまま）。`slides/` の card と表に link 経由で書かれた path
+  （`projects/NAME/…`）は、外すときと同じく実体の絶対 path に書き換えます。`.claude/settings.json` の作業 directory は
+  実体の path なので変わりません。
+- **見え方**: `./hub list`・`sync` などの見出しと `./hub status` は `===== dust/dust_charging` のようにグループ付きで出し、
+  `board.html` は左のテーマの一覧にグループの見出しを入れ、同じグループのテーマを続けて並べます。
+- **外す・戻す**: `./hub defer` と `archive` は、グループの中の project も `deferred/projects/NAME` のように平らに置き、
+  グループを `.hub/shelf.toml` に残します。`restore` は元のグループへ戻します（外している間に `./hub move NAME G` で戻し先を変えられます）。
+- hub の file から project の中を指すときは、これまでどおり実体の絶対 path で書きます。`projects/NAME/…` と書いた path は
+  グループへ移すと届かなくなります（slides は上のとおり書き換えますが、`AGENTS.md` の本文や `docs/` は書き換えません）。
+
+## 外す・戻す（`./hub defer` / `archive` / `restore` / `shelf`）
+
+試しに作った project や一旦終えた論文を、消さずに一覧から外します。`defer` は「後回し」（また戻る）、`archive` は「完了・停止」です。TARGET は `NAME`・`projects/NAME`・`projects/GROUP/NAME`・`papers/NAME` で、project と論文に同じ名前があるときは前に付けて区別します。グループの中の project も平らに置き、`restore` で元のグループへ戻します。
+
+```text
+projects/NAME, projects/GROUP/NAME, papers/NAME   使っているもの
 deferred/projects/NAME, deferred/papers/NAME   後回し（./hub defer）
 archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive）
 ```

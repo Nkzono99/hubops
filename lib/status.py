@@ -25,7 +25,7 @@ from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
 
-from projects import member_paths, member_tool, shelf_line, shelved_projects
+from projects import member_group, member_paths, member_tool, shelf_line, shelved_projects
 
 # The hub directory (members, AGENTS.md, .hub/ state). ./hub exports it; run by hand, it is the cwd.
 HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
@@ -424,7 +424,8 @@ def main() -> int:
         if problem:
             counts += f"  !! {problem}"
             status = 1
-        print(f"===== {name}: {counts}")
+        group = member_group(HUB, member)
+        print(f"===== {group + '/' if group else ''}{name}: {counts}")
         everything = all_runs(member)
         statuses[name] = {r["id"]: r["status"] for r in everything}
         unwritten[name] = unconcluded(member, everything)

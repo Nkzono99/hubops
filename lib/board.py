@@ -69,6 +69,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import status as st  # noqa: E402
+from projects import member_group  # noqa: E402
 
 BLOCK_RE = re.compile(r"<!--\s*board\s*-->(.*?)<!--\s*/board\s*-->", re.DOTALL)
 LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
@@ -280,7 +281,7 @@ def descriptions(hub: Path) -> dict[str, str]:
     for line in text.splitlines():
         cell = table_cells(line) if line.startswith("| `") else []
         if len(cell) == 3 and cell[0].endswith("/`") and "papers/" not in cell[0]:
-            found[cell[0].strip("`/").removeprefix("projects/")] = cell[2]
+            found[cell[0].strip("`/").split("/")[-1]] = cell[2]  # projects/NAME, projects/GROUP/NAME
     return found
 
 
@@ -484,6 +485,7 @@ font-size:.9rem;line-height:1.45}
 .tabs a:hover{color:var(--accent)}
 .tabs a[aria-current="page"]{border-left-color:var(--ink);color:var(--ink);font-weight:700}
 .tab-count{display:block;font-size:.72rem;font-weight:400;color:var(--muted);margin-top:.1rem}
+.tab-group{font-size:.72rem;letter-spacing:.06em;color:var(--muted);padding:1rem .85rem .3rem}
 .tab-count .new{color:var(--accent)}
 main{min-width:0;padding-top:1.3rem}
 .tabbed .project{margin-top:0}
@@ -677,10 +679,17 @@ document.addEventListener('keydown', event => {
 """
 
 
-def order(members: list[Path], goal: dict[str, str]) -> list[Path]:
-    """Members in the order of the hub's project table; the rest after them by name."""
+def order(members: list[Path], goal: dict[str, str], hub: Path | None = None) -> list[Path]:
+    """Members in the order of the hub's project table; the rest after them by name. Members of a group
+    (projects/GROUP/NAME) stay together, where the group's first member falls."""
     rank = {name: i for i, name in enumerate(goal)}
-    return sorted(members, key=lambda m: (rank.get(m.name, len(rank)), m.name))
+    ranked = sorted(members, key=lambda m: (rank.get(m.name, len(rank)), m.name))
+    if hub is None:
+        return ranked
+    first: dict[str, int] = {}
+    for i, m in enumerate(ranked):
+        first.setdefault(member_group(hub, m), i)
+    return sorted(ranked, key=lambda m: first[member_group(hub, m)])
 
 
 def render_tab(project: dict) -> str:
@@ -708,7 +717,7 @@ def build(hub: Path, now: datetime) -> tuple[str, int]:
     projects: list[dict] = []
     missing: list[str] = []
     stale = 0
-    for member in order(st.members(), goal):
+    for member in order(st.members(), goal, hub):
         name = member.name
         try:
             text = (member / "analysis" / "README.md").read_text(encoding="utf-8")
@@ -722,7 +731,7 @@ def build(hub: Path, now: datetime) -> tuple[str, int]:
         base = str(member.relative_to(hub) / "analysis")
         meta = preamble(text)
         project = {"name": name, "title": meta.get("表示名") or name, "purpose": goal.get(name, ""), "base": base, "hub": hub,
-                   "findings": [], "open": [], "body": ""}
+                   "group": member_group(hub, member), "findings": [], "open": [], "body": ""}
         for line in lines:
             anchors = []
             for row in line["rows"]:
@@ -743,7 +752,8 @@ def build(hub: Path, now: datetime) -> tuple[str, int]:
         sections.append(
             f'<section class="view project" id="p-{esc(name)}" data-view="{esc(name)}" data-title="{esc(title)}" '
             f'aria-labelledby="p-{esc(name)}-title">'
-            f'<header class="project-head"><p class="eyebrow"><span class="num">{i + 1:02d}</span><code>{esc(name)}</code></p>'
+            f'<header class="project-head"><p class="eyebrow"><span class="num">{i + 1:02d}</span>'
+            f'<code>{esc(project["group"] + "/" if project["group"] else "")}{esc(name)}</code></p>'
             f'<h2 id="p-{esc(name)}-title">{esc(title)}</h2>'
             + (f'<p class="purpose">{esc(project["purpose"])}</p>' if project["purpose"] else "")
             + f'{project["setting"]}</header>{project["body"]}{render_pager(projects, i)}</section>')
@@ -754,7 +764,13 @@ def build(hub: Path, now: datetime) -> tuple[str, int]:
     counts = (f'<span class="count">{len(projects)}</span> テーマ、分かっていること <span class="count">{found}</span> 件、'
               f'まだ分かっていないこと <span class="count">{asked}</span> 件'
               + (f'、答えのあとに新しい計算が出たもの <span class="count">{stale}</span> 件' if stale else "") + "。")
-    tabs = '<li><a href="#overview" data-tab="overview"><span class="tab-name">一覧</span></a></li>' + "".join(map(render_tab, projects))
+    tabs = '<li><a href="#overview" data-tab="overview"><span class="tab-name">一覧</span></a></li>'
+    shown = ""
+    for project in projects:  # a heading where a group (projects/GROUP/NAME) begins
+        if project["group"] != shown:
+            shown = project["group"]
+            tabs += f'<li class="tab-group">{esc(shown or "その他")}</li>'
+        tabs += render_tab(project)
     page = f"""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>分かっていること — research hub</title><style>{CSS}</style></head><body>

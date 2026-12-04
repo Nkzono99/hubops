@@ -1,7 +1,8 @@
 # research hub
 
 複数の project を 1 か所から見て、作業を振り分けるための入口。ここ自体は project ではなく、各 project は
-`projects/<名前>/` に symlink で並んでいる。project はそれぞれ自己完結しており、直接開いて作業することもできる。
+`projects/<名前>/` か、グループに分けた `projects/<グループ>/<名前>/` に symlink で並んでいる。project はそれぞれ
+自己完結しており、直接開いて作業することもできる。グループは並べ方だけで、project は名前だけで呼ぶ（名前は hub 全体で 1 つ）。
 project は 2 種類ある。simulation を回す runops project（`runops.toml`、コマンドは `runo`）と、衛星観測データを
 解析する obsops project（`obsops.toml`、コマンドは `obso`）。下の表の simulator 列は、obsops project では `obsops` になる。
 
@@ -76,10 +77,11 @@ project の追加・作成、runops の準備、以後の操作は agent が行�
 | `./hub logs [DIR [--apply]]` | 各 project・論文・hub のジョブログを場所別に一覧する。`DIR` 指定で直下を確認し、`--apply` で終了したジョブのログを `DIR/logs/` にまとめる。解析・図・PDF の新しいジョブは投入前に作業場所の `logs/`（PDF は `build/logs/`）を作ってそこに出す。 |
 | `./hub slides [status\|new\|add\|build\|archive]` | 進捗スライド（`slides/`）。結果 1 つを card 1 つとして project ごとの節に足し、発表ごとの deck を PDF と HTML（動画・操作できる図が動く版）にする。発表後に archive し、次は差分だけで作る。作り方は skill `hub-slides` に従う |
 | `./hub relink [--check] [-v]` | hub の skill link を member から作り直し、member と論文の実体 directory を Claude Code の作業 directory（`.claude/settings.json`）に揃える。`new`・`attach`・`detach`・`update` も最後に実行する |
-| `./hub new NAME SIM... --desc TEXT` | 新しい project（`../project_NAME`）を作って hub に加える。SIM を `obsops` にすると obsops project |
-| `./hub attach NAME PATH SIM... --desc TEXT` | 既にある runops project か obsops project を hub に加える（obsops では SIM を省ける） |
+| `./hub new NAME SIM... [--group G] --desc TEXT` | 新しい project（`../project_NAME`）を作って hub に加える。SIM を `obsops` にすると obsops project。`--group` で `projects/G/` に置く |
+| `./hub attach NAME PATH SIM... [--group G] --desc TEXT` | 既にある runops project か obsops project を hub に加える（obsops では SIM を省ける） |
+| `./hub move NAME GROUP` | project の link をグループ `projects/GROUP/` へ移す（`.` で直下へ）。表の行と slides の path も合わせる |
 | `./hub detach NAME` | 終了した project を hub から外す（symlink と表の行を消す。実体は残る） |
-| `./hub defer TARGET [--why TEXT] [--until DATE]` / `archive TARGET [--why TEXT]` / `restore TARGET` / `shelf` | 後回しにする project・論文（`defer`）と、完了・停止したもの（`archive`）を一覧と各 command から外す。symlink を `deferred/` か `archive/` の下（`archive/projects/NAME` など）へ移し、実体はそのまま。表の行は `.hub/shelf.toml` に移り、slides の card に残る link 経由の path は実体の path に書き換わる。`restore` で戻し、`shelf` で外したものを見る。TARGET は `NAME`・`projects/NAME`・`papers/NAME`。待ち・実行中の job がある project は `--force` が要る |
+| `./hub defer TARGET [--why TEXT] [--until DATE]` / `archive TARGET [--why TEXT]` / `restore TARGET` / `shelf` | 後回しにする project・論文（`defer`）と、完了・停止したもの（`archive`）を一覧と各 command から外す。symlink を `deferred/` か `archive/` の下（`archive/projects/NAME` など）へ移し、実体はそのまま。表の行は `.hub/shelf.toml` に移り、slides の card に残る link 経由の path は実体の path に書き換わる。`restore` で戻し（グループも元どおり）、`shelf` で外したものを見る。TARGET は `NAME`・`projects/NAME`・`projects/GROUP/NAME`・`papers/NAME`。待ち・実行中の job がある project は `--force` が要る |
 | `./hub term NAME` | 人が使う。project の tmux session に入る（無ければ作る） |
 | `./hub auto [status\|start\|pause\|resume\|stop\|tick\|enable\|...]` | 定期実行の agent（下の「自動運用」）。command は `./hub auto help` |
 
