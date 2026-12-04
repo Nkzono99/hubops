@@ -26,3 +26,16 @@ python3 tests/check_distribution.py dist
 
 - 単体テストは標準ライブラリだけで動きます（Python 3.11 以上）。HPC では環境の規則に従って計算ノードで実行してください。
 - `tests/check_distribution.py` は wheel と sdist をそれぞれ `uvx` で実行し、キャッシュ削除後の `./hub`、project の attach・detach、編集した規則を保持する再初期化を確かめます（`uv` とネットワーク接続を使います）。
+
+## PyPI への公開
+
+`hubops` は PyPI の Trusted Publishing で公開します（token を置かない）。GitHub で release を publish すると、
+`.github/workflows/publish.yml` が wheel と sdist を作り、`twine check` の後に PyPI へ上げます。
+
+1. 初回だけ PyPI で、project `hubops` の pending publisher を足す（owner `Nkzono99`、repository `hubops`、
+   workflow `publish.yml`、environment `pypi`）。
+2. `pyproject.toml` と `src/hubops/__init__.py` の version を上げ、`uv build`・`uvx twine check --strict dist/*`・
+   `python3 tests/check_distribution.py dist` を通す。
+3. `v<version>` の tag で GitHub の release を作る。公開後は `uvx hubops init DIR` で入る。
+
+PyPI の頁には README がそのまま出るので、README の画像と link は GitHub の絶対 URL で書きます。
