@@ -9,15 +9,21 @@ description = "An agent workspace for running research projects (runops simulati
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
+keywords = ["research", "simulation", "hpc", "ai-agents", "runops", "paperops"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
+    "Intended Audience :: Science/Research",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering",
 ]
 
 [project.urls]
 Homepage = "https://github.com/Nkzono99/hubops"
 Issues = "https://github.com/Nkzono99/hubops/issues"
+Documentation = "https://github.com/Nkzono99/hubops/blob/main/docs/reference.md"
 
 [project.scripts]
 hubops = "hubops.cli:main"

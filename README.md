@@ -1,11 +1,11 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg">
-  <img alt="hubops: 実験・論文・進捗スライドを、1 つの入口からラインで回す。hub/ の下に projects/（runops）、papers/（paperops）、slides/（typst）と board.html が並んでいる。" src=".github/assets/hero-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/hero-dark.svg">
+  <img alt="hubops: 実験・論文・進捗スライドを、1 つの入口からラインで回す。hub/ の下に projects/（runops）、papers/（paperops）、slides/（typst）と board.html が並んでいる。" src="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/hero-light.svg" width="100%">
 </picture>
 
 <p>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-%E2%89%A53.11-3a6b8c" alt="Python"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-5b6670" alt="License"></a>
+  <a href="https://github.com/Nkzono99/hubops/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-%E2%89%A53.11-3a6b8c" alt="Python"></a>
+  <a href="https://github.com/Nkzono99/hubops/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-5b6670" alt="License"></a>
 </p>
 
 hubops は、[runops](https://github.com/Nkzono99/runops) や [paperops](https://github.com/Nkzono99/paperops) を個別に直接操作せず、
@@ -16,8 +16,8 @@ hubops は、[runops](https://github.com/Nkzono99/runops) や [paperops](https:/
 ## 実験から論文・スライドまで
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/pipeline-dark.svg">
-  <img alt="1 つの hub から自然文で、01 実験・解析（projects/・runops）→ board.html → 02 論文（papers/・paperops）→ 03 進捗スライド（slides/・typst）が流れ、論文から実験へ「進捗確認・課題 → 次の実験計画」のフィードバックが戻る。" src=".github/assets/pipeline-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/pipeline-dark.svg">
+  <img alt="1 つの hub から自然文で、01 実験・解析（projects/・runops）→ board.html → 02 論文（papers/・paperops）→ 03 進捗スライド（slides/・typst）が流れ、論文から実験へ「進捗確認・課題 → 次の実験計画」のフィードバックが戻る。" src="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/pipeline-light.svg" width="100%">
 </picture>
 
 - **実験・解析（`projects/`）**: 複数 project の計算と解析を横断して把握し、分かった結論・図・残っている問いを `board.html` に集約します。simulation の [runops](https://github.com/Nkzono99/runops) project と、衛星観測データ解析の [obsops](https://github.com/Nkzono99/obsops) project を並べて扱えます。
@@ -55,9 +55,9 @@ Linux 上で Git と [uv](https://docs.astral.sh/uv/getting-started/installation
 | project をまとめる | ダスト系の project を `projects/dust/` にまとめて。観測の project は `obs` グループに入れて |
 
 対象や目的が不足するときはエージェントが確認し、計算の投入は各 project の規則に従います。
-裏で動く `./hub` コマンドの詳細は [コマンド・運用リファレンス](docs/reference.md) にあります。
+裏で動く `./hub` コマンドの詳細は [コマンド・運用リファレンス](https://github.com/Nkzono99/hubops/blob/main/docs/reference.md) にあります。
 hub auto の研究モード（指定した project で、人の書いた charter と計算資源の枠の中で agent が次の計算まで決める）は
-実験的な機能です。始め方は [研究モード](docs/research-mode.md) にあります。
+実験的な機能です。始め方は [研究モード](https://github.com/Nkzono99/hubops/blob/main/docs/research-mode.md) にあります。
 
 ## hub の中身
 
@@ -81,8 +81,8 @@ hub/
 
 ---
 
-[コマンド・運用リファレンス](docs/reference.md) ·
-[研究モード（実験的）](docs/research-mode.md) ·
-[進捗スライド skill](skills/hub-slides/SKILL.md) ·
-[開発・テスト](docs/development.md) ·
-[Apache-2.0](LICENSE)
+[コマンド・運用リファレンス](https://github.com/Nkzono99/hubops/blob/main/docs/reference.md) ·
+[研究モード（実験的）](https://github.com/Nkzono99/hubops/blob/main/docs/research-mode.md) ·
+[進捗スライド skill](https://github.com/Nkzono99/hubops/blob/main/skills/hub-slides/SKILL.md) ·
+[開発・テスト](https://github.com/Nkzono99/hubops/blob/main/docs/development.md) ·
+[Apache-2.0](https://github.com/Nkzono99/hubops/blob/main/LICENSE)
