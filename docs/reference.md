@@ -201,6 +201,28 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
     採る（PLAN のどこに入れたか）・採らない（理由）を答え、LOG に「点検への対応」を書き、項目の末尾に「→ 済 T…」を足します。
     点検は合否ではなく、従うかは研究の agent が決めます。答える項目が無ければ研究の agent は起こしません。点検の時間も
     `agent_minutes_per_day` に数え、台帳に `review` を残します。`review_hours = 0` で止まります。
+    `review_readers` に複数の reader（下）を書くと、毎回その中から使えるものを 1 つランダムに選び、失敗したら次の reader に回します。
+    点検の file の先頭と台帳に、どの reader が点検したかが残ります。
+- **聞き役（`directions_hours`、既定 72）**: 研究の agent は charter の判定を満たす方向に進み、変わった観察を「限界」として書いて
+  先へ進みやすいので、「ここまでの結果を見て、この先どこへ進むと面白い成果になるか」を経緯を持たない読み手に聞きます
+  （`templates/auto_directions.md`）。前に聞いてから `directions_hours` 時間たち、`LOG.md` が変わっていれば、研究の agent の前に、
+  `directions_readers` のうち使える reader 全部に同じ問いを別々に聞き、答えを `research/directions/YYYY-MM-DD-TICK-READER.md` に
+  保存します（項目は `[D1]`…、最大 3）。研究の agent は同じ回の file を全部読み、各項目に採る・採らないを答え、採った方向を
+  PLAN の「面白くなりそうな線」に入れて Q5 以降の問いとして進めます（`templates/auto_research.md` の 3 節と 6 節）。
+  指示ではなく、従うかは研究の agent が決めます。どの reader も答えなければ `reader_retry_hours` の後にもう一度聞きます。
+  時間は `agent_minutes_per_day` に数え、台帳に `directions` を残します。`directions_hours = 0` で止まります。
+- **reader（読み取りだけの役のモデル）**: 研究モードの役は 3 つで、実験（解析・計画・投入）は `[auto] runner`、点検と聞き役は reader が
+  受け持ちます。reader は `auto/config.toml` の `[readers.NAME]` に書き、`review_readers`・`directions_readers` で名前を並べます
+  （省略すると runner そのものである reader `codex` だけ）。
+  - `kind = "codex"`: runner を `--sandbox read-only` で呼びます。`args` で別のモデルにできます。
+  - `kind = "claude"`: `claude -p` を Read・Grep・Glob だけ許して呼びます（`args = ["--model", "opus"]` など）。
+  - `kind = "agy"`: `agy -p`（Antigravity、Gemini）。読み取り専用にできないので、project の記録（最上位の文書、`research/`、`analysis/`、
+    `notes/`。3 MB を超える file、`.h5` などの出力、`logs/` を除く）の写しを tick の directory に作ってその中で動かし、終わったら消します。
+  - `command`（既定は `claude`、`agy`、runner）、`args`、`timeout_min`（既定は `[auto] reader_timeout_min`、45）を書けます。
+  - command が PATH に無い reader は飛ばします。失敗した reader（未契約や未ログイン、利用上限、時間切れ、答えが決めた形でない）は
+    `[auto] reader_retry_hours`（既定 6）の間飛ばし、その役は残りの reader で進めます（`auto/readers.json`、台帳に `reader`）。
+    `./hub auto readers` で reader ごとの呼び方・状態・使う役を見られ、`./hub auto readers --check [NAME...]` は各 reader に 1 語だけ
+    答えさせて、通れば飛ばす印を外します。`./hub auto status` には、飛ばしている reader があるときに `readers:` の行が出ます。
 - **投入（gate）**: `hub auto submit RUN... --kind research|smoke [--smoke RUN]`（継続は `--kind continue`）。次を確かめます。
   - 研究モードの project で、hub-auto が作った run であること。
   - 入力が `[research.NAME.fixed]` の値と一致し、基準 run（`base_run`）から変えた key が `[research.NAME.ranges]` の範囲の中にあること。

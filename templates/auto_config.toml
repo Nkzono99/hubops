@@ -14,7 +14,22 @@ pause_after_failures = 3     # agent の失敗した tick がこの回数続い�
 runner = ["codex", "exec"]
 runner_args = []             # 例: ["-m", "MODEL", "-c", "model_reasoning_effort=\"high\""]
 sandbox = "workspace-write"  # agent が書けるのは project と auto/ だけ
+reader_timeout_min = 45      # 読み取りだけの役（点検・聞き役）1 回の時間上限
+reader_retry_hours = 6       # 失敗した reader（未契約、利用上限、時間切れ、形式違い）をこの時間は飛ばす
 keep_tick_days = 30          # auto/ticks/ を残す日数
+
+# 読み取りだけの役（研究モードの点検と聞き役）に使うモデル。実験（解析・計画・投入）は上の runner が行う。
+# reader `codex`（runner そのもの）は書かなくても常にある。command が PATH に無い reader と、失敗した reader は飛ばす。
+# 状態は ./hub auto readers、確かめるのは ./hub auto readers --check。
+#   kind = "codex"   runner を --sandbox read-only で呼ぶ（args で別のモデルにできる）
+#   kind = "claude"  `claude -p` を Read・Grep・Glob だけ許して呼ぶ
+#   kind = "agy"     `agy -p`（Antigravity。読み取り専用にできないので、project の記録の写しの中で動かす）
+# [readers.claude]
+# kind = "claude"
+# args = ["--model", "opus"]
+# [readers.gemini]
+# kind = "agy"
+# args = ["--model", "gemini-4-neon-xhigh"]
 
 [budget]
 window_days = 7              # 直近この日数に投入した分を数える（終わった job は実績、他は cores × walltime）
@@ -70,6 +85,9 @@ grain = ["run.steps", "checkpoint.*", "output.*"]
 # early_check_min = 30          # 起動からこの分数たっても進捗が動かない run を agent に見せる
 # wake_min = 5                  # この分数ごとに queue を見て、auto の job が抜けていたらこの project だけ tick を回す（0 なら次の tick を待つ）
 # review_hours = 24             # この時間ごとに（LOG が変わっていれば）別の agent が読み取りだけで研究を点検し、研究の agent が答える（0 で止める）
+# review_readers = ["codex", "claude", "gemini"]      # 点検者。毎回この中から使えるものを 1 つランダムに選ぶ（省略は codex）
+# directions_hours = 72         # この時間ごとに（LOG が変わっていれば）聞き役に「どこへ進むと面白い成果になるか」を聞き、研究の agent が答える（0 で止める）
+# directions_readers = ["codex", "claude", "gemini"]  # 聞き役。使えるもの全部に同じ問いを別々に聞く（省略は codex）
 # free = ["memo", "memo.*"]     # 基準 run から自由に変えてよい key（終了時刻と checkpoint の key も自由）
 #
 # [research.NAME.fixed]          # 固定値。run の入力（flat な key）と照合し、違えば投入しない

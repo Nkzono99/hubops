@@ -40,6 +40,7 @@ import getpass
 import hashlib
 import json
 import os
+import random
 import re
 import shlex
 import shutil
@@ -83,7 +84,10 @@ DEFAULTS: dict = {
         "max_runs_per_project": 8, "max_auto_chain": 3, "give_up_after": 2,
         "pause_after_failures": 3, "runner": ["codex", "exec"], "runner_args": [],
         "sandbox": "workspace-write", "keep_tick_days": 30, "push_after_commit": False,
+        "reader_timeout_min": 45, "reader_retry_hours": 6,
     },
+    # [readers.NAME]: the models the read-only roles (review, directions) may use; see reader_table
+    "readers": {},
     "budget": {
         "window_days": 7, "total": 50000, "derived_total": 10000, "derived_per_run": 500,
         "continue_per_run": 12000, "continue_parent_factor": 1.0, "max_cores": 560,
@@ -153,6 +157,8 @@ research mode, experimental (a project with mode = "research" and a [research.NA
   research init NAME           make research/CHARTER.md (skeleton), PLAN.md, INBOX.md, weekly/ (never overwrites)
   research status NAME         the project's research budget and state
   tell NAME TEXT               add a dated line to NAME's research/INBOX.md; the next tick reads it
+  readers [--check [NAME...]]  the models of the read-only roles (review, directions) and which are left out;
+                               --check asks each for one word and lifts or sets the leave-out
 
 for the agent inside a tick (run in its project)
   submit RUN... --kind continue|derive|approved|branch|research|smoke --basis TEXT [--proposal N]
@@ -1065,6 +1071,151 @@ def spent_under(project: Path, by_id: dict[str, dict], asked: set[str], approval
     return spent
 
 
+# ---------------------------------------------------------------- readers
+# Research mode has three roles. The experiments (analysis, plans, submissions) are run by
+# ``[auto] runner``. The two read-only roles, the review (点検) and the directions (聞き役: where
+# the research could become interesting), may be given to other models, so that the research is
+# read by more than the model that runs it. ``[readers.NAME]`` in auto/config.toml names a model
+# and how to call it:
+#
+#   kind = "codex"   the runner's command line with --sandbox read-only (reads the project itself)
+#   kind = "claude"  ``claude -p`` with only the Read, Grep and Glob tools (reads the project itself)
+#   kind = "agy"     ``agy -p`` (Antigravity; no read-only switch), run in a copy of the project's
+#                    records under the tick's directory
+#
+# A reader ``codex`` (the runner itself) is always there. A reader whose command is missing, or
+# that failed (not signed in, a usage limit, a timeout, an answer not in the asked form) is left
+# out for ``reader_retry_hours`` and the role goes on with the others (auto/readers.json).
+
+READER_KINDS: dict[str, list[str]] = {"codex": [], "claude": ["claude"], "agy": ["agy"]}
+READER_KEYS = {"kind", "command", "args", "timeout_min"}
+READER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.]*")
+PICK = random.Random()
+# what a reader without a read-only mode gets to read (a copy; simulation output stays out)
+READER_COPY_DIRS = ("research", "analysis", "notes")
+READER_COPY_SKIP_DIRS = {"logs", "__pycache__", ".git", "node_modules"}
+READER_COPY_SKIP_SUFFIXES = {".h5", ".hdf5", ".nc", ".npy", ".npz", ".bin", ".pyc", ".pkl", ".out", ".err", ".mp4"}
+READER_COPY_FILE_MAX = 3 * 1024 * 1024
+READER_COPY_TOTAL_MAX = 400 * 1024 * 1024
+
+
+def reader_table(config: dict) -> dict[str, dict]:
+    """The readers by name: ``codex`` (the runner) and those of ``[readers.NAME]``."""
+    settings = config["auto"]
+    timeout = settings["reader_timeout_min"]
+    table = {"codex": {"kind": "codex", "command": list(settings["runner"]), "args": list(settings["runner_args"]),
+                       "timeout_min": timeout}}
+    problems = []
+    for name, spec in (config.get("readers") or {}).items():
+        if not isinstance(spec, dict):
+            problems.append(f"[readers.{name}] must be a table")
+            continue
+        if not READER_NAME.fullmatch(name):
+            problems.append(f"[readers.{name}]: a reader's name is letters, digits, _ and .")
+            continue
+        problems += [f"[readers.{name}]: unknown key {k}" for k in sorted(set(spec) - READER_KEYS)]
+        kind = spec.get("kind", name if name in READER_KINDS else "")
+        if kind not in READER_KINDS:
+            problems.append(f"[readers.{name}] kind = {kind!r}: write one of {', '.join(READER_KINDS)}")
+            continue
+        own = kind == "codex" and "command" not in spec  # the runner with other arguments, e.g. another model
+        command = spec.get("command", settings["runner"] if kind == "codex" else READER_KINDS[kind])
+        args = spec.get("args", settings["runner_args"] if own else [])
+        limit = spec.get("timeout_min", timeout)
+        if (not isinstance(command, list) or not command or not all(isinstance(c, str) for c in command)
+                or not isinstance(args, list) or not all(isinstance(a, str) for a in args)):
+            problems.append(f"[readers.{name}]: command and args are lists of strings")
+            continue
+        if not is_number(limit) or limit <= 0:
+            problems.append(f"[readers.{name}]: timeout_min must be a number > 0")
+            continue
+        table[name] = {"kind": kind, "command": list(command), "args": list(args), "timeout_min": limit}
+    if problems:
+        raise AutoError("auto/config.toml: " + "; ".join(problems))
+    return table
+
+
+def reader_blocks() -> dict:
+    data = read_json(AUTO / "readers.json", {})
+    return data if isinstance(data, dict) else {}
+
+
+def reader_block(config: dict, reader: str, why: str) -> None:
+    """Leave READER out for reader_retry_hours (it failed: no sign-in, a usage limit, a timeout, …)."""
+    with Locked("readers.lock"):
+        data = reader_blocks()
+        data[reader] = {"until": stamp(now() + timedelta(hours=float(config["auto"]["reader_retry_hours"]))),
+                        "why": " ".join(why.split())[:300], "at": stamp()}
+        write_json(AUTO / "readers.json", data)
+
+
+def reader_clear(reader: str) -> None:
+    with Locked("readers.lock"):
+        data = reader_blocks()
+        if data.pop(reader, None) is not None:
+            write_json(AUTO / "readers.json", data)
+
+
+def reader_unusable(spec: dict, block: dict | None, at: datetime | None = None) -> str:
+    """Why a reader is left out now, or "" when it can be asked."""
+    program = spec["command"][0]
+    if shutil.which(program) is None:
+        return f"{program} is not installed (not on PATH)"
+    until = parse_time((block or {}).get("until", ""))
+    if until and until > (at or now()):
+        return f"left out until {hm(block['until'])} ({block.get('why', '')})"
+    return ""
+
+
+def pick_readers(config: dict, names: list[str], shuffle: bool) -> tuple[list[str], list[str]]:
+    """The readers of NAMES that can be asked now (in a random order with SHUFFLE), and notes on the rest."""
+    table = reader_table(config)
+    blocks = reader_blocks()
+    usable, notes = [], []
+    for reader in dict.fromkeys(names or ["codex"]):
+        why = reader_unusable(table[reader], blocks.get(reader))
+        if why:
+            notes.append(f"reader {reader}: {why}")
+        else:
+            usable.append(reader)
+    if shuffle:
+        PICK.shuffle(usable)
+    return usable, notes
+
+
+def reader_copy(project: Path, dest: Path) -> int:
+    """Copy the project's records (top-level text, research/, analysis/, notes/) to DEST; returns the bytes."""
+    total = 0
+    dest.mkdir(parents=True, exist_ok=True)
+
+    def take(source: Path, target: Path) -> None:
+        nonlocal total
+        try:
+            size = source.stat().st_size
+        except OSError:
+            return
+        if (source.suffix.lower() in READER_COPY_SKIP_SUFFIXES or size > READER_COPY_FILE_MAX
+                or total + size > READER_COPY_TOTAL_MAX):
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copyfile(source, target)
+        except OSError:
+            return
+        total += size
+
+    for item in sorted(project.iterdir()):
+        if item.is_file() and item.suffix.lower() in (".md", ".toml", ".txt"):
+            take(item, dest / item.name)
+    for top in READER_COPY_DIRS:
+        for root, dirs, files in os.walk(project / top):
+            dirs[:] = sorted(d for d in dirs if d not in READER_COPY_SKIP_DIRS and not d.startswith("."))
+            for name in sorted(files):
+                source = Path(root) / name
+                take(source, dest / source.relative_to(project))
+    return total
+
+
 # ---------------------------------------------------------------- research mode
 #
 # A project with ``mode = "research"`` in ``[projects.NAME]`` is one where auto's agent leads the
@@ -1085,11 +1236,12 @@ RESEARCH_DEFAULTS: dict = {
     "autonomy": 0.3, "week_core_h": 0, "term_core_h": 0, "per_run_core_h": 0, "per_tick_core_h": 0,
     "smoke_core_h": 20, "max_cores": 0, "plan_min_hours": 6, "weekly": "Mon 09:00",
     "agent_minutes_per_day": 240, "early_check_min": 30, "wake_min": 0, "review_hours": 24,
+    "review_readers": [], "directions_hours": 72, "directions_readers": [],
     "free": ["memo", "memo.*"], "fixed": {}, "ranges": {},
 }
 RESEARCH_NUMBERS = ("autonomy", "week_core_h", "term_core_h", "per_run_core_h", "per_tick_core_h", "smoke_core_h",
                     "max_cores", "plan_min_hours", "agent_minutes_per_day", "early_check_min", "wake_min",
-                    "review_hours")
+                    "review_hours", "directions_hours")
 SMOKE_PASS = re.compile(r"^\s*(?:\[[^\]]*\]\s*)?smoke\s*合格\s*[:：]")
 MISSING = object()
 
@@ -1169,6 +1321,17 @@ def research_settings(config: dict, name: str) -> dict | None:
         problems.append("partitions must be a list of partition names")
     if not isinstance(rs["free"], list) or not all(isinstance(p, str) for p in rs["free"]):
         problems.append("free must be a list of key patterns")
+    try:
+        known = reader_table(config)
+    except AutoError as exc:
+        known = None
+        problems.append(str(exc))
+    for key in ("review_readers", "directions_readers"):
+        if not isinstance(rs[key], list) or not all(isinstance(r, str) for r in rs[key]):
+            problems.append(f"{key} must be a list of reader names")
+        elif known is not None:
+            problems += [f"{key}: no reader {r!r} (the readers are {', '.join(known)}; add [readers.{r}])"
+                         for r in rs[key] if r not in known]
     if not isinstance(rs["base_run"], str) or not isinstance(rs["charter"], str) or not rs["charter"]:
         problems.append("base_run and charter are strings")
     start, end = parse_day(rs["start"]), parse_day(rs["end"])
@@ -1520,7 +1683,8 @@ def inbox_open(path: Path) -> list[str]:
     return [line for line in lines if line.startswith("- ") and not INBOX_DONE.search(line)]
 
 
-REVIEW_ITEM = re.compile(r"^- \[[RI]\d+\]")
+REVIEW_ITEM = re.compile(r"^- \[[RID]\d+\]")
+DIRECTIONS_NAME = re.compile(r"(\d{4}-\d\d-\d\d-T\d{8}-\d{6})-(.+)\.md")
 
 
 def latest_review(project: Path) -> Path | None:
@@ -1529,8 +1693,33 @@ def latest_review(project: Path) -> Path | None:
     return found[-1] if found else None
 
 
+def latest_directions(project: Path) -> list[Path]:
+    """The files of the newest round under research/directions/ (YYYY-MM-DD-TICK-READER.md, one per reader)."""
+    found = sorted(p for p in (project / "research" / "directions").glob("*.md") if DIRECTIONS_NAME.fullmatch(p.name))
+    if not found:
+        return []
+    head = DIRECTIONS_NAME.fullmatch(found[-1].name).group(1)
+    return [p for p in found if p.name.startswith(head + "-")]
+
+
+def advice_files(project: Path) -> list[Path]:
+    """What the research agent may still owe answers to: the newest review and the newest round of directions."""
+    review = latest_review(project)
+    return ([review] if review else []) + latest_directions(project)
+
+
+def asked_shas(state: dict, project: Path) -> dict:
+    """The advice files the research agent was already asked to answer, by path, with their hash then."""
+    asked = state.get("asked")
+    if isinstance(asked, dict):
+        return asked
+    review = latest_review(project)  # a state written before the directions: only the review's hash
+    return {str(review.relative_to(project)): state.get("review_sha", "")} if review else {}
+
+
 def review_open(path: Path | None) -> list[str]:
-    """Items of a review (``- [R1] …``, ``- [I1] …``) the research agent has not answered 「→ 済 T…」 yet."""
+    """Items of a review or of directions (``- [R1] …``, ``- [I1] …``, ``- [D1] …``) the research agent has
+    not answered 「→ 済 T…」 yet."""
     if path is None:
         return []
     try:
@@ -1609,10 +1798,20 @@ def research_triggers(config: dict, rs: dict, name: str, project: Path, runs: li
         triggers.append({"kind": "review", "why": "LOG.md changed since the last review"
                          + (f" ({hm(state.get('review_at'))})" if last_review else "")
                          + "; a separate agent reads the research first"})
-    review = latest_review(project)
-    pending = review_open(review)
-    if pending and file_sha(review) != state.get("review_sha", ""):
-        triggers.append(answer_trigger(project, review, pending))
+    last_asked = parse_time(state.get("directions_at", ""))
+    tried = parse_time(state.get("directions_tried_at", ""))  # a round in which no reader answered
+    if (in_term and float(rs["directions_hours"]) > 0
+            and file_sha(project / "LOG.md") != state.get("directions_log_sha", "")
+            and (last_asked is None or at - last_asked >= timedelta(hours=float(rs["directions_hours"])))
+            and (tried is None or at - tried >= timedelta(hours=float(config["auto"]["reader_retry_hours"])))):
+        triggers.append({"kind": "directions", "why": "LOG.md changed since the directions were last asked for"
+                         + (f" ({hm(state.get('directions_at'))})" if last_asked else "")
+                         + "; readers with no history say where the research could become interesting"})
+    asked = asked_shas(state, project)
+    for advice in advice_files(project):
+        pending = review_open(advice)
+        if pending and file_sha(advice) != asked.get(str(advice.relative_to(project)), ""):
+            triggers.append(answer_trigger(project, advice, pending))
     if in_term and not held(name, submits=True):
         spent = research_usage(config, rs, events)
         left = autonomous_left(rs, spent)
@@ -1656,6 +1855,7 @@ def after_research_agent(name: str, project: Path, work: dict, minutes: float, a
     state["inbox_sha"] = file_sha(project / "research" / "INBOX.md")
     review = latest_review(project)
     state["review_sha"] = file_sha(review) if review else ""
+    state["asked"] = {str(p.relative_to(project)): file_sha(p) for p in advice_files(project)}
     day = at.date().isoformat()
     spent = {d: m for d, m in (state.get("minutes") or {}).items() if d >= (at.date() - timedelta(days=14)).isoformat()}
     spent[day] = round(float(spent.get(day, 0) or 0) + minutes, 1)
@@ -1742,6 +1942,7 @@ def research_line(config: dict, name: str) -> str:
     phase = ("before the term" if at < rs["start_at"] else "term ended" if at >= rs["end_at"] else
              f"day {(at - rs['start_at']).days + 1} of {(rs['end_at'] - rs['start_at']).days}")
     weekly = sorted((member(name) / "research" / "weekly").glob("*.md")) if name in members() else []
+    unanswered = sum(len(review_open(p)) for p in advice_files(member(name))) if name in members() else 0
     return (f"research: {name} ({phase}, autonomy {share:g}): autonomous week {spent['week_auto']:,.0f}/"
             f"{share * rs['week_core_h']:,.0f}, term {spent['term_auto']:,.0f}/{share * rs['term_core_h']:,.0f}; "
             f"all week {spent['week_all']:,.0f}/{rs['week_core_h']:,.0f}, term {spent['term_all']:,.0f}/"
@@ -1749,8 +1950,8 @@ def research_line(config: dict, name: str) -> str:
             + (f"/{rs['max_cores']:g}" if rs["max_cores"] else "")
             + f"; last plan {hm(state.get('plan_at'))}, weekly {hm(state.get('weekly_at'))}"
             + (f", review {hm(state.get('review_at'))}" if state.get("review_at") else "")
-            + (f" ({len(review_open(latest_review(member(name))))} items unanswered)"
-               if name in members() and review_open(latest_review(member(name))) else "")
+            + (f", directions {hm(state.get('directions_at'))}" if state.get("directions_at") else "")
+            + (f" ({unanswered} items unanswered)" if unanswered else "")
             + (f"; latest report {weekly[-1].name}" if weekly else "")
             + ("" if rs["base_run"] else "; base_run not set (smoke only)"))
 
@@ -2406,7 +2607,7 @@ TRIGGER_WORDS = {
     "plan": "plan（次の実験を計画して投入する。3 節）",
     "weekly": "weekly（週の振り返り。7 節）",
     "inbox": "inbox（人の書き込み。5 節）",
-    "answer": "answer（別の agent の点検に答える。6 節）",
+    "answer": "answer（別の agent の点検・見どころに答える。6 節）",
     "final": "final（期間が終わった。8 節の最終報告だけを書く）",
 }
 
@@ -2422,7 +2623,8 @@ def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
         if trigger["kind"] == "inbox":
             lines += [f"  - {line[2:]}" for line in trigger.get("lines", [])]
         if trigger["kind"] == "answer":
-            lines.append(f"  - 点検の file: `{trigger['path']}`。答えていない項目の書き出し:")
+            what = "見どころ" if "/directions/" in trigger["path"] else "点検"
+            lines.append(f"  - {what}の file: `{trigger['path']}`。答えていない項目の書き出し:")
             lines += [f"    - {line[2:][:160]}" for line in trigger.get("lines", [])]
     fixed = "\n".join(f"  - `{k}` = {v!r}" for k, v in rs["fixed"].items()) or "  - なし"
     open_ = "*" in rs["free"]
@@ -2443,10 +2645,18 @@ def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
     }
 
 
-REVIEW_HEAD = """# 点検 {tick}（{at:%Y-%m-%d %H:%M}）
+REVIEW_HEAD = """# 点検 {tick}（{at:%Y-%m-%d %H:%M}、{reader}）
 
-hub auto が研究の agent とは別に起こした点検者（読み取りだけ、前の経緯を持たない）が、charter・PLAN・LOG・run の一覧を
+hub auto が研究の agent とは別に起こした点検者（{reader}。読み取りだけ、前の経緯を持たない）が、charter・PLAN・LOG・run の一覧を
 外から読んで挙げた点。合否ではない。研究の agent は各項目の末尾に「→ 済 T…（採る: … / 採らない: …）」を足して答える。
+
+"""
+
+DIRECTIONS_HEAD = """# 見どころ {tick}（{at:%Y-%m-%d %H:%M}、{reader}）
+
+hub auto が研究の agent とは別に起こした聞き役（{reader}。読み取りだけ、前の経緯を持たない）が、ここまでの結果を外から読み、
+この先どこへ進むと面白い成果になるかを挙げたもの。指示ではない。研究の agent は各項目の末尾に
+「→ 済 T…（採る: … / 採らない: …）」を足して答える。同じ回のほかの聞き役の file は同じ directory にある。
 
 """
 
@@ -2488,10 +2698,28 @@ def review_prompt(config: dict, rs: dict, name: str, project: Path, tick: str, s
     return Template((TEMPLATES / "auto_review.md").read_text(encoding="utf-8")).safe_substitute(mapping)
 
 
+def add_reader_minutes(name: str, at: datetime, minutes: float, **changes) -> None:
+    state = research_state(name)
+    state.update(changes)
+    day = at.date().isoformat()
+    spent = dict(state.get("minutes") or {})
+    spent[day] = round(float(spent.get(day, 0) or 0) + float(minutes or 0), 1)
+    state["minutes"] = spent
+    save_research_state(name, state)
+
+
+def replace_answers(research: dict, project: Path, folder: str, kind: str, files: list[Path]) -> None:
+    """Drop the KIND trigger and the answer triggers of research/FOLDER/, then ask for answers to FILES."""
+    kept = [t for t in research["triggers"]
+            if t["kind"] != kind and not (t["kind"] == "answer" and f"/{folder}/" in f"/{t.get('path', '')}")]
+    research["triggers"] = kept + [answer_trigger(project, path, review_open(path)) for path in files if review_open(path)]
+
+
 def run_review(config: dict, work: dict, tick: str, tick_dir: Path, should_stop, beat, say) -> dict:
     """A separate agent with no history and a read-only sandbox reads the research before the research agent does.
 
-    Its last message becomes research/reviews/DATE-TICK.md; the items it lists ([R1] …, [I1] …) go to the
+    One reader of ``review_readers`` is taken at random (the next one when it fails). Its last
+    message becomes research/reviews/DATE-TICK.md; the items it lists ([R1] …, [I1] …) go to the
     research agent of the same tick as an ``answer`` trigger. The review is advice, never a gate.
     """
     name, project = work["project"], Path(work["dir"])
@@ -2502,36 +2730,107 @@ def run_review(config: dict, work: dict, tick: str, tick_dir: Path, should_stop,
     log = project / "LOG.md"
     log_sha, log_lines = file_sha(log), len(log.read_text(encoding="utf-8", errors="replace").splitlines()) \
         if log.is_file() else 0
-    say(f"review in {name}")
-    beat(state="agent", project=name, tick=tick)
-    result = run_agent(config, name, project, tick, tick_dir, prompt, should_stop, beat,
-                       label=f"{name}.review", sandbox="read-only")
+    readers, notes = pick_readers(config, rs["review_readers"], shuffle=True)
+    for note in notes:
+        say(f"review in {name}: {note}")
+    result = {"exit": 1, "reason": "", "minutes": 0.0, "last": "", "reader": "", "stopped": False,
+              "failed": "no reader can be asked now"}
+    minutes = 0.0
+    for reader in readers:
+        result = ask_reader(config, reader, "review", "## 1.", name, project, tick, tick_dir, prompt,
+                            should_stop, beat, say)
+        minutes += float(result["minutes"] or 0)
+        if result["stopped"] or not result["failed"]:
+            break
     at = now()
     text = result["last"].strip()
     items = [line for line in text.splitlines() if REVIEW_ITEM.match(line)]
     path = ""
-    if result["exit"] == 0 and not result["reason"] and "## 1." in text:
+    if not result["stopped"] and not result["failed"]:
         out = project / "research" / "reviews" / f"{at:%Y-%m-%d}-{tick}.md"
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(REVIEW_HEAD.format(tick=tick, at=at) + text + "\n", encoding="utf-8")
+        out.write_text(REVIEW_HEAD.format(tick=tick, at=at, reader=result["reader"]) + text + "\n", encoding="utf-8")
         path = str(out.relative_to(project))
-    state = research_state(name)
-    state.update(review_at=stamp(at), review_log_sha=log_sha, review_log_lines=log_lines)
-    day = at.date().isoformat()
-    spent = dict(state.get("minutes") or {})
-    spent[day] = round(float(spent.get(day, 0) or 0) + float(result["minutes"] or 0), 1)
-    state["minutes"] = spent
-    save_research_state(name, state)
-    ledger_add(event="review", tick=tick, project=name, exit=result["exit"], reason=result["reason"],
-               minutes=result["minutes"], items=len(items), path=path)
-    say(f"review in {name} ended: exit {result['exit']} {result['reason']} ({result['minutes']} min, {len(items)} items)")
-    research = work["research"]
-    answer = [t for t in research["triggers"] if t["kind"] == "answer"]
+    add_reader_minutes(name, at, minutes, review_at=stamp(at), review_log_sha=log_sha, review_log_lines=log_lines)
+    ledger_add(event="review", tick=tick, project=name, exit=result["exit"],
+               reason=result["reason"] or result["failed"], minutes=round(minutes, 1), items=len(items), path=path,
+               reader=result["reader"])
+    say(f"review in {name} ended: exit {result['exit']} {result['reason'] or result['failed']} "
+        f"({minutes:g} min, {len(items)} items)")
     if path:
-        pending = review_open(project / path)
-        answer = [answer_trigger(project, project / path, pending)] if pending else []
-    research["triggers"] = [t for t in research["triggers"] if t["kind"] not in ("review", "answer")] + answer
-    return {**result, "path": path, "items": len(items)}
+        replace_answers(work["research"], project, "reviews", "review", [project / path])
+    else:
+        work["research"]["triggers"] = [t for t in work["research"]["triggers"] if t["kind"] != "review"]
+    return {**result, "minutes": round(minutes, 1), "path": path, "items": len(items)}
+
+
+def directions_prompt(config: dict, rs: dict, name: str, project: Path, tick: str, state: dict) -> str:
+    weekly = sorted((project / "research" / "weekly").glob("*.md"))
+    last = latest_directions(project)
+    try:
+        runs = list_runs(project)
+    except AutoError:
+        runs = []
+    mapping = {
+        "project": name, "project_dir": str(project), "tick": tick, "today": now().strftime("%Y-%m-%d"),
+        "charter": rs["charter"],
+        "weekly_latest": f"`{weekly[-1].relative_to(project)}`" if weekly else "（まだ無い）",
+        "last_directions": ("、".join(f"`{p.relative_to(project)}`" for p in last)
+                            + f"（{hm(state.get('directions_at'))}）" if last else "（初回なので無い）"),
+        "research_budget": research_budget_text(config, rs), "runs_table": review_runs_table(project, runs, rs["base_run"]),
+    }
+    return Template((TEMPLATES / "auto_directions.md").read_text(encoding="utf-8")).safe_substitute(mapping)
+
+
+def run_directions(config: dict, work: dict, tick: str, tick_dir: Path, should_stop, beat, say) -> dict:
+    """Readers with no history say where the research could become interesting (聞き役), before the research agent.
+
+    Every reader of ``directions_readers`` that can be asked is asked the same open question, one
+    after the other. Each answer becomes research/directions/DATE-TICK-READER.md; its items
+    ([D1] …) go to the research agent of the same tick as ``answer`` triggers. Directions are
+    suggestions: the research agent takes them into PLAN.md or says why not.
+    """
+    name, project = work["project"], Path(work["dir"])
+    rs = research_settings(config, name)
+    prompt = directions_prompt(config, rs, name, project, tick, research_state(name))
+    (tick_dir / f"{name}.directions.prompt.md").write_text(prompt, encoding="utf-8")
+    log_sha = file_sha(project / "LOG.md")
+    readers, notes = pick_readers(config, rs["directions_readers"], shuffle=False)
+    for note in notes:
+        say(f"directions in {name}: {note}")
+    files: list[Path] = []
+    minutes, reason = 0.0, ""
+    for reader in readers:
+        result = ask_reader(config, reader, "directions", "## 見どころ", name, project, tick, tick_dir, prompt,
+                            should_stop, beat, say)
+        minutes += float(result["minutes"] or 0)
+        if result["stopped"]:
+            reason = result["reason"]
+            break
+        if result["failed"]:
+            continue
+        at = now()
+        text = result["last"].strip()
+        out = project / "research" / "directions" / f"{at:%Y-%m-%d}-{tick}-{reader}.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(DIRECTIONS_HEAD.format(tick=tick, at=at, reader=reader) + text + "\n", encoding="utf-8")
+        files.append(out)
+        ledger_add(event="directions", tick=tick, project=name, reader=reader, minutes=result["minutes"],
+                   items=sum(1 for line in text.splitlines() if REVIEW_ITEM.match(line)),
+                   path=str(out.relative_to(project)))
+    at = now()
+    if files:
+        add_reader_minutes(name, at, minutes, directions_at=stamp(at), directions_log_sha=log_sha,
+                           directions_tried_at="")
+        replace_answers(work["research"], project, "directions", "directions", files)
+    else:
+        if not reason:
+            ledger_add(event="directions", tick=tick, project=name, reader="", minutes=round(minutes, 1), items=0,
+                       path="", reason="no reader answered")
+        add_reader_minutes(name, at, minutes, directions_tried_at=stamp(at))
+        work["research"]["triggers"] = [t for t in work["research"]["triggers"] if t["kind"] != "directions"]
+    say(f"directions in {name} ended: {len(files)} of {len(readers)} readers answered ({minutes:g} min)")
+    return {"reason": reason, "minutes": round(minutes, 1), "paths": [str(f.relative_to(project)) for f in files]}
 
 
 def stop_group(proc: subprocess.Popen) -> None:
@@ -2548,34 +2847,23 @@ def stop_group(proc: subprocess.Popen) -> None:
             continue
 
 
-def run_agent(config: dict, name: str, project: Path, tick: str, tick_dir: Path, prompt: str,
-              should_stop, beat, extra_env: dict | None = None, label: str = "", sandbox: str = "") -> dict:
-    settings = config["auto"]
-    label = label or name
-    last = tick_dir / f"{label}.last.md"
-    command = [
-        *settings["runner"], "--skip-git-repo-check", "--cd", str(project), "--sandbox", sandbox or settings["sandbox"],
-        "--add-dir", str(AUTO), "--output-last-message", str(last), "--json", *settings["runner_args"], "-",
-    ]
-    env = {
-        **os.environ, "PATH": f"{write_shims()}{os.pathsep}{os.environ.get('PATH', '')}",
-        "HUB_AUTO_TICK": tick, "HUB_AUTO_PROJECT": name, "RUNOPS_HUB_DIR": str(HUB), **(extra_env or {}),
-    }
+def run_process(command: list[str], cwd: Path, stdin: str, out: Path, err: Path, timeout_min: float,
+                name: str, tick: str, should_stop, beat, env: dict | None = None) -> dict:
+    """Run one agent's command line to its end, a stop request or the time limit; stdout and stderr go to files."""
     start = time.monotonic()
     reason = ""
-    with open(tick_dir / f"{label}.events.jsonl", "w", encoding="utf-8") as out, \
-            open(tick_dir / f"{label}.stderr.txt", "w", encoding="utf-8") as err:
+    with open(out, "w", encoding="utf-8") as stdout, open(err, "w", encoding="utf-8") as stderr:
         try:
-            proc = subprocess.Popen(command, cwd=project, stdin=subprocess.PIPE, stdout=out, stderr=err,
+            proc = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,
                                     text=True, env=env, start_new_session=True)
         except OSError as exc:
-            return {"exit": 127, "reason": f"could not start {command[0]}: {exc}", "minutes": 0.0, "last": ""}
+            return {"exit": 127, "reason": "", "minutes": 0.0, "error": f"could not start {command[0]}: {exc}"}
         try:
-            proc.stdin.write(prompt)
+            proc.stdin.write(stdin)
             proc.stdin.close()
         except (BrokenPipeError, OSError):
             pass
-        deadline = start + float(settings["agent_timeout_min"]) * 60
+        deadline = start + float(timeout_min) * 60
         try:
             while proc.poll() is None:
                 reason = should_stop() or ("timeout" if time.monotonic() > deadline else "")
@@ -2591,8 +2879,128 @@ def run_agent(config: dict, name: str, project: Path, tick: str, tick_dir: Path,
             stop_group(proc)
             raise
         code = proc.wait()
+    return {"exit": code, "reason": reason, "minutes": round((time.monotonic() - start) / 60, 1), "error": ""}
+
+
+def run_agent(config: dict, name: str, project: Path, tick: str, tick_dir: Path, prompt: str,
+              should_stop, beat, extra_env: dict | None = None, label: str = "", sandbox: str = "",
+              runner: list[str] | None = None, runner_args: list[str] | None = None,
+              timeout_min: float | None = None) -> dict:
+    settings = config["auto"]
+    label = label or name
+    last = tick_dir / f"{label}.last.md"
+    command = [
+        *(runner or settings["runner"]), "--skip-git-repo-check", "--cd", str(project),
+        "--sandbox", sandbox or settings["sandbox"], "--add-dir", str(AUTO), "--output-last-message", str(last),
+        "--json", *(settings["runner_args"] if runner_args is None else runner_args), "-",
+    ]
+    env = {
+        **os.environ, "PATH": f"{write_shims()}{os.pathsep}{os.environ.get('PATH', '')}",
+        "HUB_AUTO_TICK": tick, "HUB_AUTO_PROJECT": name, "RUNOPS_HUB_DIR": str(HUB), **(extra_env or {}),
+    }
+    result = run_process(command, project, prompt, tick_dir / f"{label}.events.jsonl", tick_dir / f"{label}.stderr.txt",
+                         timeout_min or settings["agent_timeout_min"], name, tick, should_stop, beat, env)
+    if result["exit"] == 127 and result["error"]:
+        return {"exit": 127, "reason": result["error"], "minutes": 0.0, "last": ""}
     message = last.read_text(encoding="utf-8", errors="replace") if last.is_file() else ""
-    return {"exit": code, "reason": reason, "minutes": round((time.monotonic() - start) / 60, 1), "last": message}
+    return {"exit": result["exit"], "reason": result["reason"], "minutes": result["minutes"], "last": message}
+
+
+def reader_answer(kind: str, raw: str) -> tuple[str, str]:
+    """The answer in a reader's JSON output (claude: ``result``, agy: ``response``) and, if it reports one, its error."""
+    data = None
+    for text in (raw.strip(), (raw.strip().splitlines() or [""])[-1]):
+        try:
+            data = json.loads(text)
+            break
+        except ValueError:
+            continue
+    if not isinstance(data, dict):
+        return raw.strip(), ""
+    if kind == "claude":
+        text = str(data.get("result") or "")
+        return text, (text or "the reader reports an error") if data.get("is_error") else ""
+    text = str(data.get("response") or "")
+    status = str(data.get("status") or "SUCCESS")
+    return text, "" if status == "SUCCESS" else f"status {status}: {text or data.get('error', '')}"
+
+
+def run_reader(config: dict, reader: str, spec: dict, name: str, project: Path, tick: str, tick_dir: Path,
+               prompt: str, should_stop, beat, label: str) -> dict:
+    """Ask one reader, read-only. Returns exit, reason (a stop request or "timeout"), minutes, last, error."""
+    kind = spec["kind"]
+    err = tick_dir / f"{label}.stderr.txt"
+    if kind == "codex":
+        result = run_agent(config, name, project, tick, tick_dir, prompt, should_stop, beat, label=label,
+                           sandbox="read-only", runner=spec["command"], runner_args=spec["args"],
+                           timeout_min=spec["timeout_min"])
+        if result["exit"] == 127 and result["reason"].startswith("could not start"):
+            result.update(error=result["reason"], reason="")
+        result.setdefault("error", "")
+    else:
+        out = tick_dir / f"{label}.events.jsonl"
+        copy = None
+        if kind == "claude":  # only the reading tools are allowed; anything else is refused in print mode
+            command = [*spec["command"], "-p", *spec["args"], "--output-format", "json",
+                       "--allowedTools", "Read,Grep,Glob"]
+            cwd, stdin = project, prompt
+        else:  # agy has no read-only mode: it works in a copy of the records
+            copy = tick_dir / f"{label}.copy"
+            shutil.rmtree(copy, ignore_errors=True)
+            reader_copy(project, copy)
+            command = [*spec["command"], "-p", prompt.replace(str(project), str(copy)), *spec["args"],
+                       "--disable-slash-commands", "--output-format", "json"]
+            cwd, stdin = copy, ""
+        env = {**os.environ, "HUB_AUTO_TICK": tick, "HUB_AUTO_PROJECT": name, "RUNOPS_HUB_DIR": str(HUB)}
+        try:
+            result = run_process(command, cwd, stdin, out, err, spec["timeout_min"], name, tick, should_stop, beat, env)
+            raw = out.read_text(encoding="utf-8", errors="replace") if out.is_file() else ""
+            text, bad = reader_answer(kind, raw)
+            if copy is not None:
+                text = text.replace(f"file://{copy}/", f"file://{project}/").replace(str(copy), str(project))
+        finally:
+            if copy is not None:
+                shutil.rmtree(copy, ignore_errors=True)
+        (tick_dir / f"{label}.last.md").write_text(text, encoding="utf-8")
+        result = {"exit": result["exit"] or (1 if bad else 0), "reason": result["reason"], "minutes": result["minutes"],
+                  "last": text, "error": result["error"] or bad}
+    if result["exit"] != 0 and not result["error"]:
+        try:
+            result["error"] = err.read_text(encoding="utf-8", errors="replace").strip()[-300:]
+        except OSError:
+            pass
+    result["reader"] = reader
+    return result
+
+
+def ask_reader(config: dict, reader: str, role: str, marker: str, name: str, project: Path, tick: str,
+               tick_dir: Path, prompt: str, should_stop, beat, say) -> dict:
+    """Ask READER in ROLE and judge the answer: ``stopped`` (a stop request) or ``failed`` (why it is no answer).
+
+    A reader that failed is left out for reader_retry_hours, so a model without a subscription or
+    over its limit costs one try, not one per tick.
+    """
+    spec = reader_table(config)[reader]
+    say(f"{role} in {name} by {reader}")
+    beat(state="agent", project=name, tick=tick)
+    result = run_reader(config, reader, spec, name, project, tick, tick_dir, prompt, should_stop, beat,
+                        label=f"{name}.{role}.{reader}")
+    stopped = result["reason"] not in ("", "timeout")
+    failed = ""
+    if not stopped:
+        if result["reason"] == "timeout":
+            failed = f"no answer in {spec['timeout_min']:g} min"
+        elif result["exit"] != 0:
+            failed = f"exit {result['exit']}: {' '.join(result['error'].split())[-200:]}".rstrip(": ")
+        elif marker not in result["last"]:
+            failed = "the answer is not in the asked form"
+    if failed:
+        reader_block(config, reader, failed)
+        ledger_add(event="reader", tick=tick, project=name, reader=reader, role=role, why=failed,
+                   minutes=result["minutes"])
+        say(f"{role} in {name}: reader {reader} left out: {failed}")
+    result.update(stopped=stopped, failed=failed)
+    return result
 
 
 def describe_event(event: dict) -> str:
@@ -2608,9 +3016,17 @@ def describe_event(event: dict) -> str:
     if kind in ("submit-failed", "submit-unknown"):
         return f"{kind} {event.get('run')}: {event.get('error', '')}"
     if kind == "review":
+        by = f" by {event['reader']}" if event.get("reader") else ""
         if event.get("path"):
-            return f"review {event['path']} ({event.get('items', 0)} items, {event.get('minutes', 0):g} min)"
-        return f"review failed: exit {event.get('exit')} {event.get('reason', '')} ({event.get('minutes', 0):g} min)"
+            return f"review{by} {event['path']} ({event.get('items', 0)} items, {event.get('minutes', 0):g} min)"
+        return f"review failed{by}: exit {event.get('exit')} {event.get('reason', '')} ({event.get('minutes', 0):g} min)"
+    if kind == "directions":
+        if event.get("path"):
+            return (f"directions by {event.get('reader')} {event['path']} ({event.get('items', 0)} items, "
+                    f"{event.get('minutes', 0):g} min)")
+        return f"directions: {event.get('reason', 'no reader answered')} ({event.get('minutes', 0):g} min)"
+    if kind == "reader":
+        return f"reader {event.get('reader')} left out ({event.get('role')}): {event.get('why', '')}"
     if kind == "propose":
         return f"proposal #{event.get('proposal')}: {event.get('title', '')}"
     if kind == "defer":
@@ -2884,8 +3300,13 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
                     if guarded else {}
             if agents and any(t["kind"] == "review" for t in (work.get("research") or {}).get("triggers", [])):
                 reviewed = run_review(config, work, tick, tick_dir, should_stop, beat, say)
-                if reviewed["reason"] and reviewed["reason"] != "timeout":
+                if reviewed["stopped"]:
                     stop_reason = reviewed["reason"]
+                    break
+            if agents and any(t["kind"] == "directions" for t in (work.get("research") or {}).get("triggers", [])):
+                asked = run_directions(config, work, tick, tick_dir, should_stop, beat, say)
+                if asked["reason"]:
+                    stop_reason = asked["reason"]
                     break
             prompt = build_prompt(config, work, tick)
             (tick_dir / f"{name}.prompt.md").write_text(prompt, encoding="utf-8")
@@ -2902,8 +3323,9 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
                                **({"research": why} if why else {}))
                     if work.get("research") is not None:
                         after_research_agent(name, path, dict(work, tick=tick), float(result["minutes"] or 0), started)
-                else:  # only a review was due and it left nothing to answer
-                    result.update(exit=0, reason="", minutes=0, last="- 点検: 答える項目なし（研究の agent は起こさない）")
+                else:  # only a review or the directions were due and they left nothing to answer
+                    result.update(exit=0, reason="", minutes=0,
+                                  last="- 点検・見どころ: 答える項目なし（研究の agent は起こさない）")
                 result["protected"] = restore_changed(saved, tick_dir, name)
                 if result["protected"]:
                     reason = f"an agent changed a protected file in {name} ({tick}); see ./hub auto report"
@@ -3201,6 +3623,8 @@ def cmd_status(_args) -> int:
         line = research_line(config, name)
         if line:
             print(line)
+    for line in reader_lines(config, brief=True):
+        print(line)
     spent = usage(config)
     budget = config["budget"]
     print(f"budget, last {budget['window_days']:g} days (core-h): total {spent['total']:,.0f}/{budget['total']:,}, "
@@ -3912,6 +4336,10 @@ hub auto の研究モードの agent が毎回書き直す（200 行以内）。
 
 ## 今の仮説
 
+## 点検
+
+## 面白くなりそうな線
+
 ## 次の実験
 
 ## 今週の配分
@@ -3988,9 +4416,76 @@ def cmd_research(args) -> int:
     print(line or f"{args.name} is not in research mode")
     state = research_state(args.name)
     if state:
-        print("  state: " + ", ".join(f"{k} {hm(state[k])}" for k in ("plan_at", "weekly_at", "review_at", "final_at")
+        print("  state: " + ", ".join(f"{k} {hm(state[k])}" for k in ("plan_at", "weekly_at", "review_at",
+                                                                     "directions_at", "final_at")
                                       if state.get(k))
               + f"; agent minutes today {float((state.get('minutes') or {}).get(now().date().isoformat(), 0)):g}")
+    return 0
+
+
+def reader_roles(config: dict) -> dict[str, list[str]]:
+    """Which research roles name each reader: ``{"claude": ["small_body: review", …]}``."""
+    roles: dict[str, list[str]] = defaultdict(list)
+    for name in sorted(config["projects"]):
+        rs, _ = research_or_note(config, name)
+        if rs is None:
+            continue
+        for key, role, on in (("review_readers", "review", rs["review_hours"]),
+                              ("directions_readers", "directions", rs["directions_hours"])):
+            for reader in dict.fromkeys(rs[key] or ["codex"]) if on else []:
+                roles[reader].append(f"{name} {role}")
+    return roles
+
+
+def reader_lines(config: dict, brief: bool = False) -> list[str]:
+    """The readers for ./hub auto readers; with BRIEF one line for ./hub auto status (nothing without research)."""
+    try:
+        table = reader_table(config)
+    except AutoError as exc:
+        return [f"readers: !! {exc}"]
+    roles = reader_roles(config)
+    blocks = reader_blocks()
+    if brief:
+        named = [r for r in table if roles.get(r)]
+        if not named or (named == ["codex"] and not reader_unusable(table["codex"], blocks.get("codex"))):
+            return []
+        return ["readers: " + ", ".join(
+            f"{r} ({reader_unusable(table[r], blocks.get(r)) or 'ok'})" for r in named)]
+    lines = []
+    for reader, spec in table.items():
+        state = reader_unusable(spec, blocks.get(reader)) or "ok"
+        lines.append(f"{reader} [{spec['kind']}] {' '.join(spec['command'] + spec['args'])}: {state}"
+                     f"; used by: {', '.join(roles.get(reader, [])) or 'no role'}")
+    return lines
+
+
+def cmd_readers(args) -> int:
+    config = load_config()
+    table = reader_table(config)
+    unknown = [n for n in args.names if n not in table]
+    if unknown:
+        raise AutoError(f"no reader {', '.join(unknown)} (the readers are {', '.join(table)})")
+    if args.check:
+        import tempfile
+        for reader in args.names or list(table):
+            spec = table[reader]
+            if shutil.which(spec["command"][0]) is None:
+                continue  # the line below says it is not installed
+            with tempfile.TemporaryDirectory(prefix="hub-auto-reader-") as tmp:
+                work = Path(tmp)
+                print(f"asking {reader} ...", flush=True)
+                result = run_reader(config, reader, {**spec, "timeout_min": min(float(spec["timeout_min"]), 5)},
+                                    "readers-check", work, "check", work,
+                                    "Reply with the two letters OK and nothing else.\n",
+                                    lambda: "", lambda **_: None, label=f"check.{reader}")
+            if result["exit"] == 0 and "OK" in result["last"]:
+                reader_clear(reader)
+            else:
+                why = ("no answer in 5 min" if result["reason"] == "timeout" else
+                       f"exit {result['exit']}: {' '.join((result['error'] or result['last']).split())[-200:]}")
+                reader_block(config, reader, why)
+    for line in reader_lines(config):
+        print(line)
     return 0
 
 
@@ -4156,6 +4651,9 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("tell")
     p.add_argument("name")
     p.add_argument("text")
+    p = sub.add_parser("readers")
+    p.add_argument("--check", action="store_true")
+    p.add_argument("names", nargs="*")
     p = sub.add_parser("cancel-own")
     p.add_argument("runs", nargs="+")
     p.add_argument("--why", required=True)
@@ -4203,7 +4701,7 @@ def main(argv: list[str]) -> int:
         "claim": cmd_claim, "release": cmd_release, "proposals": cmd_proposals, "approve": cmd_approve,
         "reject": cmd_reject, "cancel": cmd_cancel, "report": cmd_report, "log": cmd_log,
         "submit": cmd_submit, "propose": cmd_propose, "defer": cmd_defer, "usage": cmd_usage,
-        "research": cmd_research, "tell": cmd_tell, "cancel-own": cmd_cancel_own,
+        "research": cmd_research, "tell": cmd_tell, "cancel-own": cmd_cancel_own, "readers": cmd_readers,
     }
     try:
         return commands[args.command](args)

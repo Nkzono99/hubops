@@ -33,11 +33,14 @@ def inline(value) -> str:
 FAKE_AGENT = textwrap.dedent("""\
     import os, sys, time
     args = sys.argv[1:]
-    sys.stdin.read()
+    prompt = sys.stdin.read()
     last = args[args.index("--output-last-message") + 1]
-    review = args[args.index("--sandbox") + 1] == "read-only" and os.environ.get("FAKE_REVIEW") is not None
+    reading = args[args.index("--sandbox") + 1] == "read-only"
+    review = reading and os.environ.get("FAKE_REVIEW") is not None
+    asked = reading and "聞き役" in prompt and os.environ.get("FAKE_DIRECTIONS") is not None
     with open(last, "w") as f:
-        f.write(os.environ["FAKE_REVIEW"] if review else "- 解析: fake agent was here\\n")
+        f.write(os.environ["FAKE_DIRECTIONS"] if asked else os.environ["FAKE_REVIEW"] if review
+                else "- 解析: fake agent was here\\n")
     time.sleep(float(os.environ.get("FAKE_AGENT_SLEEP", "0")))
     if os.environ.get("FAKE_AGENT_TOUCH"):
         with open(os.environ["FAKE_AGENT_TOUCH"], "a") as f:
@@ -768,7 +771,7 @@ class ResearchTest(AutoBase):
         # the separate review is off unless a test turns it on
         quiet = self.auto.WEEKDAYS[(today - timedelta(days=3)).weekday()].title()
         self.research(start=(today - timedelta(days=2)).isoformat(), end=(today + timedelta(days=20)).isoformat(),
-                      weekly=f"{quiet} 00:00", review_hours=0)
+                      weekly=f"{quiet} 00:00", review_hours=0, directions_hours=0)
         self.base_params = {"species": [{"wp": 2.0, "temperature_ev": 10.0}], "geometry": {"radius_um": 50},
                             "jobcon": {"nstep": 1000}, "memo": {"note": "base"}}
         self.add_run(self.BASE, status="completed", by="human", adapter="emses", params=self.base_params,
@@ -1103,7 +1106,7 @@ class ResearchTest(AutoBase):
         self.assertEqual(len(reviews), 1)
         self.assertIn("[R1] 半径の範囲", reviews[0].read_text(encoding="utf-8"))
         prompt = (tick_dir / "demo.prompt.md").read_text(encoding="utf-8")
-        self.assertIn("answer（別の agent の点検に答える", prompt)
+        self.assertIn("answer（別の agent の点検・見どころに答える", prompt)
         self.assertIn("[R1] 半径の範囲", prompt)
         self.assertNotIn("$", prompt.split("## 起きた理由")[1].split("## 最初に読むもの")[0])
         events = [e for e in self.auto.ledger() if e["event"] in ("review", "agent")]
@@ -1138,6 +1141,140 @@ class ResearchTest(AutoBase):
         triggers, _ = self.auto.research_triggers(self.config, self.auto.research_settings(self.config, "demo"),
                                                   "demo", self.project, self.runs, [], self.auto.ledger())
         self.assertNotIn("review", [t["kind"] for t in triggers])
+
+    # ------------------------------------------------------------ readers: review and directions by other models
+
+    def fake_cli(self, name: str, body: str) -> str:
+        """A stand-in for a reader's command line (claude, agy) on PATH for this test."""
+        bin_dir = Path(self.hub.parent) / "readerbin"
+        bin_dir.mkdir(exist_ok=True)
+        path = bin_dir / name
+        path.write_text(f"#!{sys.executable}\n" + textwrap.dedent(body), encoding="utf-8")
+        path.chmod(0o755)
+        if str(bin_dir) not in os.environ["PATH"].split(os.pathsep):
+            old = os.environ["PATH"]
+            os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old}"
+            self.addCleanup(os.environ.__setitem__, "PATH", old)
+        return str(path)
+
+    def readers(self, **tables) -> None:
+        self.base_config = self.base_config.rstrip("\n") + "\n" + "".join(
+            f"\n[readers.{name}]\n" + "".join(f"{k} = {inline(v)}\n" for k, v in table.items())
+            for name, table in tables.items())
+        self.research()
+
+    DIRECTIONS = ("## 見どころ\n- [D1] 影の電位は帯電の途中。根拠: LOG。面白い理由: 半径依存が変わる。最初の一手: 既存の解析。\n\n"
+                  "## 進め方について\nなし\n")
+
+    def test_every_usable_reader_is_asked_for_directions_and_the_research_agent_answers(self) -> None:
+        self.fake_cli("claude", """
+            import json, sys
+            assert sys.argv[1] == "-p" and "Read,Grep,Glob" in sys.argv, sys.argv
+            prompt = sys.stdin.read()
+            assert "聞き役" in prompt
+            print(json.dumps({"is_error": False, "result": "## 見どころ\\n- [D1] ウェイクは半径に比例する。根拠: 表。\\n"}))
+        """)
+        self.fake_cli("agy", """
+            import json, os, sys
+            prompt = sys.argv[sys.argv.index("-p") + 1]
+            here = os.getcwd()
+            assert here.endswith(".copy") and here in prompt, (here, prompt[:200])
+            assert os.path.isfile("LOG.md") and os.path.isfile("research/PLAN.md") and not os.path.exists("analysis/big.h5")
+            open("LOG.md", "a").write("a reader wrote here\\n")   # only the copy changes
+            print(json.dumps({"status": "SUCCESS", "response": "## 見どころ\\n- [D1] 球で確かめる。根拠: " + here + "/LOG.md\\n"}))
+        """)
+        self.fake_cli("limited", """
+            import sys
+            sys.stderr.write("You have hit your usage limit\\n")
+            sys.exit(1)
+        """)
+        (self.project / "research").mkdir(exist_ok=True)
+        (self.project / "research" / "PLAN.md").write_text("# 計画\n", encoding="utf-8")
+        (self.project / "analysis").mkdir(exist_ok=True)
+        (self.project / "analysis" / "big.h5").write_text("x", encoding="utf-8")
+        self.readers(claude={"kind": "claude", "args": ["--model", "opus"]}, gemini={"kind": "agy"},
+                     over={"kind": "claude", "command": ["limited"]}, absent={"kind": "agy", "command": ["no-such-cli"]})
+        self.research(directions_hours=72, directions_readers=["codex", "claude", "over", "absent", "gemini"])
+        self.configure_fake_agent(sleep=0)
+        os.environ["FAKE_DIRECTIONS"] = self.DIRECTIONS
+        self.addCleanup(os.environ.pop, "FAKE_DIRECTIONS", None)
+        log_before = (self.project / "LOG.md").read_text(encoding="utf-8")
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertEqual(result["agents"], 1)
+        files = sorted(p.name for p in (self.project / "research" / "directions").glob("*.md"))
+        self.assertEqual([n.rsplit("-", 1)[1] for n in files], ["claude.md", "codex.md", "gemini.md"])
+        gemini = next((self.project / "research" / "directions").glob("*-gemini.md")).read_text(encoding="utf-8")
+        self.assertIn(f"{self.project}/LOG.md", gemini)        # the copy's path is written back as the project's
+        self.assertNotIn(".copy", gemini)
+        self.assertIn("gemini", gemini.splitlines()[0])
+        self.assertEqual((self.project / "LOG.md").read_text(encoding="utf-8"), log_before)
+        tick_dir = next((self.auto.AUTO / "ticks").glob("T*"))
+        self.assertFalse(list(tick_dir.glob("*.copy")))
+        prompt = (tick_dir / "demo.prompt.md").read_text(encoding="utf-8")
+        self.assertEqual(prompt.count("見どころの file"), 3)
+        events = self.auto.ledger()
+        self.assertEqual(sorted(e["reader"] for e in events if e["event"] == "directions"), ["claude", "codex", "gemini"])
+        self.assertEqual([(e["reader"], e["role"]) for e in events if e["event"] == "reader"], [("over", "directions")])
+        blocks = self.auto.reader_blocks()
+        self.assertEqual(list(blocks), ["over"])               # the failed reader waits; the absent one is just not there
+        self.assertIn("usage limit", blocks["over"]["why"])
+        usable, notes = self.auto.pick_readers(self.config, ["codex", "over", "absent"], shuffle=False)
+        self.assertEqual(usable, ["codex"])
+        self.assertEqual(len(notes), 2)
+        state = self.auto.research_state("demo")
+        self.assertTrue(state["directions_at"] and len(state["asked"]) == 3)
+        # asked once: neither the round nor its answers come again until directions_hours have passed
+        triggers, _ = self.auto.research_triggers(self.config, self.auto.research_settings(self.config, "demo"),
+                                                  "demo", self.project, self.runs, [], self.auto.ledger())
+        self.assertFalse({"directions", "answer"} & {t["kind"] for t in triggers})
+        self.assertIn("over (left out until", "\n".join(self.auto.reader_lines(self.config, brief=True)))
+
+    def test_the_review_goes_to_one_reader_at_random_and_to_the_next_when_it_fails(self) -> None:
+        self.fake_cli("claude", """
+            import json, sys
+            sys.stdin.read()
+            print(json.dumps({"is_error": True, "result": "Not logged in · Please run /login"}))
+        """)
+        self.readers(claude={"kind": "claude"})
+        self.research(review_hours=24, review_readers=["codex", "claude"])
+        self.configure_fake_agent(sleep=0)
+        os.environ["FAKE_REVIEW"] = "## 1. 結論か次の一手を変えうる点\n- [R1] 範囲。根拠: PLAN。\n\n## 2. 進め方の案\n- なし\n"
+        self.addCleanup(os.environ.pop, "FAKE_REVIEW", None)
+
+        class First:   # the reader named first comes up first whatever the seed
+            def shuffle(self, items):
+                items.sort(key=lambda r: r != "claude")
+        self.auto.PICK, real = First(), self.auto.PICK
+        self.addCleanup(setattr, self.auto, "PICK", real)
+        self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        review = next((self.project / "research" / "reviews").glob("*.md")).read_text(encoding="utf-8")
+        self.assertIn("codex", review.splitlines()[0])
+        events = [e for e in self.auto.ledger() if e["event"] in ("reader", "review")]
+        self.assertEqual([(e["event"], e["reader"]) for e in events], [("reader", "claude"), ("review", "codex")])
+        self.assertIn("Not logged in", self.auto.reader_blocks()["claude"]["why"])
+
+    def test_no_usable_reader_leaves_the_directions_for_a_later_tick(self) -> None:
+        self.readers(absent={"kind": "agy", "command": ["no-such-cli"]})
+        self.research(directions_hours=72, directions_readers=["absent"])
+        self.configure_fake_agent(sleep=0)
+        self.own("R1")["status"] = "running"
+        self.auto.save_research_state("demo", {"plan_at": self.auto.stamp(), "weekly_at": self.auto.stamp()})
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertIn("答える項目なし", Path(result["report"]).read_text(encoding="utf-8"))
+        state = self.auto.research_state("demo")
+        self.assertTrue(state["directions_tried_at"] and not state.get("directions_at"))
+        triggers, _ = self.auto.research_triggers(self.config, self.auto.research_settings(self.config, "demo"),
+                                                  "demo", self.project, self.runs, [], self.auto.ledger())
+        self.assertNotIn("directions", [t["kind"] for t in triggers])   # again after reader_retry_hours
+
+    def test_a_reader_the_table_does_not_know_is_refused(self) -> None:
+        self.research(review_readers=["nobody"])
+        with self.assertRaisesRegex(self.auto.AutoError, "no reader 'nobody'"):
+            self.auto.research_settings(self.config, "demo")
+        self.research(review_readers=[])
+        self.readers(odd={"kind": "telepathy"})
+        with self.assertRaisesRegex(self.auto.AutoError, "kind = 'telepathy'"):
+            self.auto.reader_table(self.config)
 
     def test_cancel_own_stops_only_auto_runs_that_wait_or_run(self) -> None:
         calls = []
