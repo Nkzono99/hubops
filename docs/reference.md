@@ -202,7 +202,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 `./hub update` は各 project の runops の更新です。hub 本体の更新は次を使います。
 
 ```bash
-uvx --refresh --from git+https://github.com/Nkzono99/runops-hub runops-hub init /path/to/hub
+uvx --refresh --from git+https://github.com/Nkzono99/research-hub research-hub init /path/to/hub
 ```
 
 この再初期化は `uvx` 方式で作った hub が対象です。clone 方式は、その repository で `git pull` します。どちらの方式でも、既存の `AGENTS.md`・`CLAUDE.md`・member 用の規則・追加済み project・論文・記録は上書きしません。新しいテンプレートの規則が必要なときは、エージェントが利用者の規則と照合して反映します。

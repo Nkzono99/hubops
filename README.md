@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg">
-  <img alt="runops-hub: 実験・論文・進捗スライドを、1 つの入口からラインで回す。hub/ の下に projects/（runops）、papers/（paperops）、slides/（typst）と board.html が並んでいる。" src=".github/assets/hero-light.svg" width="100%">
+  <img alt="research-hub: 実験・論文・進捗スライドを、1 つの入口からラインで回す。hub/ の下に projects/（runops）、papers/（paperops）、slides/（typst）と board.html が並んでいる。" src=".github/assets/hero-light.svg" width="100%">
 </picture>
 
 <p>
@@ -8,9 +8,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-5b6670" alt="License"></a>
 </p>
 
-runops-hub は、[runops](https://github.com/Nkzono99/runops) や [paperops](https://github.com/Nkzono99/paperops) を個別に直接操作せず、
+research-hub は、[runops](https://github.com/Nkzono99/runops) や [paperops](https://github.com/Nkzono99/paperops) を個別に直接操作せず、
 1 つの directory から AI エージェントと一緒に研究全体を回すための入口です。人が打つコマンドは最初の
-`runops-hub init` だけで、実験・論文・進捗スライドを工場のラインのようにつなげて進められます。
+`research-hub init` だけで、実験・論文・進捗スライドを工場のラインのようにつなげて進められます。
 
 ## 実験から論文・スライドまで
 
@@ -26,7 +26,7 @@ runops-hub は、[runops](https://github.com/Nkzono99/runops) や [paperops](htt
 ## はじめる
 
 ```bash
-uvx --from git+https://github.com/Nkzono99/runops-hub runops-hub init ~/work/hub
+uvx --from git+https://github.com/Nkzono99/research-hub research-hub init ~/work/hub
 cd ~/work/hub
 codex  # Claude Code なら claude
 ```

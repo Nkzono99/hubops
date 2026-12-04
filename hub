@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hub helper for the projects symlinked into one directory (the hub directory): runops projects
 # (simulations, runops.toml, runo) and obsops projects (satellite data analysis, obsops.toml, obso).
-# This file lives in the runops-hub repository; a hub directory holds a symlink to it.
+# This file lives in the research-hub repository; a hub directory holds a symlink to it.
 #   <repo>/hub init DIR      make DIR a hub directory (symlink to this script, AGENTS.md skeleton)
 #   ./hub list [--json]   ./hub context   ./hub sync   ./hub doctor   ./hub update
 #       run the same runo (obso in an obsops project) command in every member project
@@ -84,7 +84,7 @@ fi
 # The hub directory is where the invoked link sits, not where this file is.
 hub=${RUNOPS_HUB_DIR:-$(cd "$(dirname "$0")" && pwd -P)}
 if [ "$hub" = "$code" ]; then
-  echo "this is the runops-hub repository, not a hub directory; run $code/hub init DIR, then DIR/hub" >&2
+  echo "this is the research-hub repository, not a hub directory; run $code/hub init DIR, then DIR/hub" >&2
   exit 2
 fi
 export RUNOPS_HUB_DIR=$hub

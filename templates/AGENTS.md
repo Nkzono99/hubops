@@ -1,4 +1,4 @@
-# runops hub
+# research hub
 
 複数の project を 1 か所から見て、作業を振り分けるための入口。ここ自体は project ではなく、各 project は
 `projects/<名前>/` に symlink で並んでいる。project はそれぞれ自己完結しており、直接開いて作業することもできる。

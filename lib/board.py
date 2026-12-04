@@ -757,10 +757,10 @@ def build(hub: Path, now: datetime) -> tuple[str, int]:
     tabs = '<li><a href="#overview" data-tab="overview"><span class="tab-name">一覧</span></a></li>' + "".join(map(render_tab, projects))
     page = f"""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>分かっていること — runops hub</title><style>{CSS}</style></head><body>
+<title>分かっていること — research hub</title><style>{CSS}</style></head><body>
 <a class="skip-link" href="#findings">本文へ</a>
 <div class="shell">
-<header class="topbar"><span class="brand">runops hub<span class="sep">/</span>分かっていること</span>
+<header class="topbar"><span class="brand">research hub<span class="sep">/</span>分かっていること</span>
 <span>生成 <time datetime="{esc(now.isoformat(timespec='minutes'))}">{esc(now.strftime("%Y.%m.%d %H:%M"))}</time></span></header>
 <div class="layout">
 <nav class="tabs" aria-label="テーマ"><ol>{tabs}</ol></nav>

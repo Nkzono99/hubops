@@ -24,7 +24,7 @@ def check(artifact: Path, uv: str, base: Path) -> dict:
         return result
 
     init = [uv, "tool", "run", "--cache-dir", str(cache), "--python", sys.executable,
-            "--from", str(artifact), "runops-hub", "init", str(workspace)]
+            "--from", str(artifact), "research-hub", "init", str(workspace)]
     run(*init)
     assert (workspace / ".hub/runtime/templates/AGENTS.md").is_file()
     assert (workspace / ".hub/runtime/lib/board.py").is_file()
@@ -67,12 +67,12 @@ def main() -> None:
     uv = shutil.which("uv")
     if uv is None:
         parser.error("uv is required")
-    artifacts = sorted(args.dist.resolve().glob("runops_hub-*.whl")) + sorted(args.dist.resolve().glob("runops_hub-*.tar.gz"))
+    artifacts = sorted(args.dist.resolve().glob("research_hub-*.whl")) + sorted(args.dist.resolve().glob("research_hub-*.tar.gz"))
     if len(artifacts) != 2:
         parser.error("use a directory containing exactly one wheel and one sdist")
     results = []
     for artifact in artifacts:
-        with tempfile.TemporaryDirectory(prefix="runops-hub-dist-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="research-hub-dist-") as tmp:
             results.append(check(artifact, uv, Path(tmp).resolve()))
     print(json.dumps({"checks": results, "result": "passed"}, indent=2))
 
