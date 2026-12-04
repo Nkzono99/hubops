@@ -3658,10 +3658,10 @@ def claimed_in_worklists(since: datetime) -> dict[tuple[str, str], str]:
 
 def who_wrote_up(config: dict, since: datetime, cut: datetime, handed: set[tuple[str, str]],
                  claimed: set[tuple[str, str]]) -> list[dict]:
-    """For each member project: the runs that finished between SINCE and CUT, by who wrote them up."""
+    """For each runops member: the runs that finished between SINCE and CUT, by who wrote them up."""
     rows = []
     for name, path in sorted(members().items()):
-        if name in shelved_projects(HUB):
+        if name in shelved_projects(HUB) or member_tool(path) != "runo":  # auto works on runops projects only
             continue
         try:
             runs = list_runs(path)

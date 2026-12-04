@@ -132,6 +132,13 @@ class ObsopsMemberTest(unittest.TestCase):
         self.assertFalse((self.hub / "auto" / "config.toml").exists()
                          and "obs" in (self.hub / "auto" / "config.toml").read_text(encoding="utf-8"))
 
+    def test_hub_auto_usage_counts_runops_members_only(self) -> None:
+        member(self.hub, "obs", "obsops.toml")
+        auto = load("auto", self.hub)
+        with patch.object(auto, "list_runs", side_effect=AssertionError("runo list in an obsops project")):
+            rows = auto.who_wrote_up({}, auto.now(), auto.now(), set(), set())
+        self.assertEqual(rows, [])
+
     def test_shelf_finds_and_lists_active_runs_with_obso(self) -> None:
         member(self.hub, "obs", "obsops.toml")
         shelf = load("shelf", self.hub)
