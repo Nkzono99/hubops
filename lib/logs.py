@@ -57,8 +57,9 @@ def inventory(hub, roots, all_dirs):
             if directory == internal and "runtime" in dirs:
                 dirs.remove("runtime")
             if "manifest.toml" in names:
-                dirs[:] = [d for d in dirs if d in ("work", "analysis")]
-                run_work.add(directory / "work")
+                # a run: its job logs sit in work/ (runops) or log/ (obsops) and are managed there
+                dirs[:] = [d for d in dirs if d in ("work", "analysis", "log")]
+                run_work.update((directory / "work", directory / "log"))
             if directory in run_work:
                 dirs.clear()
             job_count = sum(bool(JOB_LOG.fullmatch(name)) for name in names)
@@ -151,7 +152,7 @@ def main():
             parser.error("already organized or internal directory")
         for parent in (directory, *directory.parents):
             if (parent / "manifest.toml").is_file() and not directory.is_relative_to(parent / "analysis"):
-                parser.error("run files are managed by runops; select its analysis directory")
+                parser.error("run files are managed by runops or obsops; select its analysis directory")
             if parent == root:
                 break
         # Serialize organizers on this directory, including invocations through different hubs.

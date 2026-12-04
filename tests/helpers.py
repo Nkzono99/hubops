@@ -22,11 +22,14 @@ def load(name: str, hub: Path) -> ModuleType:
     return module
 
 
-def member(hub: Path, name: str) -> Path:
-    """A member project: a real directory beside the hub, linked into it."""
+def member(hub: Path, name: str, marker: str = "runops.toml") -> Path:
+    """A member project: a real directory beside the hub, linked into it.
+
+    *marker* ``obsops.toml`` makes it an obsops project instead of a runops one.
+    """
     project = hub.parent / f"project_{name}"
     project.mkdir()
-    (project / "runops.toml").write_text("[project]\n", encoding="utf-8")
+    (project / marker).write_text("[project]\n", encoding="utf-8")
     (hub / "projects").mkdir(exist_ok=True)
     (hub / "projects" / name).symlink_to(f"../../project_{name}")
     return project

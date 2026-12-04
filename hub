@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# Hub helper for the runops projects symlinked into one directory (the hub directory).
+# Hub helper for the projects symlinked into one directory (the hub directory): runops projects
+# (simulations, runops.toml, runo) and obsops projects (satellite data analysis, obsops.toml, obso).
 # This file lives in the runops-hub repository; a hub directory holds a symlink to it.
 #   <repo>/hub init DIR      make DIR a hub directory (symlink to this script, AGENTS.md skeleton)
 #   ./hub list [--json]   ./hub context   ./hub sync   ./hub doctor   ./hub update
-#       run the same runo command in every member project (update also relinks)
+#       run the same runo (obso in an obsops project) command in every member project
+#       (update is for runops projects only, and also relinks)
 #   ./hub status [--peek]    run counts, active runs, changes since the last look, unwritten results
 #   ./hub board              write board.html: what waits for the person, each line of work, runs
 #       (./hub sync rewrites it too)
 #   ./hub relink [--check]   regenerate .claude/.agents skill symlinks from members, and keep the
 #       real paths of members and papers/* in .claude/settings.json permissions.additionalDirectories
 #   ./hub new NAME SIM... --desc TEXT          create ../project_NAME with runo init and add it
-#   ./hub attach NAME PATH SIM... --desc TEXT  add an existing runops project
+#       (SIM obsops: an obsops project with obso init)
+#   ./hub attach NAME PATH SIM... --desc TEXT  add an existing runops or obsops project
+#       (SIM may be left out for an obsops project)
 #   ./hub detach NAME        drop a finished project from the hub (symlink only)
 #   ./hub defer TARGET [--why TEXT] [--until DATE]   move a project or paper's link to deferred/ (back later)
 #   ./hub archive TARGET [--why TEXT]   move it to archive/ (done or stopped; the data stays where it is)
@@ -44,11 +48,17 @@ hubpy() {
   return 1
 }
 
-# Text appended to a member's AGENTS.md. A hub keeps its own in .hub/member_section.md.
+# Text appended to a member's AGENTS.md (KIND runops or obsops). A hub keeps its own copies in
+# .hub/member_section.md and .hub/member_section_obsops.md.
 member_section() {
-  [ -f "$hub/.hub/member_section.md" ] || sed "s|{hub}|$hub|g" "$code/templates/member_section.md" > "$hub/.hub/member_section.md"
-  cat "$hub/.hub/member_section.md"
+  local file=member_section.md
+  [ "${1:-runops}" = runops ] || file="member_section_$1.md"
+  [ -f "$hub/.hub/$file" ] || sed "s|{hub}|$hub|g" "$code/templates/$file" > "$hub/.hub/$file"
+  cat "$hub/.hub/$file"
 }
+
+# Whether DIR is a member project: runops (runops.toml) or obsops (obsops.toml).
+is_project() { [ -f "$1/runops.toml" ] || [ -f "$1/obsops.toml" ]; }
 
 if [ "$cmd" = init ]; then
   dir=${2:-}
@@ -65,6 +75,7 @@ if [ "$cmd" = init ]; then
   fi
   [ -e "$hub/CLAUDE.md" ] || echo "@AGENTS.md" > "$hub/CLAUDE.md"
   member_section > /dev/null
+  member_section obsops > /dev/null
   echo "hub directory ready: $hub"
   echo "open Codex or Claude Code in this directory; AGENTS.md explains how the agent attaches or creates projects"
   exit 0
@@ -89,7 +100,7 @@ taken() {
   for at in "$hub/projects/$1" "$hub/deferred/projects/$1" "$hub/archive/projects/$1"; do
     [ -e "$at" ] || [ -L "$at" ] && return 0
   done
-  [ -f "$hub/$1/runops.toml" ]
+  is_project "$hub/$1"
 }
 
 # SIM... --desc TEXT (what follows the leading arguments of new / attach) -> sims, desc
@@ -126,16 +137,16 @@ case "$cmd" in
     fi
     # in use, an older hub's layout, or set aside (./hub defer / archive)
     for link in "$hub/projects/$name" "$hub/$name" "$hub/deferred/projects/$name" "$hub/archive/projects/$name"; do
-      [ -f "$link/runops.toml" ] && break
+      is_project "$link" && break
     done
-    if [ ! -f "$link/runops.toml" ]; then
+    if ! is_project "$link"; then
       echo "usage: ./hub $cmd NAME   (NAME must be a member project in $hub)" >&2; exit 2
     fi
     dir=$(readlink -f "$link")
     if [ "$cmd" = detach ]; then
       [ -L "$link" ] || { echo "$link is not a member symlink" >&2; exit 2; }
       legacy="$hub/$name"
-      if [ "$legacy" != "$link" ] && [ -f "$legacy/runops.toml" ]; then
+      if [ "$legacy" != "$link" ] && is_project "$legacy"; then
         if [ ! -L "$legacy" ] || [ ! "$legacy" -ef "$link" ]; then
           echo "$legacy also exists as a separate project; resolve the duplicate name before detaching" >&2; exit 2
         fi
@@ -163,7 +174,7 @@ case "$cmd" in
     name=${1:-}; [ $# -gt 0 ] && shift
     parse_sims_desc "$@"
     if ! [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || [ ${#sims[@]} -eq 0 ] || [ -z "$desc" ]; then
-      echo 'usage: ./hub new NAME SIM... --desc "one-line goal"   (NAME: lower_snake_case; SIM: emses, beach, generic, ...)' >&2
+      echo 'usage: ./hub new NAME SIM... --desc "one-line goal"   (NAME: lower_snake_case; SIM: emses, beach, generic, ..., or obsops for satellite data analysis)' >&2
       exit 2
     fi
     dir="$(dirname "$hub")/project_$name"
@@ -171,11 +182,20 @@ case "$cmd" in
       echo "project $name or $dir already exists" >&2; exit 2
     fi
     mkdir "$dir" || exit 1
-    echo "===== runo init ${sims[*]} in $dir"
-    if ! (cd "$dir" && runo init "${sims[@]}" -y); then
-      echo "!! runo init failed; $dir is left as is (not added to the hub)" >&2; exit 1
+    if [ "${sims[*]}" = obsops ]; then
+      kind=obsops
+      echo "===== obso init in $dir"
+      if ! obso init "$dir" --name "$name" --description "$desc"; then
+        echo "!! obso init failed; $dir is left as is (not added to the hub)" >&2; exit 1
+      fi
+    else
+      kind=runops
+      echo "===== runo init ${sims[*]} in $dir"
+      if ! (cd "$dir" && runo init "${sims[@]}" -y); then
+        echo "!! runo init failed; $dir is left as is (not added to the hub)" >&2; exit 1
+      fi
     fi
-    { echo; member_section; } >> "$dir/AGENTS.md"
+    { echo; member_section "$kind"; } >> "$dir/AGENTS.md"
     mkdir -p "$hub/projects" && ln -s "../../project_$name" "$hub/projects/$name" || exit 1
     projects add "$name" "$(IFS=,; echo "${sims[*]}")" "$desc" || exit 1
     relink || exit 1
@@ -185,8 +205,13 @@ case "$cmd" in
     shift
     name=${1:-}; path=${2:-}; [ $# -gt 1 ] && shift 2
     parse_sims_desc "$@"
-    if ! [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || [ ! -f "$path/runops.toml" ] || [ ${#sims[@]} -eq 0 ] || [ -z "$desc" ]; then
-      echo 'usage: ./hub attach NAME PATH SIM... --desc "one-line goal"   (PATH: an existing runops project)' >&2
+    kind=runops
+    if [ -n "$path" ] && [ ! -f "$path/runops.toml" ] && [ -f "$path/obsops.toml" ]; then
+      kind=obsops
+      [ ${#sims[@]} -gt 0 ] || sims=(obsops)
+    fi
+    if ! [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || ! is_project "$path" || [ ${#sims[@]} -eq 0 ] || [ -z "$desc" ]; then
+      echo 'usage: ./hub attach NAME PATH SIM... --desc "one-line goal"   (PATH: an existing runops or obsops project; SIM may be left out for obsops)' >&2
       exit 2
     fi
     if taken "$name"; then
@@ -194,7 +219,7 @@ case "$cmd" in
     fi
     dir=$(cd "$path" && pwd -P)
     mkdir -p "$hub/projects" && ln -s "$(realpath --relative-to="$hub/projects" "$dir")" "$hub/projects/$name" || exit 1
-    grep -q '^## runops hub$' "$dir/AGENTS.md" 2>/dev/null || { echo; member_section; } >> "$dir/AGENTS.md"
+    grep -q '^## runops hub$' "$dir/AGENTS.md" 2>/dev/null || { echo; member_section "$kind"; } >> "$dir/AGENTS.md"
     projects add "$name" "$(IFS=,; echo "${sims[*]}")" "$desc" || exit 1
     relink || exit 1
     echo "attached $name -> $dir"
@@ -208,13 +233,19 @@ status=0
 if [ "$cmd" = list ] || [ "$cmd" = context ]; then
   sessions || status=1
 fi
-member_list=$(projects list) || exit 1
-mapfile -t links <<< "$member_list"
-for link in "${links[@]}"; do
-  [ -n "$link" ] || continue
+member_list=$(projects list --tools) || exit 1
+mapfile -t lines <<< "$member_list"
+for line in "${lines[@]}"; do
+  [ -n "$line" ] || continue
+  tool=${line%%$'\t'*}   # runo, or obso in an obsops project
+  link=${line#*$'\t'}
   name=$(basename "$link")
   echo "===== $name ($(readlink -f "$link"))"
-  (cd "$link" && runo "$@") || { echo "!! $name: runo $cmd failed (exit $?)"; status=1; }
+  if [ "$tool" = obso ] && [ "$cmd" = update ]; then
+    echo "obsops project: nothing to update here (obsops itself is updated with pip or uv tool)"
+    continue
+  fi
+  (cd "$link" && "$tool" "$@") || { echo "!! $name: $tool $cmd failed (exit $?)"; status=1; }
 done
 # What is set aside is skipped above; say so once, so it is not forgotten.
 projects shelf-line

@@ -1,7 +1,9 @@
 # runops hub
 
-複数の runops project を 1 か所から見て、作業を振り分けるための入口。ここ自体は runops project
-ではなく、各 project は `projects/<名前>/` に symlink で並んでいる。project はそれぞれ自己完結しており、直接開いて作業することもできる。
+複数の project を 1 か所から見て、作業を振り分けるための入口。ここ自体は project ではなく、各 project は
+`projects/<名前>/` に symlink で並んでいる。project はそれぞれ自己完結しており、直接開いて作業することもできる。
+project は 2 種類ある。simulation を回す runops project（`runops.toml`、コマンドは `runo`）と、衛星観測データを
+解析する obsops project（`obsops.toml`、コマンドは `obso`）。下の表の simulator 列は、obsops project では `obsops` になる。
 
 | dir | simulator | 内容 |
 |---|---|---|
@@ -20,11 +22,16 @@ project の追加・作成、runops の準備、以後の操作は agent が行�
    export PATH="$(uv tool dir --bin):$PATH"
    ```
 
-2. 既存 project を加える依頼なら、指定された directory の `runops.toml` と `AGENTS.md` を読む。
-   simulator と目的を確かめ、`./hub attach NAME PATH SIM... --desc "目的"` で加える。
+   obsops project を扱うなら `obso` も要る。無ければ `uv tool install git+https://github.com/Nkzono99/obsops`
+   で入れる。解析スクリプトを動かす Python（sopran などの venv）にも obsops が要るので、その project の
+   `obso doctor` で確かめる。
+2. 既存 project を加える依頼なら、指定された directory の `runops.toml` か `obsops.toml` と、`AGENTS.md` を読む。
+   simulator（obsops project なら扱うデータ）と目的を確かめ、`./hub attach NAME PATH SIM... --desc "目的"` で加える。
+   obsops project では SIM を省いてよい。
    名前や説明は内容から決められる範囲で決める。path や対象が不明なら、その不足だけを聞く。
-3. 新しい計算を始める依頼なら、まず既存 project の続きで扱えるか調べる。
+3. 新しい計算や解析を始める依頼なら、まず既存 project の続きで扱えるか調べる。
    新規なら `./hub new NAME SIM... --desc "目的"` を使い、作成先の `AGENTS.md` と `runo context` に従う。
+   衛星観測データの解析なら `./hub new NAME obsops --desc "目的"` で obsops project を作り、`obso context` に従う。
    simulator の設定・計算資源・投入の確認は project 側の規則に従う。
 4. 追加後は `./hub context` と `./hub relink --check` で入口と skill を確かめ、
    何を加えたかと次にできることを短く返す。以後も自然文の依頼を hub / project の操作へ移す。
@@ -32,9 +39,10 @@ project の追加・作成、runops の準備、以後の操作は agent が行�
 ## 作業の進め方
 
 - **project を決めてから動く。** run を変える依頼で project が分からなければ、`./hub list` で状況を見せて対象を確かめる。
-- **project の中で作業する。** `runo` は cwd から `runops.toml` を探すので、`cd <dir>` してから使う。
-  初めての project では `<dir>/AGENTS.md` と `runo context` を読み、その進め方に従う。
-- **記録は project に置く。** run の観察、結論、知見はその project の `runo note`・`LOG.md`・`notes/` に書く。
+- **project の中で作業する。** `runo` は cwd から `runops.toml` を、`obso` は `obsops.toml` を探すので、`cd <dir>` してから使う。
+  初めての project では `<dir>/AGENTS.md` と `runo context`（obsops project は `obso context`）を読み、その進め方に従う。
+- **記録は project に置く。** run の観察、結論、知見はその project の `runo note`（`obso note`）・`LOG.md`・`notes/`、
+  obsops project では topic の `analysis/<topic>/README.md` に書く。
   run id は project ごとの番号なので、別 project の run は path で参照する。
 - **project の記録も git で残す。** git repository の project では、作業が一区切りしたら、自分が変えた file を
   path を指定して commit する（毎回の確認は不要）。他の agent が作業中の file は混ぜない。hub auto の agent が
@@ -60,22 +68,22 @@ project の追加・作成、runops の準備、以後の操作は agent が行�
 
 | command | 用途 |
 |---|---|
-| `./hub sync` / `list [--json]` / `context` | 全 project で同じ `runo` を実行（`list`・`context` は先頭に直接 session も表示） |
+| `./hub sync` / `list [--json]` / `context` | 全 project で同じ `runo`（obsops project では `obso`）を実行（`list`・`context` は先頭に直接 session も表示） |
 | `./hub status [--peek]` | 全 project の件数と active run、前回の確認以降に状態が変わった run、完了後に LOG・note・解析 file に run id が出てこない run。`./hub sync` の後に使う。作業の途中で見るだけなら `--peek` |
 | `./hub board` | 人が見る `board.html` を作り直す。各 project の「分かっていること」（結論、図、図の読み方）と「まだ分かっていないこと」だけを並べ、進捗や経緯は載せない。`./hub sync` のたびにも作り直される。元は各 project の `analysis/README.md` の `<!-- board -->` の表。表の答えは、解析を確かめた agent が判断して足す・直し（図を開いて確かめ、LOG か解析の README に記録した結論、限界も書く）、報告で変えた行を示す。board は人がスライドの感覚で読む画面で、カードには「見出し」（問いなしで通じる結論の一言）・図・「要点」（決め手の数値入りで 80 字前後）・「条件」（その結果の条件と限界）と、表の前の `- 模式図:` と「計算の設定 | 値」の表（計算の設定を模式図と表で。模式図は project の `analysis/board-setting/` の script で描く）が出る。「いまの答え」は全文の記録として畳まれるので、答えを直したらこの 3 列も直す |
-| `./hub doctor` / `update` | 環境と skill の検査 / 更新（`update` の後は skill link も張り直す） |
+| `./hub doctor` / `update` | 環境と skill の検査 / 更新（`update` は runops project だけ。後で skill link も張り直す） |
 | `./hub sessions` | この login node で各 project に開いている tmux・claude・codex |
 | `./hub logs [DIR [--apply]]` | 各 project・論文・hub のジョブログを場所別に一覧する。`DIR` 指定で直下を確認し、`--apply` で終了したジョブのログを `DIR/logs/` にまとめる。解析・図・PDF の新しいジョブは投入前に作業場所の `logs/`（PDF は `build/logs/`）を作ってそこに出す。 |
 | `./hub slides [status\|new\|add\|build\|archive]` | 進捗スライド（`slides/`）。結果 1 つを card 1 つとして project ごとの節に足し、発表ごとの deck を PDF にする。発表後に archive し、次は差分だけで作る。作り方は skill `hub-slides` に従う |
 | `./hub relink [--check] [-v]` | hub の skill link を member から作り直し、member と論文の実体 directory を Claude Code の作業 directory（`.claude/settings.json`）に揃える。`new`・`attach`・`detach`・`update` も最後に実行する |
-| `./hub new NAME SIM... --desc TEXT` | 新しい project（`../project_NAME`）を作って hub に加える |
-| `./hub attach NAME PATH SIM... --desc TEXT` | 既にある runops project を hub に加える |
+| `./hub new NAME SIM... --desc TEXT` | 新しい project（`../project_NAME`）を作って hub に加える。SIM を `obsops` にすると obsops project |
+| `./hub attach NAME PATH SIM... --desc TEXT` | 既にある runops project か obsops project を hub に加える（obsops では SIM を省ける） |
 | `./hub detach NAME` | 終了した project を hub から外す（symlink と表の行を消す。実体は残る） |
 | `./hub defer TARGET [--why TEXT] [--until DATE]` / `archive TARGET [--why TEXT]` / `restore TARGET` / `shelf` | 後回しにする project・論文（`defer`）と、完了・停止したもの（`archive`）を一覧と各 command から外す。symlink を `deferred/` か `archive/` の下（`archive/projects/NAME` など）へ移し、実体はそのまま。表の行は `.hub/shelf.toml` に移り、slides の card に残る link 経由の path は実体の path に書き換わる。`restore` で戻し、`shelf` で外したものを見る。TARGET は `NAME`・`projects/NAME`・`papers/NAME`。待ち・実行中の job がある project は `--force` が要る |
 | `./hub term NAME` | 人が使う。project の tmux session に入る（無ければ作る） |
 | `./hub auto [status\|start\|pause\|resume\|stop\|tick\|enable\|...]` | 定期実行の agent（下の「自動運用」）。command は `./hub auto help` |
 
-`./hub` は読み取りと保守のための道具で、run を変える `runo` は対象 project の中で実行する。
+`./hub` は読み取りと保守のための道具で、run を変える `runo`・`obso` は対象 project の中で実行する。
 
 ## 論文
 
@@ -105,7 +113,9 @@ project の追加・作成、runops の準備、以後の操作は agent が行�
   path を指定して commit する。
 
 論文を加えるときは `ln -s <実体への相対 path> papers/<name>` し、上の表に行を足して（表は手で保つ）`./hub relink` を
-実行する。一旦手を離す論文は `./hub archive papers/<name>`（再開予定なら `defer`）で外す。
+実行する。source に obsops project があれば、その `obsops.toml` の `[clean] extra_paths` に論文の実体への
+相対 path を足す（`obso clean` が、論文の `numbers.tex` などに run ID が書かれた run を残す）。
+一旦手を離す論文は `./hub archive papers/<name>`（再開予定なら `defer`）で外す。
 
 ## 自動運用（hub auto）
 
@@ -115,6 +125,7 @@ project の追加・作成、runops の準備、以後の操作は agent が行�
 仕事が無い回は agent を起動しない。設定・状態・記録はすべて `auto/` にある。何をしたかは `./hub auto usage`。
 
 - **有効にする project は人が決める。** `./hub auto enable NAME [--no-continue] [--no-derive] [--no-branch]` / `disable NAME`。
+  対象は runops project だけで、obsops project は有効にできない。
 - **auto の枠内の投入は承認済み。** 有効な project で `hub auto submit` の検査（`auto/config.toml` の予算、継続の条件、
   重複、承認済みの分岐の上限）を通った投入は、事前確認の規則の例外とする。枠を超えるものは提案に積まれ、
   `./hub auto approve N` で投入する。

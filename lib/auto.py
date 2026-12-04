@@ -60,7 +60,7 @@ if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 
 import status as hubstatus  # noqa: E402  (finished runs nothing records, as ./hub status finds them)
-from projects import member_paths, shelved_projects  # noqa: E402
+from projects import member_paths, member_tool, shelved_projects  # noqa: E402
 
 CODE = LIB.parent
 TEMPLATES = CODE / "templates"
@@ -3395,6 +3395,8 @@ def add_member_note(path: Path) -> bool:
 
 def cmd_enable(args) -> int:
     path = member(args.name)
+    if member_tool(path) != "runo":
+        raise AutoError(f"{args.name} is not a runops project; hub auto analyses and submits simulation runs only")
     table = {"analyze": not args.no_analyze, "continue": not args.no_continue, "derive": not args.no_derive}
     mode = (load_config()["projects"].get(args.name) or {}).get("mode")
     if mode:

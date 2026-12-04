@@ -19,7 +19,7 @@ runops-hub は、[runops](https://github.com/Nkzono99/runops) や [paperops](htt
   <img alt="1 つの hub から自然文で、01 実験・解析（projects/・runops）→ board.html → 02 論文（papers/・paperops）→ 03 進捗スライド（slides/・typst）が流れ、論文から実験へ「進捗確認・課題 → 次の実験計画」のフィードバックが戻る。" src=".github/assets/pipeline-light.svg" width="100%">
 </picture>
 
-- **実験・解析（`projects/`）**: 複数 project の計算と解析を横断して把握し、分かった結論・図・残っている問いを `board.html` に集約します。
+- **実験・解析（`projects/`）**: 複数 project の計算と解析を横断して把握し、分かった結論・図・残っている問いを `board.html` に集約します。simulation の [runops](https://github.com/Nkzono99/runops) project と、衛星観測データ解析の [obsops](https://github.com/Nkzono99/obsops) project を並べて扱えます。
 - **論文（`papers/`）**: 執筆や図表管理だけでなく、論文の構成と執筆状況から進捗・課題・不足している根拠を見つけて、次の実験計画へ戻します。
 - **進捗スライド（`slides/`）**: `board.html` や論文の結果を 1 枚ずつの card にして Typst で PDF と、動画や触れる図を動かせる 1 file の HTML 版にします（PDF には同じ場所に静止画）。発表後は archive し、次回は差分だけで作れます。
 
@@ -61,7 +61,7 @@ hub/
 ├── AGENTS.md, CLAUDE.md   エージェントの入口。project 一覧と作業の規則
 ├── hub                    エージェントが使う ./hub
 ├── board.html             全 project の「分かっていること / 残る問い」（sync で更新）
-├── projects/              各 runops project への symlink（例: projects/crater/）
+├── projects/              各 runops project・obsops project への symlink（例: projects/crater/）
 ├── papers/                各 paperops 論文への symlink（例: papers/sheath/）
 ├── archive/, deferred/    一覧から外した project・論文の symlink（./hub archive / defer）
 ├── slides/                進捗スライドの deck・card・archive

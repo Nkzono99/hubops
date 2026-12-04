@@ -29,7 +29,7 @@ import os
 import sys
 from pathlib import Path
 
-from projects import member_paths, paper_paths
+from projects import member_paths, member_tool, paper_paths
 
 try:
     import tomllib
@@ -55,6 +55,8 @@ def members() -> list[Path]:
 
 
 def load_lock(member: Path) -> list[dict]:
+    if member_tool(member) == "obso":
+        return []  # obsops does not deploy skills yet; its rules are in the project's AGENTS.md
     lock = member / ".runops" / "skills.lock"
     if not lock.is_file():
         print(f"!! {member.name}: no .runops/skills.lock (run `runo update` there)")
