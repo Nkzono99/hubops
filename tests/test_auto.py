@@ -809,12 +809,10 @@ class ResearchTest(AutoBase):
                  **getattr(self, "table", {}), **changes}
         self.table = table
         fixed = table.pop("fixed", {"species.0.temperature_ev": 10.0})
-        ranges = table.pop("ranges", {"geometry.radius_um": [10, 200]})
         body = "".join(f"{k} = {inline(v)}\n" for k, v in table.items())
         text = (self.base_config.rstrip("\n") + "\n\n[research.demo]\n" + body
-                + "\n[research.demo.fixed]\n" + "".join(f'"{k}" = {inline(v)}\n' for k, v in fixed.items())
-                + "\n[research.demo.ranges]\n" + "".join(f'"{k}" = {inline(v)}\n' for k, v in ranges.items()))
-        table["fixed"], table["ranges"] = fixed, ranges
+                + "\n[research.demo.fixed]\n" + "".join(f'"{k}" = {inline(v)}\n' for k, v in fixed.items()))
+        table["fixed"] = fixed
         (self.auto.AUTO / "config.toml").write_text(text, encoding="utf-8")
         self.config = self.auto.load_config()
 
@@ -847,10 +845,10 @@ class ResearchTest(AutoBase):
         self.assertEqual(rs["end_at"] - rs["start_at"], timedelta(days=23))
         self.assertEqual(rs["weekly_at"], (0, 9, 0))
         self.config["research"]["demo"].update(autonomy=2, weekly="Funday 9:00", partitions=[])
-        self.config["research"]["demo"]["ranges"] = {"geometry.radius_um": [200, 10]}
+        self.config["research"]["demo"]["free"] = ["*"]
         with self.assertRaises(self.auto.AutoError) as caught:
             self.auto.research_settings(self.config, "demo")
-        for word in ("autonomy", "weekly", "partitions is required", "low end is above"):
+        for word in ("autonomy", "weekly", "partitions is required", "free is no longer used"):
             self.assertIn(word, str(caught.exception))
         del self.config["research"]["demo"]
         with self.assertRaisesRegex(self.auto.AutoError, r"no \[research.demo\] table"):
@@ -892,10 +890,8 @@ class ResearchTest(AutoBase):
         self.assertEqual(self.problems(["R1"]), [])
         self.own("R2", **{"species.0.temperature_ev": 0.1})
         self.assertTrue(any("fixes species.0.temperature_ev = 10.0; the run has 0.1" in p for p in self.problems(["R2"])))
-        self.own("R3", **{"geometry.radius_um": 500})
-        self.assertTrue(any("outside the charter's range [10, 200]" in p for p in self.problems(["R3"])))
-        self.own("R4", **{"species.0.wp": 3.0})
-        self.assertTrue(any("outside [research.demo.ranges]: species.0.wp" in p for p in self.problems(["R4"])))
+        self.own("R3", **{"geometry.radius_um": 500, "species.0.wp": 3.0})  # every key the charter does not fix is free
+        self.assertEqual(self.problems(["R3"]), [])
         self.own("R5", why="[research T] Q1 の続き")
         problems = self.problems(["R5"])
         self.assertTrue(any("「予想」" in p for p in problems) and any("「判定」" in p for p in problems), problems)
@@ -913,7 +909,7 @@ class ResearchTest(AutoBase):
         self.assertTrue(any("fixes species.0.temperature_ev = 10.0; the run has 0.1" in p for p in self.problems(["R1"])))
         (folder / "plasma.toml").write_text('[[species]]\nwp = 2.0\ntemperature_ev = 10.0\n'
                                             '[geometry]\nradius_um = 500\n', encoding="utf-8")
-        self.assertTrue(any("outside the charter's range [10, 200]" in p for p in self.problems(["R1"])))
+        self.assertEqual(self.problems(["R1"]), [])
 
     def test_an_emses_input_must_follow_its_meta_physical(self) -> None:
         emu = self.project / ".venv" / "bin" / "emu"
@@ -1136,7 +1132,7 @@ class ResearchTest(AutoBase):
         self.assertEqual([(e["event"], e.get("items")) for e in events], [("review", 2), ("agent", None)])
         self.assertIn("answer", events[1]["research"])
         state = self.auto.research_state("demo")
-        self.assertTrue(state["review_at"] and state["review_sha"] and state["review_log_sha"])
+        self.assertTrue(state["review_at"] and state["asked"] and state["review_log_sha"])
         self.assertIn("review", Path(result["report"]).read_text(encoding="utf-8"))
         # the same review neither runs again within review_hours nor asks again for answers it already asked for
         triggers, _ = self.auto.research_triggers(self.config, self.auto.research_settings(self.config, "demo"),

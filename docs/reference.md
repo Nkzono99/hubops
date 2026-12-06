@@ -225,8 +225,9 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
     答えさせて、通れば飛ばす印を外します。`./hub auto status` には、飛ばしている reader があるときに `readers:` の行が出ます。
 - **投入（gate）**: `hub auto submit RUN... --kind research|smoke [--smoke RUN]`（継続は `--kind continue`）。次を確かめます。
   - 研究モードの project で、hub-auto が作った run であること。
-  - 入力が `[research.NAME.fixed]` の値と一致し、基準 run（`base_run`）から変えた key が `[research.NAME.ranges]` の範囲の中にあること。
-    終了時刻と checkpoint の key（`[continue.keys]`）と `free` の key は自由です。`base_run` が空のあいだは smoke だけが通ります。
+  - 入力が `[research.NAME.fixed]` の値と一致すること。ほかの key は agent が決めます（0.6 までの `free` と
+    `[research.NAME.ranges]` は廃止しました。書いてあると、その project は消すまで飛ばされます）。
+    `base_run` が空のあいだは smoke だけが通り、run の simulator は基準 run と同じものに限ります。
   - why に「Q<番号>」「予想」「判定」があること（smoke は「Q<番号>」と「確かめる」）。smoke は tag `smoke` を持ち、`smoke_core_h` 以下。
   - `smoke_core_h` を超える research・derive の run は、`--smoke RUN` で、完了し tag `smoke` を持ち、hub-auto の note
     「smoke 合格: …」がある run を名指しすること。

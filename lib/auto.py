@@ -1237,9 +1237,9 @@ RESEARCH_DEFAULTS: dict = {
     "autonomy": 0.3, "week_core_h": 0, "term_core_h": 0, "per_run_core_h": 0, "per_tick_core_h": 0,
     "smoke_core_h": 20, "max_cores": 0, "plan_min_hours": 6, "weekly": "Mon 09:00",
     "agent_minutes_per_day": 240, "early_check_min": 30, "wake_min": 0, "review_hours": 24,
-    "review_readers": [], "directions_hours": 72, "directions_readers": [],
-    "free": ["memo", "memo.*"], "fixed": {}, "ranges": {},
+    "review_readers": [], "directions_hours": 72, "directions_readers": [], "fixed": {},
 }
+RESEARCH_REMOVED = ("free", "ranges")  # until 0.6: keys a run might change from the base run, and their ranges
 RESEARCH_NUMBERS = ("autonomy", "week_core_h", "term_core_h", "per_run_core_h", "per_tick_core_h", "smoke_core_h",
                     "max_cores", "plan_min_hours", "agent_minutes_per_day", "early_check_min", "wake_min",
                     "review_hours", "directions_hours")
@@ -1255,34 +1255,6 @@ def same_value(a: object, b: object) -> bool:
     if is_number(a) and is_number(b):
         return a == b or abs(float(a) - float(b)) <= 1e-9 * max(abs(float(a)), abs(float(b)))
     return a == b
-
-
-def range_rule(spec: object) -> tuple:
-    """``[lo, hi]`` (two numbers), ``{min, max}``, ``{values = [...]}`` or a list of allowed values."""
-    if isinstance(spec, dict):
-        if "values" in spec and isinstance(spec["values"], list) and spec["values"]:
-            return ("values", list(spec["values"]))
-        lo, hi = spec.get("min", float("-inf")), spec.get("max", float("inf"))
-        if not (is_number(lo) and is_number(hi)) or lo > hi:
-            raise ValueError("give {min = A, max = B} with numbers, A <= B, or {values = [...]}")
-        return ("range", lo, hi)
-    if isinstance(spec, list) and len(spec) == 2 and all(is_number(v) for v in spec):
-        if spec[0] > spec[1]:
-            raise ValueError(f"[{spec[0]}, {spec[1]}]: the low end is above the high end")
-        return ("range", spec[0], spec[1])
-    if isinstance(spec, list) and spec:
-        return ("values", list(spec))
-    raise ValueError("give [lo, hi], {min, max}, {values = [...]} or a non-empty list of allowed values")
-
-
-def rule_allows(rule: tuple, value: object) -> bool:
-    if rule[0] == "range":
-        return is_number(value) and rule[1] <= value <= rule[2]
-    return any(same_value(value, v) for v in rule[1])
-
-
-def describe_rule(rule: tuple) -> str:
-    return f"[{rule[1]:g}, {rule[2]:g}]" if rule[0] == "range" else "one of " + ", ".join(map(repr, rule[1]))
 
 
 def parse_day(value: object) -> datetime | None:
@@ -1308,8 +1280,10 @@ def research_settings(config: dict, name: str) -> dict | None:
     given = config.get("research", {}).get(name)
     if not isinstance(given, dict):
         raise AutoError(f"{name} has mode = \"research\" but auto/config.toml has no [research.{name}] table")
-    problems = [f"unknown key {k}" for k in sorted(set(given) - set(RESEARCH_DEFAULTS))]
-    rs = {**RESEARCH_DEFAULTS, **given, "name": name}
+    problems = [f"{k} is no longer used (the gate checks the input against [research.{name}.fixed] alone): delete it"
+                if k in RESEARCH_REMOVED else f"unknown key {k}"
+                for k in sorted(set(given) - set(RESEARCH_DEFAULTS))]
+    rs = {**RESEARCH_DEFAULTS, **{k: v for k, v in given.items() if k in RESEARCH_DEFAULTS}, "name": name}
     for key in ("start", "end", "partitions", "week_core_h", "term_core_h", "per_run_core_h"):
         if not rs[key]:
             problems.append(f"{key} is required")
@@ -1320,8 +1294,6 @@ def research_settings(config: dict, name: str) -> dict | None:
         problems.append(f"autonomy is a share between 0 and 1 (it is {rs['autonomy']})")
     if not isinstance(rs["partitions"], list) or not all(isinstance(p, str) for p in rs["partitions"]):
         problems.append("partitions must be a list of partition names")
-    if not isinstance(rs["free"], list) or not all(isinstance(p, str) for p in rs["free"]):
-        problems.append("free must be a list of key patterns")
     try:
         known = reader_table(config)
     except AutoError as exc:
@@ -1349,18 +1321,8 @@ def research_settings(config: dict, name: str) -> dict | None:
         rs["weekly_at"] = (WEEKDAYS.index(match.group(1).lower()), int(match.group(2)), int(match.group(3)))
     if not isinstance(rs["fixed"], dict):
         problems.append("[research.NAME.fixed] must be a table of key = value")
-    rules = []
-    if not isinstance(rs["ranges"], dict):
-        problems.append("[research.NAME.ranges] must be a table of key = rule")
-    else:
-        for key, spec in rs["ranges"].items():
-            try:
-                rules.append((key, range_rule(spec)))
-            except ValueError as exc:
-                problems.append(f"ranges {key}: {exc}")
     if problems:
         raise AutoError(f"[research.{name}] in auto/config.toml: " + "; ".join(problems))
-    rs["rules"] = rules
     rs["start_at"] = start
     rs["end_at"] = end + timedelta(days=1)  # the end day is part of the term
     return rs
@@ -1494,7 +1456,10 @@ def emu_problems(project: Path, run_dir: str) -> list[str]:
 
 def charter_problems(config: dict, rs: dict, project: Path, by_id: dict[str, dict], data: dict, kind: str,
                      run_dir: str = "") -> list[str]:
-    """Where a run's input leaves the charter: fixed values, and keys changed from the base run outside the ranges."""
+    """Where a run's input leaves the charter: the fixed values. Every other key is the agent's to choose.
+
+    Until there is a base run (a smoke a person passed) only smoke runs go, and a run uses the base run's adapter.
+    """
     flat = effective_input(project, run_dir, data)
     problems = []
     if data.get("simulator", {}).get("adapter", "") in ("emses", "emses_checkpoint"):
@@ -1516,25 +1481,6 @@ def charter_problems(config: dict, rs: dict, project: Path, by_id: dict[str, dic
     adapter = data.get("simulator", {}).get("adapter", "")
     if adapter != base_data.get("simulator", {}).get("adapter", ""):
         problems.append(f"the run uses {adapter or '?'}, the base run {base_data.get('simulator', {}).get('adapter') or '?'}")
-    keys = config["continue"]["keys"]
-    free = list(keys.get(adapter, keys.get("*", []))) + list(rs["free"])
-    base_flat = effective_input(project, base.get("run_dir", ""), base_data)
-    outside = []
-    for key in sorted(set(flat) | set(base_flat)):
-        if same_value(flat.get(key, MISSING), base_flat.get(key, MISSING)):
-            continue
-        if any(fnmatch.fnmatchcase(key, p) for p in free):
-            continue
-        rule = next((r for pattern, r in rs["rules"] if fnmatch.fnmatchcase(key, pattern)), None)
-        if rule is None:
-            outside.append(key)
-        elif key not in flat:
-            problems.append(f"{key} is in the base run's input but not in the run's")
-        elif not rule_allows(rule, flat[key]):
-            problems.append(f"{key} = {flat[key]!r} is outside the charter's range {describe_rule(rule)}")
-    if outside:
-        shown = ", ".join(outside[:8]) + (f" and {len(outside) - 8} more" if len(outside) > 8 else "")
-        problems.append(f"differs from the base run {base_id} in keys outside [research.{rs['name']}.ranges]: {shown}")
     return problems
 
 
@@ -1712,10 +1658,7 @@ def advice_files(project: Path) -> list[Path]:
 def asked_shas(state: dict, project: Path) -> dict:
     """The advice files the research agent was already asked to answer, by path, with their hash then."""
     asked = state.get("asked")
-    if isinstance(asked, dict):
-        return asked
-    review = latest_review(project)  # a state written before the directions: only the review's hash
-    return {str(review.relative_to(project)): state.get("review_sha", "")} if review else {}
+    return asked if isinstance(asked, dict) else {}
 
 
 def review_open(path: Path | None) -> list[str]:
@@ -1854,8 +1797,7 @@ def after_research_agent(name: str, project: Path, work: dict, minutes: float, a
         for run in trigger.get("runs", []) if trigger["kind"] == "early" else []:
             state.setdefault("early", {})[run["id"]] = run["job_id"]
     state["inbox_sha"] = file_sha(project / "research" / "INBOX.md")
-    review = latest_review(project)
-    state["review_sha"] = file_sha(review) if review else ""
+    state.pop("review_sha", None)  # until 0.4: the hash of the newest review alone
     state["asked"] = {str(p.relative_to(project)): file_sha(p) for p in advice_files(project)}
     day = at.date().isoformat()
     spent = {d: m for d, m in (state.get("minutes") or {}).items() if d >= (at.date() - timedelta(days=14)).isoformat()}
@@ -2628,15 +2570,10 @@ def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
             lines.append(f"  - {what}の file: `{trigger['path']}`。答えていない項目の書き出し:")
             lines += [f"    - {line[2:][:160]}" for line in trigger.get("lines", [])]
     fixed = "\n".join(f"  - `{k}` = {v!r}" for k, v in rs["fixed"].items()) or "  - なし"
-    open_ = "*" in rs["free"]
-    ranges = "\n".join(f"  - `{k}`: {describe_rule(r)}" for k, r in rs["rules"]) or (
-        "  - なし" if open_ else "  - なし（基準 run から変えられるのは終了時刻だけ）")
     numbers = "\n".join([
         f"- 基準 run: {rs['base_run'] or '未設定（smoke だけ投入できる）'}",
         "- 固定する値:", fixed,
-        "- 動かしてよい key と範囲:", ranges,
-        ("- 自由に変えてよい key: 固定する値と上の範囲のほかはすべて" if open_ else
-         f"- 自由に変えてよい key: {', '.join(rs['free']) or 'なし'}（と終了時刻・checkpoint の key）"),
+        "- 固定する値のほかの key は、どれも変えてよい",
     ])
     week = now()
     return {

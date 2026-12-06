@@ -33,7 +33,7 @@ hub auto の研究モードでは、指定した project で、auto の agent �
    終わり方は「問いの判定を満たしたら終える」にしないでください（下の「試行で分かったこと」）。
 4. **枠を書く。** `auto/config.toml` に `[projects.NAME]` の `mode = "research"` と `[research.NAME]` を足します（雛形の
    `templates/auto_config.toml` のコメント）。固定値は `[research.NAME.fixed]` に置き、gate が run の入力と照合します。
-   ほかの key を自由にするなら `free = ["*"]`。
+   ほかの key は agent が決めます。
 5. **有効にする。** `./hub auto enable NAME` の後、ループが動いていなければ `./hub auto start`。
 
 ## 自律の割合を段階で上げる

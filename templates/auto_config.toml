@@ -67,7 +67,7 @@ grain = ["run.steps", "checkpoint.*", "output.*"]
 #
 # [research.NAME]
 # charter = "research/CHARTER.md"
-# base_run = "R2026MMDD-NNNN"   # smoke を通した基準 run。fixed と ranges はこの run の入力と比べる（空なら smoke だけ通る）
+# base_run = "R2026MMDD-NNNN"   # 人が smoke を通した基準 run（空のあいだは smoke だけ通る）
 # start = "2026-12-01"
 # end = "2026-12-28"            # この日を過ぎたら計画をやめ、最終報告だけ書く
 # partitions = ["gr10451a"]
@@ -88,13 +88,10 @@ grain = ["run.steps", "checkpoint.*", "output.*"]
 # review_readers = ["codex", "claude", "gemini"]      # 点検者。毎回この中から使えるものを 1 つランダムに選ぶ（省略は codex）
 # directions_hours = 72         # この時間ごとに（LOG が変わっていれば）聞き役に「どこへ進むと面白い成果になるか」を聞き、研究の agent が答える（0 で止める）
 # directions_readers = ["codex", "claude", "gemini"]  # 聞き役。使えるもの全部に同じ問いを別々に聞く（省略は codex）
-# free = ["memo", "memo.*"]     # 基準 run から自由に変えてよい key（終了時刻と checkpoint の key も自由）
 #
-# [research.NAME.fixed]          # 固定値。run の入力（flat な key）と照合し、違えば投入しない
+# [research.NAME.fixed]          # 固定値（問いを決める値だけ）。run の入力（flat な key）と照合し、違えば投入しない。
+#                                # ほかの key は agent が決める。固定値を置かない project ではこの表を書かない
 # "meta.physical.species.0.temperature_ev" = 10.0
-#
-# [research.NAME.ranges]         # 基準 run から変えてよい key と範囲: [lo, hi]、{min, max}、{values = [...]}、値の list
-# "ptcond.objects.0.radius" = [5, 200]
 
 # 対象の project。./hub auto enable NAME / disable NAME が書き換える。
 #   analyze  完了・失敗した run を解析して LOG に書く（false なら sync だけ）

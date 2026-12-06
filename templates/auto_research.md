@@ -123,8 +123,7 @@ charter の範囲の中で、次を決めて進める。決めたことと採ら
   `--smoke <合格した smoke の run>` を付けて投入する。
   smoke は本計算と同じ格子・粒子数・箱にして、時間だけを短くするのを基本にする。上限に合わせて粒子数や箱を変えると、
   本計算がその設定を引き継いで系列の比較に交絡が入る。上限に入らないときは、変えるものと理由を `why` に書く。
-- 入力は charter の固定値を守り、基準 run `$base_run` から変えてよい key は下の「charter の数値」に従う。
-  終了時刻と checkpoint の key は自由に変えてよい。
+- 入力は charter の固定値（下の「charter の数値」）を守る。ほかの key は問いに答えるために決めてよい。
 - 投入: `$hub_auto submit RUN... --kind research|smoke [--smoke RUN] --basis "<根拠を 1 行>"`。継続は
   `--kind continue`（親から変えるのは終了時刻と checkpoint の key だけ）。`--check` で投入せずに検査だけできる。
   gate が通さなければ理由を読み、条件に合うよう作り直すか、提案に回す。
