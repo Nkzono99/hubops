@@ -115,7 +115,7 @@ class HubTest(unittest.TestCase):
         project = member(self.hub, "a")
         paper = self.hub.parent / "paper-x"
         paper.mkdir()
-        (self.hub / "papers").mkdir()
+        (self.hub / "papers").mkdir(exist_ok=True)
         (self.hub / "papers" / "x").symlink_to("../../paper-x")
         settings = self.hub / ".claude" / "settings.json"
         settings.parent.mkdir(exist_ok=True)

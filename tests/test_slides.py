@@ -148,7 +148,7 @@ class SlidesTest(unittest.TestCase):
         s = self.slides
         paper = self.hub.parent / "paper-x"
         png(paper / "figures" / "f" / "f.png", 800, 400)
-        (self.hub / "papers").mkdir()
+        (self.hub / "papers").mkdir(exist_ok=True)
         (self.hub / "papers" / "x").symlink_to(paper)
         self.call(s.cmd_new, "20261127")
         self.call(s.cmd_add, "20261127", "fig", "--section", "x", "--title", "図", "--figure", "papers/x/figures/f/f.png")

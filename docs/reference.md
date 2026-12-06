@@ -169,6 +169,26 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 - `./hub auto usage [--days N]` は、tick・agent・投入・質問・予約の数と、その間に終わった run を誰が記録したか
   （auto、対話の session、まだ誰も）を project ごとに出します。
 
+### 毎日のメール（`[digest]`）
+
+`auto/config.toml` に `[digest]` の `to` を書くと、ループが 1 日 1 回、`at`（既定 `"06:00"`、その node の時計）を過ぎた
+最初の機会に、全体の進みをまとめたメールを送ります。本文は agent が書きます（`templates/auto_digest.md`）。
+
+```toml
+[digest]
+to = "you@example.org"
+at = "06:00"
+```
+
+- **中身**: 決めること（proposal、question、`decide:`、論文の未決）、分かったこと（project ごと）、動いているもの、
+  やったほうがいいこと（3 件まで）。図は `max_images`（既定 6）枚、1 枚 `max_image_mb`（既定 3）MB まで付きます。
+- **仕組み**: hub auto が `./hub status --peek`・`./hub auto status`・前回からの tick の報告を `auto/digest/DATE/input/` に
+  置き、agent がその directory の `mail.md` と `figures/` だけを書きます。`mail.md` の `![caption](figures/NAME.png)` の行が
+  図の位置で、メールは本文（text）と、図を文中に並べた HTML の両方を持ちます。送るのは hub auto で、宛先は設定からだけ取ります
+  （`sendmail` の command は `[digest] sendmail` で替えられます。既定は `/usr/sbin/sendmail -t -i`）。
+- **試す**: `./hub auto digest --no-send` は `mail.md` と `mail.eml` を書くだけ、`./hub auto digest` はいま書いて送ります。
+- 失敗した日は `retry_hours`（既定 2）時間おきにやり直します。pause の間は送りません。状態は `./hub auto status` の `digest:` の行。
+
 ### 研究モード（実験的機能）
 
 始め方と運用の注意は [研究モード](research-mode.md)。設定の名前や既定値は今後も変わります。

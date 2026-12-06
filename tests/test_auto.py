@@ -731,6 +731,76 @@ class AutoTest(AutoBase):
 
 
 
+class DigestTest(AutoBase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.box = self.hub.parent / "sent.eml"
+        catcher = self.hub.parent / "sendmail.py"
+        catcher.write_text(f"import sys\nopen({str(self.box)!r}, 'wb').write(sys.stdin.buffer.read())\n", encoding="utf-8")
+        self.config["digest"].update(to="me@example.org", at="06:00", sendmail=[sys.executable, str(catcher)])
+        self.auto.command_text = lambda command, timeout=300: "status of the hub\n"
+
+    def test_the_mail_is_due_once_a_day_from_the_set_time(self) -> None:
+        day = self.auto.now().replace(hour=5, minute=0, second=0, microsecond=0)
+        self.assertTrue(self.auto.digest_due(self.config, day))                      # nothing sent yet
+        self.auto.write_json(self.auto.AUTO / "digest" / "state.json",
+                             {"sent_at": self.auto.stamp(day - timedelta(hours=22))})  # yesterday 07:00
+        self.assertFalse(self.auto.digest_due(self.config, day))                     # 05:00: not yet
+        self.assertTrue(self.auto.digest_due(self.config, day + timedelta(hours=1, minutes=1)))
+        self.auto.write_json(self.auto.AUTO / "digest" / "state.json",
+                             {"sent_at": self.auto.stamp(day - timedelta(hours=22)),
+                              "tried_at": self.auto.stamp(day + timedelta(hours=1, minutes=5))})
+        self.assertFalse(self.auto.digest_due(self.config, day + timedelta(hours=2)))  # a failed try waits
+        self.assertTrue(self.auto.digest_due(self.config, day + timedelta(hours=4)))
+        self.config["digest"]["to"] = ""
+        self.assertFalse(self.auto.digest_due(self.config, day + timedelta(hours=4)))
+        self.config["digest"]["at"] = "25:00"
+        with self.assertRaises(self.auto.AutoError):
+            self.auto.digest_clock(self.config)
+
+    def test_the_agents_mail_goes_out_with_its_figures(self) -> None:
+        png = bytes.fromhex("89504e470d0a1a0a") + b"x" * 32
+
+        def agent(config, name, folder, tick, logs, prompt, *rest, **kw):
+            self.assertNotIn("$", prompt)
+            self.assertIn("input/status.txt", prompt)
+            (folder / "mail.md").write_text(
+                "件名: 12-07 朝の進捗\n\n## 決めること\n\n- **提案 #4** を承認するか\n\n"
+                "![半径ごとの電場](figures/01-field.png)\n\n![外の file](../../config.toml)\n", encoding="utf-8")
+            (folder / "figures" / "01-field.png").write_bytes(png)
+            (folder / "figures" / "02-extra.png").write_bytes(png)
+            (folder / "figures" / "03-big.png").write_bytes(b"x" * 4_000_000)
+            return {"exit": 0, "reason": "", "minutes": 0.1, "last": ""}
+
+        self.auto.run_agent = agent
+        said = []
+        result = self.auto.run_digest(self.config, lambda: "", lambda **_: None, said.append)
+        self.assertTrue(result["sent"], said)
+        import email
+        import email.policy
+        message = email.message_from_bytes(self.box.read_bytes(), policy=email.policy.default)
+        self.assertEqual(message["To"], "me@example.org")
+        self.assertEqual(message["Subject"], "[hub] 12-07 朝の進捗")
+        text = message.get_body(("plain",)).get_content()
+        self.assertIn("［図 01-field.png］半径ごとの電場", text)
+        self.assertNotIn("件名", text)
+        names = [part.get_filename() for part in message.walk() if part.get_content_maintype() == "image"]
+        self.assertEqual(names, ["01-field.png", "02-extra.png"])
+        self.assertIn("cid:fig1", message.get_body(("html",)).get_content())
+        self.assertTrue(any("03-big.png" in note for note in result["notes"]))
+        self.assertFalse(self.auto.digest_due(self.config))
+        self.assertEqual([e["sent"] for e in self.auto.ledger() if e["event"] == "digest"], [True])
+        self.assertIn("digest: daily mail at 06:00", self.auto.digest_line(self.config))
+
+    def test_no_mail_is_sent_when_the_agent_writes_none(self) -> None:
+        self.auto.run_agent = lambda *a, **kw: {"exit": 0, "reason": "", "minutes": 0.1, "last": ""}
+        result = self.auto.run_digest(self.config, lambda: "", lambda **_: None, lambda _: None)
+        self.assertFalse(result["sent"])
+        self.assertIn("no mail.md", result["problem"])
+        self.assertFalse(self.box.exists())
+        self.assertFalse(self.auto.digest_due(self.config))      # waits retry_hours before the next try
+
+
 class AutoCommitTest(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()

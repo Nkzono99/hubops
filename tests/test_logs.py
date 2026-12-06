@@ -66,7 +66,7 @@ class LogTest(unittest.TestCase):
         (run / "analysis/render-101.out").touch()
         (self.directory / "science.log").touch()
         (self.directory / "loop").symlink_to(self.project)
-        (self.hub / "papers").mkdir()
+        (self.hub / "papers").mkdir(exist_ok=True)
         paper = self.hub.parent / "paper"
         (paper / "figures").mkdir(parents=True)
         (paper / "paper.toml").touch()

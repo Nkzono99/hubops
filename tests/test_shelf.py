@@ -85,7 +85,7 @@ class ShelfTest(unittest.TestCase):
         res = self.hub_cmd("restore", "archive/projects/a/")
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
         self.assertEqual(os.readlink(self.hub / "projects/a"), "../../project_a")
-        self.assertFalse((self.hub / "archive").exists())  # an empty shelf leaves no directory behind
+        self.assertEqual(list((self.hub / "archive" / "projects").iterdir()), [])  # the place stays, empty
         self.assertIn("| `projects/a/` | emses | goal a |", self.agents())
         self.assertEqual([p.name for p in projects.member_paths(self.hub)], ["a", "b"])
         self.assertEqual(self.shelf(), {})
@@ -112,7 +112,7 @@ class ShelfTest(unittest.TestCase):
         self.assertEqual(res.returncode, 2)
         res = self.hub_cmd("archive", "papers/a")  # deferred -> archived keeps the row and the reason
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
-        self.assertFalse((self.hub / "deferred").exists())
+        self.assertEqual(list((self.hub / "deferred" / "projects").iterdir()), [])  # the place stays, empty
         self.assertEqual((self.hub / "archive/papers/a").resolve(), real)
         entry = self.shelf()["papers/a"]
         self.assertEqual((entry["why"], entry.get("until")), ("投稿後に再開", None))
@@ -153,7 +153,7 @@ class ShelfTest(unittest.TestCase):
         self.assertEqual(self.hub_cmd("archive", "b").returncode, 0)
         res = self.hub_cmd("detach", "b")
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
-        self.assertFalse((self.hub / "archive").exists())
+        self.assertEqual(list((self.hub / "archive" / "projects").iterdir()), [])  # the place stays, empty
         self.assertEqual(self.shelf(), {})
         self.assertNotIn("`projects/b/`", self.agents())
         self.assertTrue((self.hub.parent / "project_b").is_dir())

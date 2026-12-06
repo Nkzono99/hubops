@@ -126,7 +126,7 @@ class GroupTest(unittest.TestCase):
         self.ok("move", "a", "terrain")  # set aside: only where restore puts it changes
         self.ok("restore", "a")
         self.assertEqual((self.hub / "projects/terrain/a").resolve(), self.a)
-        self.assertFalse((self.hub / "deferred").exists())
+        self.assertEqual(list((self.hub / "deferred" / "projects").iterdir()), [])  # the place stays, empty
         self.assertEqual(self.agents(), ["| `projects/b/` | beach | goal b |", "| `projects/terrain/a/` | emses | goal a |"])
 
     def test_a_name_held_twice_is_reported_and_refused(self) -> None:

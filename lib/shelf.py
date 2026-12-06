@@ -126,11 +126,14 @@ def move_link(src: Path, dst: Path) -> None:
 
 
 def prune(parent: Path) -> None:
-    """Drop PARENT and the directories above it once empty: a group left empty, archive/projects/ and archive/.
+    """Drop PARENT and the directories above it once empty: a group left empty, also under archive/projects/.
 
-    projects/ and papers/ themselves stay.
+    projects/ and papers/ themselves stay, and so do the places ./hub init makes (deferred/ and archive/
+    with their projects/ and papers/).
     """
     keep = {HUB, HUB / "projects", HUB / "papers"}
+    for top in SHELVES.values():
+        keep |= {HUB / top, HUB / top / "projects", HUB / top / "papers"}
     while parent not in keep and HUB in parent.parents:
         try:
             parent.rmdir()

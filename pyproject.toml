@@ -56,6 +56,8 @@ packages = ["src/hubops"]
 "templates/auto_review.md" = "hubops/_runtime/templates/auto_review.md"
 "templates/auto_directions.md" = "hubops/_runtime/templates/auto_directions.md"
 "templates/auto_paper.md" = "hubops/_runtime/templates/auto_paper.md"
+"templates/auto_digest.md" = "hubops/_runtime/templates/auto_digest.md"
+"templates/dirs" = "hubops/_runtime/templates/dirs"
 "LICENSE" = "hubops/_runtime/LICENSE"
 
 [tool.hatch.build.targets.sdist]

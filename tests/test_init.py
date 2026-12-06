@@ -32,6 +32,13 @@ class InitTest(unittest.TestCase):
         self.assertIn("人が行う準備は hub の `init`", (self.hub / "AGENTS.md").read_text())
         self.assertIn("uv tool install", (self.hub / "AGENTS.md").read_text())
         self.assertEqual((self.hub / "CLAUDE.md").read_text(), "@AGENTS.md\n")
+        for place in ("projects", "papers", "slides", "deferred/projects", "deferred/papers",
+                      "archive/projects", "archive/papers"):
+            self.assertTrue((self.hub / place).is_dir(), place)
+        self.assertIn("./hub slides new", (self.hub / "slides/README.md").read_text())
+        (self.hub / "papers/README.md").write_text("mine\n")
+        cli.initialize(self.hub)                                  # a refresh keeps an edited note
+        self.assertEqual((self.hub / "papers/README.md").read_text(), "mine\n")
 
     def test_hub_works_after_the_bootstrap_cache_is_deleted_without_runo_on_path(self) -> None:
         cache = self.base / "uv-cache"

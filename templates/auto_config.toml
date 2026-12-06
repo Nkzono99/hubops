@@ -103,3 +103,11 @@ grain = ["run.steps", "checkpoint.*", "output.*"]
 #   analyze  完了・失敗した run を解析して LOG に書く（false なら sync だけ）
 #   continue 継続を投入する / derive 小さい派生を投入する（false なら提案に回す）
 #   total    この project の週の上限（core-h、省略可）
+
+# 毎日 1 通のメール（全体の進み、決めること、やったほうがいいこと。agent が書き、図を付ける）。to を書くと有効。
+# ループが at の時刻を過ぎた最初の機会に送る。手で試すなら ./hub auto digest --no-send（auto/digest/DATE/mail.md を書くだけ）。
+# [digest]
+# to = "you@example.org"
+# at = "06:00"                   # 送る時刻（この node の時計、HH:MM）
+# max_images = 6                 # 付ける図の数と、1 枚の大きさ（MB）
+# max_image_mb = 3

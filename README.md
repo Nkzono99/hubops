@@ -76,6 +76,8 @@ hub/
 └── .hub/                  hubops のコード・Python path・状態
 ```
 
+`hubops init` はこれらの directory を空のまま作り、それぞれに使い方を数行書いた `README.md` を置きます。
+
 一覧・規則・`board.html`・`slides/` は hub に置き、run や解析・論文の実体は各 directory に
 残します。`projects/` と `papers/` は symlink なので、それぞれを直接開いて単独で使うことも
 そのままできます。hubops のコードは `.hub/runtime/` に保存するため、`uvx` のキャッシュを削除

@@ -78,6 +78,12 @@ if [ "$cmd" = init ]; then
   [ -e "$hub/CLAUDE.md" ] || echo "@AGENTS.md" > "$hub/CLAUDE.md"
   member_section > /dev/null
   member_section obsops > /dev/null
+  # The places a hub uses, made up front with a note each, so that a new user sees what a hub can hold.
+  mkdir -p "$hub/papers" "$hub/slides" "$hub/deferred/projects" "$hub/deferred/papers" \
+           "$hub/archive/projects" "$hub/archive/papers" || exit 1
+  for place in projects papers slides deferred archive; do
+    [ -e "$hub/$place/README.md" ] || cp "$code/templates/dirs/$place.md" "$hub/$place/README.md" || exit 1
+  done
   echo "hub directory ready: $hub"
   echo "open Codex or Claude Code in this directory; AGENTS.md explains how the agent attaches or creates projects"
   exit 0
@@ -170,9 +176,10 @@ case "$cmd" in
         rm "$legacy" || exit 1
       fi
       rm "$link" || exit 1
-      # drop a group left empty, and archive/projects/ and archive/ once empty
+      # drop a group left empty (projects/ and the shelves' projects/ stay)
       d=$(dirname "$link")
-      while [ "$d" != "$hub" ] && [ "$d" != "$hub/projects" ] && [ "${d#$hub/}" != "$d" ] && rmdir "$d" 2>/dev/null; do
+      while [ "$d" != "$hub" ] && [ "$d" != "$hub/projects" ] && [ "$(basename "$d")" != projects ] \
+            && [ "${d#$hub/}" != "$d" ] && rmdir "$d" 2>/dev/null; do
         d=$(dirname "$d")
       done
       projects remove "$name" && relink || exit 1
