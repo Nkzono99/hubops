@@ -211,6 +211,14 @@ class AutoTest(AutoBase):
         self.add_run("A3", parent=parent, params={"run.batch_count": 200})
         _, problems = self.auto.gate(self.config, "demo", self.project, ["A3"], "continue")
         self.assertTrue(any("max_auto_chain" in p for p in problems), problems)
+        # a research project continues its own runs as a matter of course: its own limits bound it instead
+        self.auto.set_project_table("demo", {"mode": "research", "analyze": True, "continue": True})
+        table = ('\n[research.demo]\nstart = "2026-01-01"\nend = "2099-01-01"\npartitions = ["gr20001a"]\n'
+                 'autonomy = 1.0\nweek_core_h = 100000\nterm_core_h = 100000\nper_run_core_h = 100000\n')
+        with open(self.auto.AUTO / "config.toml", "a", encoding="utf-8") as handle:
+            handle.write(table)
+        _, problems = self.auto.gate(self.auto.load_config(), "demo", self.project, ["A3"], "continue")
+        self.assertFalse(any("max_auto_chain" in p for p in problems), problems)
 
     def test_the_weekly_partition_and_core_limits_apply(self) -> None:
         self.config["budget"]["partition"] = {"gr20001a": 100}

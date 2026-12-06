@@ -2090,7 +2090,8 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
                     problems.append(f"{rid}: {cost:,.0f} core-h is over the continuation limit {limit:,.0f} "
                                     f"(continue_per_run, and the parent's {spent:,.0f} core-h used)")
                 depth = chain_depth(project, by_id, run)
-                if depth > int(config["auto"]["max_auto_chain"]):
+                # a research project continues its own runs as a matter of course; its week, term and per-run limits bound it
+                if rs is None and depth > int(config["auto"]["max_auto_chain"]):
                     problems.append(f"{rid} would be auto's continuation number {depth} in a row "
                                     f"(max_auto_chain {config['auto']['max_auto_chain']}); propose it")
         elif kind == "derive" and cost > float(budget["derived_per_run"]):
@@ -2600,7 +2601,8 @@ def budget_text(config: dict, name: str) -> str:
         f"- 合計: {spent['total']:,.0f} / {budget['total']:,}（残り {max(budget['total'] - spent['total'], 0):,.0f}）",
         f"- うち派生: {spent['derived']:,.0f} / {budget['derived_total']:,}。派生 1 本は {budget['derived_per_run']:,} 以下",
         f"- 継続 1 本: {budget['continue_per_run']:,} 以下、かつ親 run の実績 × {budget['continue_parent_factor']:g} 以下。"
-        f"auto の継続が続くのは {config['auto']['max_auto_chain']} 回まで",
+        + ("継続の回数の上限は研究モードには無い" if (config["projects"].get(name) or {}).get("mode") == "research"
+           else f"auto の継続が続くのは {config['auto']['max_auto_chain']} 回まで"),
         "- partition ごと: " + ", ".join(
             f"{p} {spent['partition'].get(p, 0):,.0f} / {cap:,}" for p, cap in budget["partition"].items()
         ) + "（ここに無い partition には投入できない）",

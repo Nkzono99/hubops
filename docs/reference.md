@@ -256,7 +256,8 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
   - 自律の枠: auto 自身の投入（continue・derive・branch・research・smoke）は、直近 `window_days` 日で `autonomy × week_core_h`、
     期間で `autonomy × term_core_h` まで。超える分は `hub auto propose --run RUN` で提案になり、人が `./hub auto approve N` で投入します。
     承認した提案は自律の枠には数えず、project の `week_core_h`・`term_core_h` には数えます。
-  - auto 全体の週の合計・partition・同時コア・show_my_time の下限も今どおりかかります。
+  - auto 全体の週の合計・partition・同時コア・show_my_time の下限も今どおりかかります。安全網の「auto の継続は `max_auto_chain` 回まで」は
+    研究モードの project にはかけません（継続を重ねるのが普通で、週・期間・1 本の枠が量を抑えます）。
 - **取り消し**: `hub auto cancel-own RUN... --why TEXT` は、hub-auto が作って待機・実行中の run だけを止めます（台帳に残る）。
 - **charter と枠の保護**: 研究モードの agent の前後で `auto/config.toml` と charter を比べ、変わっていれば元に戻して hub auto を
   pause し、報告に出します（変わった方は `auto/ticks/ID/NAME.changed.*` に残る）。agent の実行中に変わると、その後の投入はすべて
