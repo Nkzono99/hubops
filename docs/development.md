@@ -15,6 +15,9 @@ cd hubops
 - `src/hubops/` が `hubops init` の入口で、`hub`・`lib/`・`templates/`・`skills/` を配布します。
 - `lib/*.py` は `RUNOPS_HUB_DIR`（`./hub` が設定する）を hub directory として扱います。
 - Python は `uvx` 仮想環境への symlink を解決して `.hub/python` に記録し、通常の Python 3.11 以上も利用できます。
+- `vscode/` は hub を VS Code で見るための拡張の試作です（project の一覧、hub auto の対象と設定、エクスプローラーの印、
+  あなた待ちの提案・質問への返事）。hub の file は読むだけで、返事は確認の後に `./hub auto` を端末で実行して伝えます。
+  PyPI の配布物には入りません。入れ方とテストは [vscode/README.md](../vscode/README.md)。
 
 ## テストと配布物チェック
 
