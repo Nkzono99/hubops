@@ -1,0 +1,288 @@
+{
+  "name": "hubops-vscode",
+  "displayName": "hubops",
+  "description": "A hub directory at a glance: what each project is doing, where hub auto is on and how it is set, and what waits for you",
+  "version": "0.0.1",
+  "publisher": "nkzono99",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nkzono99/hubops.git",
+    "directory": "vscode"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "hubops",
+          "title": "hubops",
+          "icon": "media/hub.svg"
+        }
+      ]
+    },
+    "views": {
+      "hubops": [
+        {
+          "id": "hubops.projects",
+          "name": "projects"
+        },
+        {
+          "id": "hubops.auto",
+          "name": "hub auto"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "hubops.projects",
+        "contents": "hub の directory（`hubops init` で作った、`.hub/` と `projects/` のある directory）がこの workspace に見つかりません。\n[hub の場所を設定する](command:workbench.action.openSettings?%22hubops.hubPath%22)",
+        "when": "!hubops.found"
+      },
+      {
+        "view": "hubops.auto",
+        "contents": "hub auto はこの hub でまだ使われていません（`auto/config.toml` がありません）。",
+        "when": "hubops.found && !hubops.auto"
+      }
+    ],
+    "commands": [
+      {
+        "command": "hubops.refresh",
+        "title": "hubops: 読み直す",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "hubops.openConfig",
+        "title": "hubops: auto/config.toml を開く",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "hubops.autoStatus",
+        "title": "hubops: ./hub auto status を端末で実行",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "hubops.status",
+        "title": "hubops: ./hub status --peek を端末で実行",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "hubops.openLog",
+        "title": "LOG.md を開く",
+        "icon": "$(book)"
+      },
+      {
+        "command": "hubops.openProjectConfig",
+        "title": "auto の設定を開く",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "hubops.revealProject",
+        "title": "エクスプローラーで表示",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "hubops.openProjectWindow",
+        "title": "project を新しいウィンドウで開く",
+        "icon": "$(empty-window)"
+      },
+      {
+        "command": "hubops.openTerminal",
+        "title": "project で端末を開く",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "hubops.approve",
+        "title": "提案を承認する（approve）",
+        "icon": "$(check)"
+      },
+      {
+        "command": "hubops.reject",
+        "title": "提案を却下する（reject）",
+        "icon": "$(close)"
+      },
+      {
+        "command": "hubops.answer",
+        "title": "質問に答えて auto に戻す",
+        "icon": "$(reply)"
+      },
+      {
+        "command": "hubops.release",
+        "title": "質問を閉じて auto に戻す（release）",
+        "icon": "$(debug-continue)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "hubops.refresh",
+          "when": "view == hubops.projects || view == hubops.auto",
+          "group": "navigation@1"
+        },
+        {
+          "command": "hubops.status",
+          "when": "view == hubops.projects",
+          "group": "navigation@2"
+        },
+        {
+          "command": "hubops.autoStatus",
+          "when": "view == hubops.auto",
+          "group": "navigation@2"
+        },
+        {
+          "command": "hubops.openConfig",
+          "when": "view == hubops.auto",
+          "group": "navigation@3"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "hubops.openLog",
+          "when": "viewItem =~ /^project/",
+          "group": "inline@1"
+        },
+        {
+          "command": "hubops.openProjectConfig",
+          "when": "viewItem == project.auto",
+          "group": "inline@2"
+        },
+        {
+          "command": "hubops.revealProject",
+          "when": "viewItem =~ /^project/",
+          "group": "1@1"
+        },
+        {
+          "command": "hubops.openTerminal",
+          "when": "viewItem =~ /^project/",
+          "group": "1@2"
+        },
+        {
+          "command": "hubops.openProjectWindow",
+          "when": "viewItem =~ /^project/",
+          "group": "1@3"
+        },
+        {
+          "command": "hubops.approve",
+          "when": "viewItem == proposal.open",
+          "group": "inline@1"
+        },
+        {
+          "command": "hubops.reject",
+          "when": "viewItem =~ /^proposal/",
+          "group": "inline@2"
+        },
+        {
+          "command": "hubops.approve",
+          "when": "viewItem == proposal.open",
+          "group": "1@1"
+        },
+        {
+          "command": "hubops.reject",
+          "when": "viewItem =~ /^proposal/",
+          "group": "1@2"
+        },
+        {
+          "command": "hubops.answer",
+          "when": "viewItem == question.research",
+          "group": "1@1"
+        },
+        {
+          "command": "hubops.release",
+          "when": "viewItem =~ /^question/",
+          "group": "1@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "hubops.openLog",
+          "when": "false"
+        },
+        {
+          "command": "hubops.openProjectConfig",
+          "when": "false"
+        },
+        {
+          "command": "hubops.revealProject",
+          "when": "false"
+        },
+        {
+          "command": "hubops.openProjectWindow",
+          "when": "false"
+        },
+        {
+          "command": "hubops.openTerminal",
+          "when": "false"
+        },
+        {
+          "command": "hubops.approve",
+          "when": "false"
+        },
+        {
+          "command": "hubops.reject",
+          "when": "false"
+        },
+        {
+          "command": "hubops.answer",
+          "when": "false"
+        },
+        {
+          "command": "hubops.release",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "hubops",
+      "properties": {
+        "hubops.hubPath": {
+          "type": "string",
+          "default": "",
+          "description": "hub の directory。空なら workspace の folder から探す（.hub/ と projects/ のある folder）。"
+        },
+        "hubops.refreshSeconds": {
+          "type": "number",
+          "default": 60,
+          "minimum": 10,
+          "description": "hub auto の状態と設定を読み直す間隔（秒）。別の login node で動くループの変化は file の監視では届かないので、時間で読み直す。"
+        },
+        "hubops.runsRefreshMinutes": {
+          "type": "number",
+          "default": 5,
+          "minimum": 1,
+          "description": "各 project の run の状態（manifest）を読み直す間隔（分）。"
+        },
+        "hubops.explorerBadges": {
+          "type": "boolean",
+          "default": true,
+          "description": "エクスプローラーの projects/ の各 project に hub auto の印（A / R と色）を、papers/ の各論文に区分の印（投 / 進）を付ける。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node18 --external:vscode --outfile=out/extension.js",
+    "check": "tsc --noEmit",
+    "test": "npm run build && esbuild src/model.ts --bundle --platform=node --format=cjs --target=node18 --outfile=out/model.js && node --test test/*.test.cjs",
+    "package": "npm run check && npm run build -- --minify && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "~1.85.0",
+    "@vscode/vsce": "^3.0.0",
+    "esbuild": "^0.25.0",
+    "smol-toml": "^1.3.0",
+    "typescript": "^5.6.0"
+  }
+}
