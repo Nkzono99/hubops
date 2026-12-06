@@ -2,7 +2,7 @@
   "name": "hubops-vscode",
   "displayName": "hubops",
   "description": "A hub directory at a glance: what each project is doing, where hub auto is on and how it is set, and what waits for you",
-  "version": "0.0.1",
+  "version": "0.8.1",
   "publisher": "nkzono99",
   "license": "Apache-2.0",
   "repository": {
