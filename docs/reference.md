@@ -182,8 +182,8 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 - **起きるとき**: 完了・失敗した run（待ち時間なし。人と取り合わないので `quiet_hours` を待たない）、早期点検（auto の run が
   起動から `early_check_min` 分たっても進捗が動かない。job ごとに 1 回）、計画（auto の run が待機・実行中でない、または
   `research/PLAN.md` の「## 次の実験」に項目がある。自律の枠に残りがあり、前の計画から `plan_min_hours` 以上）、週の振り返り
-  （`weekly`）、人の書き込み（`research/INBOX.md` に「済 T…」の付いていない行があり、前回から変わった）。期間（`start`〜`end`）の後は
-  計画をやめ、最終報告（`research/REPORT.md`）を 1 回書かせます。1 日の agent の時間が `agent_minutes_per_day` に達したら、翌日まで起こしません。
+  （`weekly`）、人の書き込み（`research/INBOX.md` に「済 T…」の付いていない行があり、前回から変わった）、結び付けた論文の BRIEF の変更。
+  期間の終わり方は下の「期間の段と終わり方」。1 日の agent の時間が `agent_minutes_per_day` に達したら、翌日まで起こしません。
   状態は `auto/research/NAME.json` にあります。指示は `templates/auto_research.md` です。
 - **tick の間に起こす（`wake_min`）**: `[research.NAME]` に `wake_min = 5` と書くと、ループは tick を待つ間、その分数ごとに `squeue` を見て、
   auto が投入したその project の job が queue から抜けていたら、その project だけの tick をすぐに回します（`loop.log` に `wake: NAME: RUN (job N) left the queue`、
@@ -211,7 +211,28 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
   PLAN の「面白くなりそうな線」に入れて Q5 以降の問いとして進めます（`templates/auto_research.md` の 3 節と 6 節）。
   指示ではなく、従うかは研究の agent が決めます。どの reader も答えなければ `reader_retry_hours` の後にもう一度聞きます。
   時間は `agent_minutes_per_day` に数え、台帳に `directions` を残します。`directions_hours = 0` で止まります。
-- **reader（読み取りだけの役のモデル）**: 研究モードの役は 3 つで、実験（解析・計画・投入）は `[auto] runner`、点検と聞き役は reader が
+- **期間の段と終わり方**: 期間は 進行 → 収束 → 終わり → 最終報告の後 と進みます（`./hub auto status` の research の行に出ます）。
+  - 収束（期間の最後の `wrapup_days` 日、既定 3）: agent に「新しい問いと線を開かない」と伝え、gate は walltime が期間の終わりを
+    越える run を通しません。聞き役は起こしません。
+  - 終わり: 期間が終わったとき、agent が `hub auto finish --why TEXT` で申告したとき（charter の終わり方に当たる: 目的に答える絵が
+    描けた、総額を使い切った）、人が `./hub auto research finish NAME --why TEXT` で切り上げたとき。以後は投入をすべて拒みます。
+    最終報告（`research/REPORT.md`、形は `templates/auto_research.md` の 8 節）は、auto の run が待機・実行中でなく、記録の無い
+    完了 run も無くなってから書かせます。待つのは `final_wait_days`（既定 2）日までで、過ぎたら残る run を止めるか「未完」として書かせます。
+  - 最終報告の後: 遅れて終わった run の解析と INBOX への応答だけをし、status の行に `decide: … extend | close` と出ます。人が決めます。
+    `./hub auto research extend NAME --end DATE [--term CORE_H] [--week CORE_H]` は `[research.NAME]` の `end` と枠を書き換え、
+    REPORT.md を `research/reports/<前の end>.md` に移して進行に戻します（申告した finish の取り消しにも使えます）。
+    `./hub auto research close NAME` は `mode` を外して安全網に戻し、member の AGENTS.md の研究モードの注記を外します
+    （`[research.NAME]` は期間の記録として残ります。最終報告の前に閉じるなら `--force`）。どちらも tick が動いていないときだけ実行できます。
+- **論文との結び付け（`paper`、書く役）**: `[research.NAME]` に `paper = "<paperops project の絶対 path>"` と書くと、4 つ目の役
+  「書く役」が加わります。`paper_hours`（既定 72）ごとに `LOG.md` が変わっていれば、研究の agent の後に、runner を論文の directory で
+  起こします（書けるのは論文だけ。指示は `templates/auto_paper.md`）。書く役は project の記録を読み、論文の `BRIEF.md`
+  （主張 1 文、主要な発見、載せないもの、図の割り当て、これから要る計算）と論文の `LOG.md` を書き、hub auto が論文の repository に
+  commit します。BRIEF が変わると、研究の agent は次の tick で `brief` として読み、「これから要る計算」の各行に採る・採らないを
+  LOG に答えて計画に並べます（`templates/auto_research.md` の 9 節）。BRIEF の状態が `approved` なら、書く役は主張を変えず
+  「未決」に案を書きます。最終報告の後にもう 1 回、書く役が BRIEF を期間の終わりの状態にします。本文と図はこの版では書きません。
+  研究の agent は毎回 `research/RESULTS.md`（いまの答えの表: 採用している値、系列の設定、使わなくなった値）も書き直します。
+  時間は `agent_minutes_per_day` に数え、台帳に `paper` を残します。`paper_hours = 0` で止まります。
+- **reader（読み取りだけの役のモデル）**: 研究モードの役は、実験（解析・計画・投入）と書く役が `[auto] runner`、点検と聞き役は reader が
   受け持ちます。reader は `auto/config.toml` の `[readers.NAME]` に書き、`review_readers`・`directions_readers` で名前を並べます
   （省略すると runner そのものである reader `codex` だけ）。
   - `kind = "codex"`: runner を `--sandbox read-only` で呼びます。`args` で別のモデルにできます。
@@ -240,7 +261,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 - **charter と枠の保護**: 研究モードの agent の前後で `auto/config.toml` と charter を比べ、変わっていれば元に戻して hub auto を
   pause し、報告に出します（変わった方は `auto/ticks/ID/NAME.changed.*` に残る）。agent の実行中に変わると、その後の投入はすべて
   拒否されます。**人がこの 2 つを直すときは、先に `./hub auto pause --wait`（tick と agent が終わるまで待って戻る。`pause` だけでは動いている agent を待たない）、直したら `resume`。**
-- **人の command**: `./hub auto research init NAME`（`research/CHARTER.md` の雛形、`PLAN.md`、`INBOX.md`、`weekly/` を作る。
+- **人の command**: `./hub auto research finish|extend|close NAME`（上の「期間の段と終わり方」）、`./hub auto research init NAME`（`research/CHARTER.md` の雛形、`PLAN.md`、`INBOX.md`、`weekly/` を作る。
   既にある file は上書きしない。member の AGENTS.md に研究モードの注記を足す）、`./hub auto research status NAME`、
   `./hub auto tell NAME "..."`（INBOX に日付付きの 1 行を足す）。`./hub auto status` と `usage` に研究モードの行が出ます。
 - `./hub auto enable NAME` をやり直しても `mode` は残ります。研究モードをやめるには `mode` の行を消します。

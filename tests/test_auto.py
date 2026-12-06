@@ -38,6 +38,9 @@ FAKE_AGENT = textwrap.dedent("""\
     last = args[args.index("--output-last-message") + 1]
     reading = args[args.index("--sandbox") + 1] == "read-only"
     review = reading and os.environ.get("FAKE_REVIEW") is not None
+    if "研究モードの書く役" in prompt and os.environ.get("FAKE_BRIEF") is not None:
+        with open(os.path.join(args[args.index("--cd") + 1], "BRIEF.md"), "w") as f:
+            f.write(os.environ["FAKE_BRIEF"])
     asked = reading and "聞き役" in prompt and os.environ.get("FAKE_DIRECTIONS") is not None
     with open(last, "w") as f:
         f.write(os.environ["FAKE_DIRECTIONS"] if asked else os.environ["FAKE_REVIEW"] if review
@@ -1153,7 +1156,7 @@ class ResearchTest(AutoBase):
         self.auto.save_research_state("demo", {"plan_at": self.auto.stamp(), "weekly_at": self.auto.stamp()})
         result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
         self.assertEqual([e["event"] for e in self.auto.ledger() if e["event"] in ("review", "agent")], ["review"])
-        self.assertIn("答える項目なし", Path(result["report"]).read_text(encoding="utf-8"))
+        self.assertIn("研究の agent は起こさない", Path(result["report"]).read_text(encoding="utf-8"))
         self.research(review_hours=0)
         (self.project / "LOG.md").write_text("# Log\n\nchanged\n", encoding="utf-8")
         self.auto.save_research_state("demo", {"plan_at": self.auto.stamp(), "weekly_at": self.auto.stamp()})
@@ -1279,7 +1282,7 @@ class ResearchTest(AutoBase):
         self.own("R1")["status"] = "running"
         self.auto.save_research_state("demo", {"plan_at": self.auto.stamp(), "weekly_at": self.auto.stamp()})
         result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
-        self.assertIn("答える項目なし", Path(result["report"]).read_text(encoding="utf-8"))
+        self.assertIn("研究の agent は起こさない", Path(result["report"]).read_text(encoding="utf-8"))
         state = self.auto.research_state("demo")
         self.assertTrue(state["directions_tried_at"] and not state.get("directions_at"))
         triggers, _ = self.auto.research_triggers(self.config, self.auto.research_settings(self.config, "demo"),
@@ -1294,6 +1297,105 @@ class ResearchTest(AutoBase):
         self.readers(odd={"kind": "telepathy"})
         with self.assertRaisesRegex(self.auto.AutoError, "kind = 'telepathy'"):
             self.auto.reader_table(self.config)
+
+    # ------------------------------------------------------------ the end of a term and the paper
+
+    def quiet_main(self, *argv: str) -> int:
+        quiet = open(os.devnull, "w")
+        self.addCleanup(quiet.close)
+        with unittest.mock.patch("sys.stdout", quiet), unittest.mock.patch("sys.stderr", quiet):
+            return self.auto.main(list(argv))
+
+    def test_the_last_days_take_only_runs_that_end_within_the_term(self) -> None:
+        today = self.auto.now().date()
+        self.research(start=(today - timedelta(days=9)).isoformat(), end=(today + timedelta(days=1)).isoformat(),
+                      directions_hours=72)
+        rs = self.auto.research_settings(self.config, "demo")
+        self.assertEqual(self.auto.research_phase(rs, {}), "wrapup")
+        self.assertNotIn("directions", self.kinds())     # no new directions when there is no time to follow them
+        self.assertIn("plan", self.kinds())
+        self.own("R1", core_h=10)                         # 1 h: ends within the term
+        self.assertEqual(self.problems(["R1"]), [])
+        self.own("R2", core_h=380, **{"geometry.radius_um": 60})                # 38 h on 10 cores: runs past the end
+        self.assertTrue(any("runs past the end of the term" in p for p in self.problems(["R2"])))
+
+    def test_a_declared_finish_stops_the_submits_and_the_report_waits_for_the_runs(self) -> None:
+        self.own("R1")
+        os.environ["HUB_AUTO_TICK"] = self.TICK
+        self.addCleanup(os.environ.pop, "HUB_AUTO_TICK", None)
+        self.assertEqual(self.quiet_main("finish", "--why", "目的に答える絵が描けた", "--project", "demo"), 0)
+        os.environ.pop("HUB_AUTO_TICK")
+        self.assertTrue(any("declared finished" in p for p in self.problems(["R1"])))
+        self.assertEqual(self.quiet_main("research", "finish", "demo", "--why", "again"), 2)   # already over
+        self.assertEqual(self.kinds(), ["final"])
+        self.add_run("A1", status="running", adapter="emses", params=self.params(**{"geometry.radius_um": 70}))
+        self.assertEqual(self.kinds(), [])                # the report waits for auto's own run
+        state = self.auto.research_state("demo")
+        state["finish_at"] = self.auto.stamp(self.auto.now() - timedelta(days=3))
+        self.auto.save_research_state("demo", state)
+        work = self.work()                                # ... but no longer than final_wait_days
+        self.assertEqual([(t["kind"], t["active"]) for t in work["research"]["triggers"]], [("final", ["A1"])])
+        self.remember()
+        rs = self.auto.research_settings(self.config, "demo")
+        self.assertEqual(self.auto.research_phase(rs, self.auto.research_state("demo")), "ended")
+        self.assertEqual(self.kinds(), [])
+        self.assertIn("decide: ./hub auto research extend demo", self.auto.research_line(self.config, "demo"))
+
+    def test_after_the_report_the_person_extends_or_closes(self) -> None:
+        today = self.auto.now().date()
+        self.research(start=(today - timedelta(days=9)).isoformat(), end=(today - timedelta(days=1)).isoformat())
+        old_end = (today - timedelta(days=1)).isoformat()
+        self.assertIn("final", self.kinds())
+        self.remember()
+        report = self.project / "research" / "REPORT.md"
+        report.parent.mkdir(exist_ok=True)
+        report.write_text("# 最終報告\n", encoding="utf-8")
+        self.assertEqual(self.quiet_main("research", "close", "demo"), 0)
+        self.assertIsNone(self.auto.research_settings(self.auto.load_config(), "demo"))
+        text = (self.auto.AUTO / "config.toml").read_text(encoding="utf-8")
+        self.assertIn("# closed ", text)
+        self.assertIn("[research.demo]", text)            # kept as the record of the term
+        self.assertEqual(self.quiet_main("research", "extend", "demo", "--end", "2099-01-01"), 2)   # not in research mode
+        self.auto.set_project_table("demo", {"mode": "research", "analyze": True, "continue": True})
+        new_end = (today + timedelta(days=14)).isoformat()
+        self.assertEqual(self.quiet_main("research", "extend", "demo", "--end", "soon"), 2)
+        self.assertEqual(self.quiet_main("research", "extend", "demo", "--end", new_end, "--term", "5000"), 0)
+        rs = self.auto.research_settings(self.auto.load_config(), "demo")
+        self.assertEqual((rs["end"], rs["term_core_h"], rs["week_core_h"]), (new_end, 5000, 1000))
+        self.assertEqual(self.auto.research_phase(rs, self.auto.research_state("demo")), "run")
+        self.assertFalse(report.exists())
+        self.assertTrue((self.project / "research" / "reports" / f"{old_end}.md").is_file())
+        self.assertEqual([e["event"] for e in self.auto.ledger() if e["event"] in ("close", "extend")], ["close", "extend"])
+
+    def test_the_writer_keeps_the_papers_brief_and_the_research_agent_reads_it(self) -> None:
+        paper = self.hub.parent / "paper"
+        paper.mkdir()
+        (paper / "BRIEF.md").write_text("# BRIEF\n\n## 主張（1文）\n\n<!-- まだ無い -->\n\n## 問いと意義\n", encoding="utf-8")
+        subprocess.run(["git", "init", "-q", str(paper)], check=True)
+        self.research(paper=str(paper))
+        self.assertEqual(self.auto.brief_message(paper / "BRIEF.md"), "")
+        self.assertEqual(sorted(self.kinds()), ["paper", "plan"])       # an empty BRIEF is nothing to read yet
+        self.configure_fake_agent(sleep=0)
+        os.environ["FAKE_BRIEF"] = "# BRIEF\n\n## 主張（1文）\n\n半径 15 m 以上では平面の値に一致する。\n\n## 問いと意義\n"
+        self.addCleanup(os.environ.pop, "FAKE_BRIEF", None)
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        tick_dir = next((self.auto.AUTO / "ticks").glob("T*"))
+        prompt = (tick_dir / "demo.prompt.md").read_text(encoding="utf-8")
+        self.assertNotIn("paper", prompt.split("## 起きた理由")[1].split("## 最初に読むもの")[0])
+        self.assertIn("BRIEF はまだ書かれていない", prompt)
+        writer = (tick_dir / "demo.paper.prompt.md").read_text(encoding="utf-8")
+        self.assertIn("初回", writer)
+        self.assertNotIn("$", writer.split("## 研究の状況")[0])
+        self.assertIn("半径 15 m", self.auto.brief_message(paper / "BRIEF.md"))
+        events = [e for e in self.auto.ledger() if e["event"] in ("agent", "paper")]
+        self.assertEqual([(e["event"], e["exit"]) for e in events], [("agent", 0), ("paper", 0)])
+        self.assertIn("書く役", Path(result["report"]).read_text(encoding="utf-8"))
+        state = self.auto.research_state("demo")
+        self.assertTrue(state["paper_at"] and state["paper_log_sha"])
+        triggers = self.work()["research"]["triggers"]
+        self.assertEqual([t["kind"] for t in triggers], ["brief"])     # the writer waits paper_hours; the agent reads
+        self.remember()
+        self.assertEqual(self.kinds(), [])
 
     def test_cancel_own_stops_only_auto_runs_that_wait_or_run(self) -> None:
         calls = []

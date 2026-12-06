@@ -15,7 +15,7 @@ hub auto の研究モードでは、指定した project で、auto の agent �
 | agent が起きるとき | 完了から `quiet_hours` たっても記録の無い run があるとき | 自分の run の完了、計画の空き、週の振り返り、人の書き込み、点検 |
 | 次の run | 継続、小さい派生、承認済みの分岐。新しい問いは提案に回す | charter の範囲で agent が設計して投入する |
 | 予算 | auto 全体の週の枠 | project ごとの週の枠と期間の総額（auto 全体の枠の内訳に入る） |
-| 人がすること | run ごとの記録と判断 | charter を書く。週報を読み、必要なら INBOX で伝える |
+| 人がすること | run ごとの記録と判断 | charter を書く。論文の BRIEF と週報を読み、必要なら INBOX で伝える。期間の後に延長か終了を決める |
 
 同じループ、gate、台帳、`pause`・`stop`・`hold` の上に載せてあるので、止め方と予算の数え方は安全網と同じです。
 
@@ -36,6 +36,29 @@ hub auto の研究モードでは、指定した project で、auto の agent �
    ほかの key は agent が決めます。
 5. **有効にする。** `./hub auto enable NAME` の後、ループが動いていなければ `./hub auto start`。
 
+## 論文と結び付ける
+
+研究には、試行錯誤と、結果を論文にまとめる過程があります。研究の agent が書く LOG・PLAN・週報は試行の記録で、
+「何を主張するか」「何を載せないか」「主張に要る計算はどれか」を書く場所がありません。`[research.NAME]` に
+`paper = "<paperops project の絶対 path>"` と書くと、別の agent（書く役）が project の記録から論文の `BRIEF.md` を書き、
+研究の agent は BRIEF の「これから要る計算」を読んで計画に並べます。
+
+- 論文は `pops init --track progress --source <project>` で作っておきます。最初から付けても、結果が出てから付けても構いません。
+  書く役は、手元の結果で言える主張を選びます。
+- 人が進み具合を見る入口は BRIEF です。主張 1 文と「載せないもの」を読めば向きが分かり、直したいところは BRIEF に直接書けます
+  （書く役は次の回に、人の変更を著者の判断として読みます）。主張を固定したいときは BRIEF の状態を `approved` にします。
+- 書く役は実験の経緯を持ちません。経緯を持たない読み手が読めるように、研究の agent は `research/RESULTS.md`（いまの答えの表）を
+  保ちます。
+- 書く役が書くのは BRIEF までです。本文と図は、対話の session で paper-* の skill を使って書きます。
+
+## 期間の終わり
+
+期間の最後の 3 日は収束（新しい線を開かない）で、期間が終わるか、agent が終わりを申告する（`hub auto finish`）か、
+人が切り上げる（`./hub auto research finish NAME --why ...`）と、投入が止まり、自分の run が片付いてから最終報告
+（`research/REPORT.md`）が出ます。その後は `./hub auto status` に `decide: … extend | close` と出るので、報告と論文の BRIEF を読んで
+決めます。延長は `./hub auto research extend NAME --end DATE [--term CORE_H]`、終えるなら `./hub auto research close NAME`
+（安全網に戻り、人が run を直接作れるようになります）。どちらも先に `./hub auto pause --wait` します。
+
 ## 自律の割合を段階で上げる
 
 `autonomy` は、週と期間の枠のうち agent が自分の判断で投入できる割合です。超える計画は提案に積まれ、人が
@@ -50,7 +73,8 @@ hub auto の研究モードでは、指定した project で、auto の agent �
 
 ## 人がすること
 
-- **週報を読む。** `research/weekly/` に週ごとの振り返り（問いごとの進展、使った計算、次の週の配分）が出ます。
+- **BRIEF と週報を読む。** 論文を結び付けていれば、その `BRIEF.md` がいまの主張です。`research/weekly/` に週ごとの振り返り
+  （問いごとの進展、使った計算、次の週の配分）、`research/RESULTS.md` にいまの答えの表が出ます。
 - **伝えたいことは INBOX に書く。** `./hub auto tell NAME "..."` で 1 行足すと、次の tick で agent が読み、LOG に対応を書きます。
 - **その project で run を直接作らない。** 作るなら先に `./hub auto hold NAME --why ...` します。
 - **止める。** `./hub auto hold NAME --why ...`（この project だけ）、`./hub auto pause`（ループ全体）。

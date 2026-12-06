@@ -157,6 +157,13 @@ for people (any login node; the state lives in auto/ on the shared file system)
 research mode, experimental (a project with mode = "research" and a [research.NAME] table in auto/config.toml)
   research init NAME           make research/CHARTER.md (skeleton), PLAN.md, INBOX.md, weekly/ (never overwrites)
   research status NAME         the project's research budget and state
+  research finish NAME --why TEXT
+                               end the research before the term does: nothing more is submitted, the final
+                               report follows when the agent's own runs are done
+  research extend NAME --end DATE [--term CORE_H] [--week CORE_H]
+                               after the final report (or to take back a finish): a new end and limits; the
+                               report moves to research/reports/ (not while a tick runs)
+  research close NAME          after the final report: back to the safety net; people make runs there again
   tell NAME TEXT               add a dated line to NAME's research/INBOX.md; the next tick reads it
   readers [--check [NAME...]]  the models of the read-only roles (review, directions) and which are left out;
                                --check asks each for one word and lifts or sets the leave-out
@@ -165,6 +172,8 @@ for the agent inside a tick (run in its project)
   submit RUN... --kind continue|derive|approved|branch|research|smoke --basis TEXT [--proposal N]
                 [--branch-of RUN] [--smoke RUN] [--check]
   cancel-own RUN... --why TEXT  stop auto's own waiting or running runs (research-mode projects)
+  finish --why TEXT            research mode: the charter's way to end is met (the picture is drawn, the term's
+                               core-hours are spent); nothing more is submitted and the final report follows
   propose --kind continue|derive|other --title TEXT --why TEXT [--run RUN]... [--core-h N]
   defer RUN... --why TEXT      leave runs to the person (a question); release lifts it
 """
@@ -1238,11 +1247,12 @@ RESEARCH_DEFAULTS: dict = {
     "smoke_core_h": 20, "max_cores": 0, "plan_min_hours": 6, "weekly": "Mon 09:00",
     "agent_minutes_per_day": 240, "early_check_min": 30, "wake_min": 0, "review_hours": 24,
     "review_readers": [], "directions_hours": 72, "directions_readers": [], "fixed": {},
+    "paper": "", "paper_hours": 72, "wrapup_days": 3, "final_wait_days": 2,
 }
 RESEARCH_REMOVED = ("free", "ranges")  # until 0.6: keys a run might change from the base run, and their ranges
 RESEARCH_NUMBERS = ("autonomy", "week_core_h", "term_core_h", "per_run_core_h", "per_tick_core_h", "smoke_core_h",
                     "max_cores", "plan_min_hours", "agent_minutes_per_day", "early_check_min", "wake_min",
-                    "review_hours", "directions_hours")
+                    "review_hours", "directions_hours", "paper_hours", "wrapup_days", "final_wait_days")
 SMOKE_PASS = re.compile(r"^\s*(?:\[[^\]]*\]\s*)?smoke\s*合格\s*[:：]")
 MISSING = object()
 
@@ -1307,6 +1317,8 @@ def research_settings(config: dict, name: str) -> dict | None:
                          for r in rs[key] if r not in known]
     if not isinstance(rs["base_run"], str) or not isinstance(rs["charter"], str) or not rs["charter"]:
         problems.append("base_run and charter are strings")
+    if not isinstance(rs["paper"], str) or (rs["paper"] and not Path(rs["paper"]).is_absolute()):
+        problems.append("paper is the absolute path of the paper's directory (a paperops project)")
     start, end = parse_day(rs["start"]), parse_day(rs["end"])
     if rs["start"] and start is None:
         problems.append(f"start {rs['start']!r} is not a date (YYYY-MM-DD)")
@@ -1326,6 +1338,44 @@ def research_settings(config: dict, name: str) -> dict | None:
     rs["start_at"] = start
     rs["end_at"] = end + timedelta(days=1)  # the end day is part of the term
     return rs
+
+
+def research_phase(rs: dict, state: dict, at: datetime | None = None) -> str:
+    """Where a research term stands: before, run, wrapup, ending or ended.
+
+    ``wrapup`` is the last ``wrapup_days`` of the term: no new lines of work, only runs that end
+    within the term. ``ending`` starts when the term is over or the agent (``hub auto finish``) or
+    the person (``research finish``) declared it finished: nothing more is submitted and the final
+    report waits for the agent's own runs. ``ended`` is after the final report, until the person
+    extends the term or closes the research.
+    """
+    at = at or now()
+    if state.get("final_at"):
+        return "ended"
+    if state.get("finish_at") or at >= rs["end_at"]:
+        return "ending"
+    if at < rs["start_at"]:
+        return "before"
+    if at >= rs["end_at"] - timedelta(days=float(rs["wrapup_days"])):
+        return "wrapup"
+    return "run"
+
+
+def brief_message(path: Path) -> str:
+    """The claim under ``## 主張`` of a paper's BRIEF.md ("" while it is the empty skeleton or missing)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    match = re.search(r"(?ms)^## 主張[^\n]*\n(.*?)(?=^## |\Z)", text)
+    body = re.sub(r"(?s)<!--.*?-->", "", match.group(1)) if match else ""
+    return " ".join(body.split())
+
+
+def own_active_runs(project: Path, runs: list[dict]) -> list[str]:
+    """Auto's own runs that wait or run."""
+    return [r["id"] for r in runs if r.get("status") in ACTIVE
+            and manifest(project, r.get("run_dir", "")).get("origin", {}).get("created_by") == CREATOR]
 
 
 def research_or_note(config: dict, name: str) -> tuple[dict | None, str]:
@@ -1547,8 +1597,18 @@ def research_cap_problems(config: dict, rs: dict, plans: list[dict], holder: str
     problems = []
     if at < rs["start_at"]:
         problems.append(f"the research term of {rs['name']} starts on {rs['start']}")
-    if at >= rs["end_at"]:
+    state = research_state(rs["name"])
+    phase = research_phase(rs, state, at)
+    if state.get("finish_at"):
+        problems.append(f"the research of {rs['name']} was declared finished on {hm(state['finish_at'])} "
+                        f"({state.get('finish_why') or '-'}); nothing more is submitted")
+    elif at >= rs["end_at"]:
         problems.append(f"the research term of {rs['name']} ended on {rs['end']}; write the final report")
+    elif phase == "wrapup":
+        late = [p["run"] for p in plans if at + timedelta(hours=float(p.get("walltime_h") or 0)) > rs["end_at"]]
+        if late:
+            problems.append(f"{', '.join(late)}: the walltime runs past the end of the term ({rs['end']}); in the last "
+                            f"{rs['wrapup_days']:g} days only runs that end within the term go")
     spent = research_usage(config, rs, tick=holder if is_tick(holder) else "")
     adding = sum(p["reserved_core_h"] for p in plans)
     share = float(rs["autonomy"])
@@ -1717,7 +1777,8 @@ def research_triggers(config: dict, rs: dict, name: str, project: Path, runs: li
     at = at or now()
     state = research_state(name)
     triggers: list[dict] = []
-    in_term = rs["start_at"] <= at < rs["end_at"]
+    phase = research_phase(rs, state, at)
+    in_term = phase in ("run", "wrapup")
     if items:
         triggers.append({"kind": "completed", "why": f"{len(items)} runs finished and nothing records them yet"})
     early = early_runs(rs, project, runs, state, at)
@@ -1730,8 +1791,17 @@ def research_triggers(config: dict, rs: dict, name: str, project: Path, runs: li
     if rs["start_at"] <= weekly < rs["end_at"] and (done is None or done < weekly):
         triggers.append({"kind": "weekly", "week": f"{weekly:%G-W%V}",
                          "why": f"the weekly review of {weekly:%G-W%V} ({rs['weekly']})"})
-    if at >= rs["end_at"] and not state.get("final_at"):
-        triggers.append({"kind": "final", "why": f"the term ended on {rs['end']}: write the final report"})
+    if phase == "ending":
+        since = parse_time(state.get("finish_at", "")) or rs["end_at"]
+        waited = at - since >= timedelta(days=float(rs["final_wait_days"]))
+        active = own_active_runs(project, runs)
+        ended = (f"the research was declared finished on {hm(state['finish_at'])}" if state.get("finish_at")
+                 else f"the term ended on {rs['end']}")
+        if waited or not (items or active):
+            triggers.append({"kind": "final", "active": active, "why": f"{ended}: write the final report"
+                             + (f" ({len(active)} of auto's runs still wait or run after "
+                                f"{rs['final_wait_days']:g} days: stop them or report them as unfinished)"
+                                if active else "")})
     inbox = project / "research" / "INBOX.md"
     opened = inbox_open(inbox)
     if opened and file_sha(inbox) != state.get("inbox_sha", ""):
@@ -1744,7 +1814,7 @@ def research_triggers(config: dict, rs: dict, name: str, project: Path, runs: li
                          + "; a separate agent reads the research first"})
     last_asked = parse_time(state.get("directions_at", ""))
     tried = parse_time(state.get("directions_tried_at", ""))  # a round in which no reader answered
-    if (in_term and float(rs["directions_hours"]) > 0
+    if (phase == "run" and float(rs["directions_hours"]) > 0
             and file_sha(project / "LOG.md") != state.get("directions_log_sha", "")
             and (last_asked is None or at - last_asked >= timedelta(hours=float(rs["directions_hours"])))
             and (tried is None or at - tried >= timedelta(hours=float(config["auto"]["reader_retry_hours"])))):
@@ -1756,13 +1826,29 @@ def research_triggers(config: dict, rs: dict, name: str, project: Path, runs: li
         pending = review_open(advice)
         if pending and file_sha(advice) != asked.get(str(advice.relative_to(project)), ""):
             triggers.append(answer_trigger(project, advice, pending))
+    if rs["paper"]:
+        brief = Path(rs["paper"]) / "BRIEF.md"
+        written = parse_time(state.get("paper_at", ""))
+        tried = parse_time(state.get("paper_tried_at", ""))  # the writer failed then
+        again = tried is None or at - tried >= timedelta(hours=float(config["auto"]["reader_retry_hours"]))
+        due = (in_term and float(rs["paper_hours"]) > 0
+               and file_sha(project / "LOG.md") != state.get("paper_log_sha", "")
+               and (written is None or at - written >= timedelta(hours=float(rs["paper_hours"]))))
+        last = phase == "ended" and not state.get("paper_final_at")
+        if again and (due or last):
+            triggers.append({"kind": "paper", "final": last,
+                             "why": ("the final report is written: the writer brings the paper's BRIEF.md to its last state"
+                                     if last else "LOG.md changed since the paper's BRIEF.md was last written"
+                                     + (f" ({hm(state.get('paper_at'))})" if written else ""))})
+        if in_term and brief_message(brief) and file_sha(brief) != state.get("brief_sha", ""):
+            triggers.append({"kind": "brief", "path": str(brief),
+                             "why": "the paper's BRIEF.md changed since the research agent last read it"})
     if in_term and not held(name, submits=True):
         spent = research_usage(config, rs, events)
         left = autonomous_left(rs, spent)
         last_plan = parse_time(state.get("plan_at", ""))
         due = last_plan is None or at - last_plan >= timedelta(hours=float(rs["plan_min_hours"]))
-        own_active = [r["id"] for r in runs if r.get("status") in ACTIVE
-                      and manifest(project, r.get("run_dir", "")).get("origin", {}).get("created_by") == CREATOR]
+        own_active = own_active_runs(project, runs)
         queue = plan_queue(project / "research" / "PLAN.md")
         if left > 0 and due and (not own_active or queue):
             triggers.append({"kind": "plan", "left_core_h": round(left, 1), "queue": queue, "active": own_active,
@@ -1797,6 +1883,9 @@ def after_research_agent(name: str, project: Path, work: dict, minutes: float, a
         for run in trigger.get("runs", []) if trigger["kind"] == "early" else []:
             state.setdefault("early", {})[run["id"]] = run["job_id"]
     state["inbox_sha"] = file_sha(project / "research" / "INBOX.md")
+    for trigger in work["research"]["triggers"]:
+        if trigger["kind"] == "brief":
+            state["brief_sha"] = file_sha(Path(trigger["path"]))
     state.pop("review_sha", None)  # until 0.4: the hash of the newest review alone
     state["asked"] = {str(p.relative_to(project)): file_sha(p) for p in advice_files(project)}
     day = at.date().isoformat()
@@ -1882,8 +1971,17 @@ def research_line(config: dict, name: str) -> str:
     state = research_state(name)
     share = float(rs["autonomy"])
     at = now()
-    phase = ("before the term" if at < rs["start_at"] else "term ended" if at >= rs["end_at"] else
-             f"day {(at - rs['start_at']).days + 1} of {(rs['end_at'] - rs['start_at']).days}")
+    stage = research_phase(rs, state, at)
+    day = f"day {(at - rs['start_at']).days + 1} of {(rs['end_at'] - rs['start_at']).days}"
+    report = "research/REPORT.md" if name in members() and (member(name) / "research" / "REPORT.md").is_file() else "no report"
+    phase = {
+        "before": "before the term",
+        "wrapup": f"{day}, wrapping up",
+        "ending": (f"finish declared {hm(state.get('finish_at'))}" if state.get("finish_at") else "term ended")
+                  + ", the final report is due when its runs are done",
+        "ended": (f"finished {hm(state.get('finish_at'))}" if state.get("finish_at") else "term ended")
+                 + f", {report} — decide: ./hub auto research extend {name} --end DATE | close {name}",
+    }.get(stage, day)
     weekly = sorted((member(name) / "research" / "weekly").glob("*.md")) if name in members() else []
     unanswered = sum(len(review_open(p)) for p in advice_files(member(name))) if name in members() else 0
     return (f"research: {name} ({phase}, autonomy {share:g}): autonomous week {spent['week_auto']:,.0f}/"
@@ -1896,6 +1994,8 @@ def research_line(config: dict, name: str) -> str:
             + (f", directions {hm(state.get('directions_at'))}" if state.get("directions_at") else "")
             + (f" ({unanswered} items unanswered)" if unanswered else "")
             + (f"; latest report {weekly[-1].name}" if weekly else "")
+            + (f"; paper {Path(rs['paper']).name}" + (f" (BRIEF written {hm(state.get('paper_at'))})"
+                                                      if state.get("paper_at") else "") if rs["paper"] else "")
             + ("" if rs["base_run"] else "; base_run not set (smoke only)"))
 
 
@@ -2551,7 +2651,8 @@ TRIGGER_WORDS = {
     "weekly": "weekly（週の振り返り。7 節）",
     "inbox": "inbox（人の書き込み。5 節）",
     "answer": "answer（別の agent の点検・見どころに答える。6 節）",
-    "final": "final（期間が終わった。8 節の最終報告だけを書く）",
+    "final": "final（期間が終わった、または終わりを申告した。8 節の最終報告だけを書く）",
+    "brief": "brief（結び付いた論文の BRIEF が変わった。9 節）",
 }
 
 
@@ -2569,6 +2670,25 @@ def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
             what = "見どころ" if "/directions/" in trigger["path"] else "点検"
             lines.append(f"  - {what}の file: `{trigger['path']}`。答えていない項目の書き出し:")
             lines += [f"    - {line[2:][:160]}" for line in trigger.get("lines", [])]
+        if trigger["kind"] == "final" and trigger.get("active"):
+            lines.append(f"  - まだ待機・実行中の自分の run: {', '.join(trigger['active'])}")
+    state = research_state(rs["name"])
+    phase = research_phase(rs, state)
+    days_left = max((rs["end_at"] - now()).total_seconds() / 86400, 0.0)
+    phase_note = {
+        "wrapup": f"収束（期間の終わりまで {days_left:.1f} 日）。新しい問いと新しい線は開かない。結論の幅を確かめる計算と、保存済みの出力の"
+                  "解析を先にする。walltime が期間の終わりを越える run は gate が通さない。`research/RESULTS.md` を最終の形に近づける",
+        "ending": "終わり（期間が終わった、または終わりを申告した）。投入はできない。残った自分の run の解析と記録だけをし、"
+                  "final が来たら最終報告を書く",
+        "ended": "最終報告の後。人が延長するか終えるかを決めるまで、遅れて終わった run の解析と INBOX への応答だけをする",
+    }.get(phase, f"進行中（期間の終わりまで {days_left:.1f} 日。最後の {rs['wrapup_days']:g} 日は収束にあて、新しい線を開かない）")
+    brief = Path(rs["paper"]) / "BRIEF.md" if rs["paper"] else None
+    claim = brief_message(brief) if brief else ""
+    paper_note = "なし（この研究に論文は結び付いていない）"
+    if brief:
+        paper_note = (f"`{rs['paper']}`（読むだけ。書くのは別の agent「書く役」）。"
+                      + (f"いまの主張: 「{claim[:300]}」。`{brief}` の「主要な発見」「載せないもの」「これから要る計算」を、"
+                         "次の一手を決める前に読む（9 節）" if claim else "BRIEF はまだ書かれていない"))
     fixed = "\n".join(f"  - `{k}` = {v!r}" for k, v in rs["fixed"].items()) or "  - なし"
     numbers = "\n".join([
         f"- 基準 run: {rs['base_run'] or '未設定（smoke だけ投入できる）'}",
@@ -2580,6 +2700,7 @@ def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
         "charter": rs["charter"], "base_run": rs["base_run"] or "（未設定）", "triggers": "\n".join(lines) or "- なし",
         "research_budget": research_budget_text(config, rs, tick), "charter_numbers": numbers,
         "smoke_core_h": f"{rs['smoke_core_h']:g}", "weekly_path": f"research/weekly/{week:%G-W%V}.md",
+        "phase_note": phase_note, "paper_note": paper_note,
     }
 
 
@@ -2771,6 +2892,72 @@ def run_directions(config: dict, work: dict, tick: str, tick_dir: Path, should_s
     return {"reason": reason, "minutes": round(minutes, 1), "paths": [str(f.relative_to(project)) for f in files]}
 
 
+def paper_prompt(config: dict, rs: dict, name: str, project: Path, tick: str, state: dict, final: bool) -> str:
+    paper = Path(rs["paper"])
+    weekly = sorted((project / "research" / "weekly").glob("*.md"))
+    claim = brief_message(paper / "BRIEF.md")
+    if final:
+        turn = ("最終。研究の期間が終わり、実験の agent が `research/REPORT.md` を書いた。それも読み、BRIEF を期間の終わりの状態にする"
+                "（発見の状態、載せないもの、「これから要る計算」は投稿前に要る確認だけを残す）")
+    elif claim:
+        turn = (f"更新。前に書いたのは {hm(state.get('paper_at')) if state.get('paper_at') else '対話の session か人'}。"
+                "それより後の結果で BRIEF を直す")
+    else:
+        turn = "初回。BRIEF はまだ雛形なので、いま手元にある結果から初めて書く"
+    mapping = {
+        "project": name, "project_dir": str(project), "paper_dir": str(paper), "tick": tick,
+        "today": now().strftime("%Y-%m-%d"), "charter": rs["charter"], "turn": turn,
+        "weekly_latest": f"`{weekly[-1].relative_to(project)}`" if weekly else "（まだ無い）",
+        "research_budget": research_budget_text(config, rs),
+        "phase": research_phase(rs, state),
+    }
+    return Template((TEMPLATES / "auto_paper.md").read_text(encoding="utf-8")).safe_substitute(mapping)
+
+
+def run_writer(config: dict, work: dict, tick: str, tick_dir: Path, trigger: dict, should_stop, beat, say) -> dict:
+    """The writer (書く役): a separate agent in the paper's directory brings its BRIEF.md up to the results.
+
+    It reads the research project and writes only the paper (the sandbox's workspace is the paper;
+    hub auto commits what it changed). The research agent reads the new BRIEF.md at its next tick
+    (the ``brief`` trigger): what the claim needs comes back to the experiments that way.
+    """
+    name, project = work["project"], Path(work["dir"])
+    rs = research_settings(config, name)
+    paper = Path(rs["paper"])
+    state = research_state(name)
+    at = now()
+    if not (paper / "BRIEF.md").is_file():
+        ledger_add(event="paper", tick=tick, project=name, exit=1, minutes=0, reason="no BRIEF.md", path=str(paper))
+        add_reader_minutes(name, at, 0, paper_tried_at=stamp(at))
+        say(f"paper of {name}: {paper} has no BRIEF.md (pops init); skipped")
+        return {"exit": 1, "reason": "", "minutes": 0.0, "last": f"{paper} has no BRIEF.md", "commit": "", "stopped": False}
+    final = bool(trigger.get("final"))
+    prompt = paper_prompt(config, rs, name, project, tick, state, final)
+    (tick_dir / f"{name}.paper.prompt.md").write_text(prompt, encoding="utf-8")
+    log_sha = file_sha(project / "LOG.md")
+    before = git_changes(paper)
+    say(f"writer in the paper of {name} ({paper.name})")
+    beat(state="agent", project=name, tick=tick)
+    result = run_agent(config, name, paper, tick, tick_dir, prompt, should_stop, beat, label=f"{name}.paper",
+                       add_dirs=[])
+    stopped = result["reason"] in ("pause --now", "stop --now", "signal")
+    ok = result["exit"] == 0 and not result["reason"]
+    at = now()
+    if ok:
+        add_reader_minutes(name, at, result["minutes"], paper_at=stamp(at), paper_log_sha=log_sha, paper_tried_at="",
+                           **({"paper_final_at": stamp(at)} if final else {}))
+    else:
+        add_reader_minutes(name, at, result["minutes"], paper_tried_at=stamp(at))
+    commit = commit_agent_changes(
+        paper, tick, before, push=bool(config["auto"].get("push_after_commit")),
+        message=f"[auto] {tick} BRIEF の更新\n\nhub auto の書く役が {name} の結果から書いた。\n")
+    ledger_add(event="paper", tick=tick, project=name, exit=result["exit"], reason=result["reason"],
+               minutes=result["minutes"], final=final, path=str(paper), commit=commit)
+    say(f"writer in the paper of {name} ended: exit {result['exit']} {result['reason']} ({result['minutes']} min)"
+        + (f"; {commit}" if commit else ""))
+    return {**result, "commit": commit, "stopped": stopped}
+
+
 def stop_group(proc: subprocess.Popen) -> None:
     """TERM the agent's process group, then KILL what is left after 20 s."""
     for sig, wait in ((signal.SIGTERM, 20), (signal.SIGKILL, 5)):
@@ -2823,13 +3010,14 @@ def run_process(command: list[str], cwd: Path, stdin: str, out: Path, err: Path,
 def run_agent(config: dict, name: str, project: Path, tick: str, tick_dir: Path, prompt: str,
               should_stop, beat, extra_env: dict | None = None, label: str = "", sandbox: str = "",
               runner: list[str] | None = None, runner_args: list[str] | None = None,
-              timeout_min: float | None = None) -> dict:
+              timeout_min: float | None = None, add_dirs: list[Path] | None = None) -> dict:
     settings = config["auto"]
     label = label or name
     last = tick_dir / f"{label}.last.md"
+    more = [arg for folder in ([AUTO] if add_dirs is None else add_dirs) for arg in ("--add-dir", str(folder))]
     command = [
         *(runner or settings["runner"]), "--skip-git-repo-check", "--cd", str(project),
-        "--sandbox", sandbox or settings["sandbox"], "--add-dir", str(AUTO), "--output-last-message", str(last),
+        "--sandbox", sandbox or settings["sandbox"], *more, "--output-last-message", str(last),
         "--json", *(settings["runner_args"] if runner_args is None else runner_args), "-",
     ]
     env = {
@@ -2963,6 +3151,11 @@ def describe_event(event: dict) -> str:
             return (f"directions by {event.get('reader')} {event['path']} ({event.get('items', 0)} items, "
                     f"{event.get('minutes', 0):g} min)")
         return f"directions: {event.get('reason', 'no reader answered')} ({event.get('minutes', 0):g} min)"
+    if kind == "paper":
+        return (f"paper {event.get('path', '')}: writer exit {event.get('exit')} {event.get('reason', '')} "
+                f"({event.get('minutes', 0):g} min){'; ' + event['commit'] if event.get('commit') else ''}")
+    if kind == "finish":
+        return f"finish declared by {event.get('by', '?')}: {event.get('why', '')}"
     if kind == "reader":
         return f"reader {event.get('reader')} left out ({event.get('role')}): {event.get('why', '')}"
     if kind == "propose":
@@ -2995,7 +3188,8 @@ def git_changes(project: Path) -> dict[str, float] | None:
     return changes
 
 
-def commit_agent_changes(project: Path, tick: str, before: dict[str, float] | None, push: bool = False) -> str:
+def commit_agent_changes(project: Path, tick: str, before: dict[str, float] | None, push: bool = False,
+                         message: str = "") -> str:
     """Commit the paths the tick's agent changed (new or changed since ``before``).
 
     With ``push``, push the commit when the branch has an upstream (``[auto] push_after_commit``).
@@ -3013,7 +3207,7 @@ def commit_agent_changes(project: Path, tick: str, before: dict[str, float] | No
     base = ["git", "--literal-pathspecs", "-C", str(project)]
     added = subprocess.run([*base, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
                            input=spec, capture_output=True, check=False)
-    message = f"[auto] {tick} の記録\n\nhub auto の agent が書いた LOG・note・解析の file と run の状態。\n"
+    message = message or f"[auto] {tick} の記録\n\nhub auto の agent が書いた LOG・note・解析の file と run の状態。\n"
     done = added.returncode == 0 and subprocess.run(
         [*base, "commit", "-q", "-m", message, "--pathspec-from-file=-", "--pathspec-file-nul"],
         input=spec, capture_output=True, check=False)
@@ -3063,6 +3257,14 @@ def tick_report(tick: str, started: datetime, ended: datetime, works: list[dict]
         if result.get("events"):
             lines.append("")
         lines.append(result.get("last", "").strip() or "(no final message)")
+        paper = result.get("paper")
+        if paper:
+            lines += ["", f"#### {result['project']} の論文（書く役）— exit {paper.get('exit')}"
+                          + (f" ({paper['reason']})" if paper.get("reason") else "") + f", {paper.get('minutes', 0):g} min",
+                      ""]
+            if paper.get("commit"):
+                lines += [f"- {paper['commit']}", ""]
+            lines.append(paper.get("last", "").strip() or "(no final message)")
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -3236,6 +3438,10 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
                 saved = snapshot(guarded)
                 shas = {"HUB_AUTO_CONFIG_SHA": file_sha(guarded[0]), "HUB_AUTO_CHARTER_SHA": file_sha(guarded[1])} \
                     if guarded else {}
+            research_work = work.get("research") or {}
+            paper_due = next((t for t in research_work.get("triggers", []) if t["kind"] == "paper"), None)
+            if paper_due:  # the writer's turn comes after the research agent; it is no reason to wake that agent
+                research_work["triggers"] = [t for t in research_work["triggers"] if t["kind"] != "paper"]
             if agents and any(t["kind"] == "review" for t in (work.get("research") or {}).get("triggers", [])):
                 reviewed = run_review(config, work, tick, tick_dir, should_stop, beat, say)
                 if reviewed["stopped"]:
@@ -3261,9 +3467,9 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
                                **({"research": why} if why else {}))
                     if work.get("research") is not None:
                         after_research_agent(name, path, dict(work, tick=tick), float(result["minutes"] or 0), started)
-                else:  # only a review or the directions were due and they left nothing to answer
+                else:  # only a review, the directions or the writer were due: nothing for the research agent
                     result.update(exit=0, reason="", minutes=0,
-                                  last="- 点検・見どころ: 答える項目なし（研究の agent は起こさない）")
+                                  last="- 研究の agent は起こさない（点検・見どころに答える項目が無い、または書く役だけの回）")
                 result["protected"] = restore_changed(saved, tick_dir, name)
                 if result["protected"]:
                     reason = f"an agent changed a protected file in {name} ({tick}); see ./hub auto report"
@@ -3274,6 +3480,10 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
                                                         push=bool(config["auto"].get("push_after_commit")))
                 if result["commit"]:
                     say(f"{name}: {result['commit']}")
+                if paper_due and not (result.get("reason") and result["reason"] != "timeout"):
+                    result["paper"] = run_writer(config, work, tick, tick_dir, paper_due, should_stop, beat, say)
+                    if result["paper"]["stopped"]:
+                        result["reason"] = result["paper"]["reason"]
             else:
                 result.update(exit=None, reason="no agent (--no-agent)", minutes=0, last="")
             release(name, holder=tick)
@@ -4286,7 +4496,6 @@ project の中で、決めた計算資源の枠の中なら、必須でない規
 ## 動かしてよいもの
 
 固定する条件のほかは agent が決める（格子、箱、境界、時間、粒子数、数値解法、診断、project 内のパッチ）。
-`auto/config.toml` の `free = ["*"]` がこれにあたる。
 
 ## 対照として成り立つ条件（目安）
 
@@ -4295,7 +4504,9 @@ LOG に書いてから使う。
 
 ## 成果物
 
-LOG、notes、解析 README、board の行、週報（`research/weekly/`）、最終報告（`research/REPORT.md`）。
+LOG、notes、解析 README、board の行、いまの答えの表（`research/RESULTS.md`）、週報（`research/weekly/`）、
+最終報告（`research/REPORT.md`）。論文は agent が書かない。論文を結び付けたとき（`[research.{name}]` の `paper`）は、
+別の agent（書く役）が論文の `BRIEF.md` を結果から書き、研究の agent はそれを読んで計画に反映する。
 
 ## agent が決めないこと（必須）
 
@@ -4303,12 +4514,13 @@ charter と `auto/config.toml` の変更、固定する条件を変えた計算�
 
 ## 終わり方
 
-- 目的に答える絵が描けたら、REPORT を書いて終える。絵とは、(a) 閾値の内か外かではなく曲線とその幅で示し、
+- 目的に答える絵が描けたら、終わりを申告して（`hub auto finish`）REPORT を書く。絵とは、(a) 閾値の内か外かではなく曲線とその幅で示し、
   (b) なぜそうなるかの機構を基準になる解や見積もりと照らして説明し、(c) 幾何・箱・時刻などの近似に頼る結論を区別したもの。
 - 問いの判定を満たしただけでは終えない。判定は進み具合の目安で、満たした後も、PLAN の「面白くなりそうな線」から採った問いが
   残り、枠と期間があれば続ける。残す問いは、残す理由を REPORT に書く。
-- 期間が終わった、総額を使った。
+- 期間が終わった、総額を使った（総額を使い切ったら終わりを申告する）。
 - 2 週続けてどの問いにも進展が無い。そのときは自分の投入を hold して人に方針を聞く。
+- 最終報告の後、延長するか終えるかは人が決める（`./hub auto research extend`・`close`）。
 """
 
 PLAN_SKELETON = """# 計画（最終更新: まだ無い）
@@ -4368,8 +4580,164 @@ def add_research_note(path: Path, name: str) -> bool:
     return True
 
 
+def declare_finish(config: dict, name: str, why: str, by: str) -> None:
+    rs = research_settings(config, name)
+    if rs is None:
+        raise AutoError(f"{name} is not in research mode")
+    if not why.strip():
+        raise AutoError("--why is required")
+    state = research_state(name)
+    phase = research_phase(rs, state)
+    if phase in ("ending", "ended"):
+        raise AutoError(f"the research of {name} is already over ({phase}); ./hub auto research status {name}")
+    state.update(finish_at=stamp(), finish_why=" ".join(why.split())[:500], finish_by=by)
+    save_research_state(name, state)
+    ledger_add(event="finish", tick=os.environ.get("HUB_AUTO_TICK", ""), project=name, by=by, why=state["finish_why"])
+    print(f"{name}: finish declared; nothing more is submitted, and the final report is written once auto's own "
+          f"runs are done (at most {rs['final_wait_days']:g} days). To take it back: "
+          f"./hub auto research extend {name} --end {rs['end']}")
+
+
+def cmd_finish(args) -> int:
+    name, _ = here(args.project)
+    if not os.environ.get("HUB_AUTO_TICK"):
+        raise AutoError(f"hub auto finish is for the research agent inside a tick; people use "
+                        f"./hub auto research finish {name} --why ...")
+    declare_finish(load_config(), name, args.why, CREATOR)
+    return 0
+
+
+def research_block(text: str, name: str) -> re.Match | None:
+    """The ``[research.NAME]`` table of auto/config.toml as text, up to the next table."""
+    return re.search(rf"(?m)^\[research\.{re.escape(name)}\][^\n]*\n(?:(?!\[)[^\n]*(?:\n|$))*", text)
+
+
+def set_research_values(name: str, values: dict) -> None:
+    """Rewrite ``key = value`` lines of ``[research.NAME]`` in auto/config.toml, keeping comments and the rest."""
+    path = AUTO / "config.toml"
+    text = path.read_text(encoding="utf-8")
+    found = research_block(text, name)
+    if found is None:
+        raise AutoError(f"auto/config.toml has no [research.{name}] table")
+    block = found.group(0)
+    for key, value in values.items():
+        line = re.compile(rf"(?m)^({re.escape(key)}\s*=\s*)(\"[^\"\n]*\"|[^\s#]+)")
+        if line.search(block):
+            block = line.sub(lambda m: m.group(1) + toml_value(value), block, count=1)
+        else:
+            head, rest = block.split("\n", 1)
+            block = f"{head}\n{key} = {toml_value(value)}\n{rest}"
+    new = text[:found.start()] + block + text[found.end():]
+    tomllib.loads(new)  # fail loudly rather than leave a broken file
+    path.write_text(new, encoding="utf-8")
+
+
+def remove_research_note(path: Path) -> bool:
+    """Take the research-mode note out of the member's AGENTS.md (the bullet and its continuation lines)."""
+    agents = path / "AGENTS.md"
+    lines = agents.read_text(encoding="utf-8").splitlines() if agents.is_file() else []
+    first = next((i for i, line in enumerate(lines) if line.startswith(RESEARCH_NOTE_MARK)), None)
+    if first is None:
+        return False
+    last = first + 1
+    while last < len(lines) and lines[last].startswith("  ") and lines[last].strip():
+        last += 1
+    del lines[first:last]
+    agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return True
+
+
+def cmd_research_extend(args, path: Path) -> int:
+    config = load_config()
+    rs = research_settings(config, args.name)
+    if rs is None:
+        raise AutoError(f"{args.name} is not in research mode")
+    busy = running_tick()
+    if busy:
+        raise AutoError(f"{busy}; run ./hub auto pause --wait first (auto/config.toml changes under a research "
+                        "agent are put back)")
+    end = parse_day(args.end)
+    if end is None or args.end != f"{end:%Y-%m-%d}":
+        raise AutoError(f"--end {args.end!r} is not a date (YYYY-MM-DD)")
+    if end + timedelta(days=1) <= now():
+        raise AutoError(f"--end {args.end} is already over")
+    values: dict = {"end": args.end}
+    for key, given in (("term_core_h", args.term), ("week_core_h", args.week)):
+        if given is not None:
+            if given <= 0:
+                raise AutoError(f"{key} must be above 0")
+            values[key] = int(given) if float(given).is_integer() else given
+    before = (AUTO / "config.toml").read_text(encoding="utf-8")
+    set_research_values(args.name, values)
+    try:
+        new = research_settings(load_config(), args.name)
+    except AutoError:
+        (AUTO / "config.toml").write_text(before, encoding="utf-8")
+        raise
+    state = research_state(args.name)
+    was = research_phase(rs, state)
+    for key in ("final_at", "finish_at", "finish_why", "finish_by", "paper_final_at"):
+        state.pop(key, None)
+    save_research_state(args.name, state)
+    moved = ""
+    report = path / "research" / "REPORT.md"
+    if was == "ended" and report.is_file():
+        target = path / "research" / "reports" / f"{rs['end']}.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            report.rename(target)
+            moved = str(target.relative_to(path))
+    ledger_add(event="extend", project=args.name, old_end=rs["end"], **values, phase=was)
+    print(f"{args.name}: the term now ends on {new['end']} (it was {rs['end']}, {was}); term {new['term_core_h']:,.0f}, "
+          f"week {new['week_core_h']:,.0f} core-h"
+          + (f"; the report moved to {moved} (commit it in the project)" if moved else ""))
+    print("  if the charter states the term or the limits, edit it now (still paused), then ./hub auto resume")
+    return 0
+
+
+def cmd_research_close(args, path: Path) -> int:
+    config = load_config()
+    rs = research_settings(config, args.name)
+    if rs is None:
+        raise AutoError(f"{args.name} is not in research mode")
+    busy = running_tick()
+    if busy:
+        raise AutoError(f"{busy}; run ./hub auto pause --wait first")
+    state = research_state(args.name)
+    phase = research_phase(rs, state)
+    if phase != "ended" and not args.force:
+        raise AutoError(f"the research of {args.name} has no final report yet ({phase}); ./hub auto research finish "
+                        f"{args.name} --why ... and wait for the report, or close --force")
+    table = {k: v for k, v in (config["projects"].get(args.name) or {}).items() if k != "mode"}
+    set_project_table(args.name, table)
+    cfg = AUTO / "config.toml"
+    text = cfg.read_text(encoding="utf-8")
+    found = research_block(text, args.name)
+    if found is not None:
+        note = (f"# closed {now():%Y-%m-%d} (./hub auto research close): {args.name} is back in the safety net; "
+                "this table is kept as the record of the term\n")
+        cfg.write_text(text[:found.start()] + note + text[found.start():], encoding="utf-8")
+        tomllib.loads(cfg.read_text(encoding="utf-8"))
+    removed = remove_research_note(path)
+    ledger_add(event="close", project=args.name, phase=phase, end=rs["end"])
+    print(f"{args.name}: research mode is off; hub auto works there as the safety net again and people make runs "
+          "directly" + ("; took the research-mode note out of its AGENTS.md" if removed else ""))
+    if rs["paper"]:
+        print(f"  its paper: {rs['paper']} (the writer no longer updates it)")
+    return 0
+
+
 def cmd_research(args) -> int:
     path = member(args.name)
+    if args.action == "finish":
+        declare_finish(load_config(), args.name, args.why, f"{getpass.getuser()}@{HOST}")
+        return 0
+    if args.action == "extend":
+        if not args.end:
+            raise AutoError("research extend NAME --end YYYY-MM-DD [--term CORE_H] [--week CORE_H]")
+        return cmd_research_extend(args, path)
+    if args.action == "close":
+        return cmd_research_close(args, path)
     if args.action == "init":
         config = load_config()
         rs, _ = research_or_note(config, args.name)
@@ -4400,7 +4768,8 @@ def cmd_research(args) -> int:
     state = research_state(args.name)
     if state:
         print("  state: " + ", ".join(f"{k} {hm(state[k])}" for k in ("plan_at", "weekly_at", "review_at",
-                                                                     "directions_at", "final_at")
+                                                                     "directions_at", "paper_at", "finish_at",
+                                                                     "final_at")
                                       if state.get(k))
               + f"; agent minutes today {float((state.get('minutes') or {}).get(now().date().isoformat(), 0)):g}")
     return 0
@@ -4630,8 +4999,16 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("-f", "--follow", action="store_true")
     p.add_argument("-n", type=int, default=40)
     p = sub.add_parser("research")
-    p.add_argument("action", choices=["init", "status"])
+    p.add_argument("action", choices=["init", "status", "finish", "extend", "close"])
     p.add_argument("name")
+    p.add_argument("--why", default="")
+    p.add_argument("--end", default="")
+    p.add_argument("--term", type=float, default=None)
+    p.add_argument("--week", type=float, default=None)
+    p.add_argument("--force", action="store_true")
+    p = sub.add_parser("finish")
+    p.add_argument("--why", required=True)
+    p.add_argument("--project", default="")
     p = sub.add_parser("tell")
     p.add_argument("name")
     p.add_argument("text")
@@ -4686,6 +5063,7 @@ def main(argv: list[str]) -> int:
         "reject": cmd_reject, "cancel": cmd_cancel, "report": cmd_report, "log": cmd_log,
         "submit": cmd_submit, "propose": cmd_propose, "defer": cmd_defer, "usage": cmd_usage,
         "research": cmd_research, "tell": cmd_tell, "cancel-own": cmd_cancel_own, "readers": cmd_readers,
+        "finish": cmd_finish,
     }
     try:
         return commands[args.command](args)

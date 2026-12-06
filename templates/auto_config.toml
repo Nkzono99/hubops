@@ -69,7 +69,13 @@ grain = ["run.steps", "checkpoint.*", "output.*"]
 # charter = "research/CHARTER.md"
 # base_run = "R2026MMDD-NNNN"   # 人が smoke を通した基準 run（空のあいだは smoke だけ通る）
 # start = "2026-12-01"
-# end = "2026-12-28"            # この日を過ぎたら計画をやめ、最終報告だけ書く
+# end = "2026-12-28"            # この日を過ぎたら投入をやめ、自分の run が片付いてから最終報告を書く。
+#                               # その後は人が ./hub auto research extend NAME --end DATE か close NAME で決める
+# wrapup_days = 3               # 期間の最後のこの日数は収束: 新しい線を開かず、期間内に終わる run だけ通す。聞き役は起こさない
+# final_wait_days = 2           # 期間の後、自分の run をこの日数まで待ってから最終報告を書かせる
+# paper = "/path/to/paper"      # 結び付ける論文（paperops project の絶対 path）。書くと、別の agent（書く役）がその BRIEF.md を
+#                               # 結果から書き、研究の agent は BRIEF の「これから要る計算」を読んで計画に反映する
+# paper_hours = 72              # この時間ごとに（LOG が変わっていれば）書く役を起こす（0 で止める）
 # partitions = ["gr10451a"]
 # autonomy = 0.3                # 週と期間の枠のうち、agent が自分で投入できる割合（簡易自律 0.3、完全 1.0）
 # week_core_h = 5000            # 直近 7 日にこの project が投入できる量（自律の分と承認された提案の合計）
