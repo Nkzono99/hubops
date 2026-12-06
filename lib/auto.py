@@ -3941,6 +3941,9 @@ def run_digest(config: dict, should_stop, beat, say, send: bool = True, to: str 
     for path in (logs, folder / "figures"):
         path.mkdir(parents=True, exist_ok=True)
     (folder / "mail.md").unlink(missing_ok=True)
+    for old in (folder / "figures").iterdir():   # a second mail on one day starts clean
+        if old.is_file():
+            old.unlink()
     label = "D" + at.strftime("%Y%m%d-%H%M%S")
     say(f"digest {label}: collecting the status")
     beat(state="digest", tick=label)

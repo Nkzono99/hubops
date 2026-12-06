@@ -180,8 +180,8 @@ to = "you@example.org"
 at = "06:00"
 ```
 
-- **中身**: 決めること（proposal、question、`decide:`、論文の未決）、分かったこと（project ごと）、動いているもの、
-  やったほうがいいこと（3 件まで）。図は `max_images`（既定 6）枚、1 枚 `max_image_mb`（既定 3）MB まで付きます。
+- **中身**: 判断が要ること（proposal、question、`decide:`、論文の未決）、研究の進み（動きのあった project ごとに、
+  ねらい・得られたことの意味・次を 1 段落で）、動いているもの。run id や設定値などの細部は書かせません。図は `max_images`（既定 6）枚、1 枚 `max_image_mb`（既定 3）MB まで付きます。
 - **仕組み**: hub auto が `./hub status --peek`・`./hub auto status`・前回からの tick の報告を `auto/digest/DATE/input/` に
   置き、agent がその directory の `mail.md` と `figures/` だけを書きます。`mail.md` の `![caption](figures/NAME.png)` の行が
   図の位置で、メールは本文（text）と、図を文中に並べた HTML の両方を持ちます。送るのは hub auto で、宛先は設定からだけ取ります
