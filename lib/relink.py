@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Regenerate the hub's skill symlinks and Claude Code working directories from its members.
 
-Skills: the hub exposes the union of every member's deployed skills. When several
-members deploy the same skill, the member whose `.runops/skills.lock` records the
-newest version wins (ties: first member name in sorted order; contents are then
-identical). The skills that ship with the hub itself (`skills/` beside this
-directory, e.g. hub-slides) are linked the same way; a member skill of the same name wins. Only symlinks under .claude/skills and .agents/skills are managed;
-a real directory there is left alone and reported.
+Skills: the hub links only the skills that ship with the hub itself (`skills/` beside this
+directory, e.g. hub-slides). The skills of a member or a paper stay in that directory: a session
+lists every linked skill's description each time, and the hub's rule is to `cd` into the project
+before using its skills, so linking them here cost every hub session their descriptions for
+nothing. Links to member skills left by an older relink are removed. Only symlinks under
+.claude/skills and .agents/skills are managed; a real directory there is left alone and reported.
+The members' `.runops/skills.lock` files are still compared, to report a member whose copy of a
+skill is older than another's (`runo update` there).
 
-Members and papers set aside (./hub defer / archive) do not count for the skills, but stay in the
+Members and papers set aside (./hub defer / archive) are left out of that comparison, but stay in the
 working directories, so their data can still be read and edited from the hub without prompts.
 
 Working directories: members and papers/* are symlinks to directories outside the hub,
@@ -66,7 +68,7 @@ def load_lock(member: Path) -> list[dict]:
 
 
 def choose(mems: list[Path]) -> tuple[dict[str, dict], list[str]]:
-    """Return {skill name: {member, version, source, hash}} and skew notes."""
+    """Return {skill name: the newest copy among the members} and notes on members with an older one."""
     seen: dict[str, list[dict]] = {}
     for m in mems:
         for s in load_lock(m):
@@ -95,22 +97,14 @@ def own_skills() -> list[Path]:
     return sorted(p for p in root.iterdir() if (p / "SKILL.md").is_file()) if root.is_dir() else []
 
 
-def plan(chosen: dict[str, dict]) -> tuple[list[tuple], list[str]]:
-    """Return (changes, warnings). A change is (action, link_path, target_or_None)."""
+def plan() -> tuple[list[tuple], list[str]]:
+    """Return (changes, warnings) for the hub's own skills. A change is (action, link_path, target_or_None)."""
     changes: list[tuple] = []
     warnings: list[str] = []
     for kind in KINDS:
         skills_dir = HUB / kind / "skills"
         skills_dir.mkdir(parents=True, exist_ok=True)
-        wanted: dict[str, str] = {}
-        for name, e in chosen.items():
-            src = e["path"] / kind / "skills" / name
-            if not src.is_dir():
-                warnings.append(f"{e['member']}/{kind}/skills/{name} missing; not linked")
-                continue
-            wanted[name] = os.path.relpath(src, skills_dir)
-        for src in own_skills():
-            wanted.setdefault(src.name, os.path.relpath(src, skills_dir))
+        wanted = {src.name: os.path.relpath(src, skills_dir) for src in own_skills()}
         for name, target in wanted.items():
             link = skills_dir / name
             if link.is_symlink():
@@ -125,9 +119,9 @@ def plan(chosen: dict[str, dict]) -> tuple[list[tuple], list[str]]:
                 continue
             raw = os.readlink(link)
             if raw.startswith(os.path.join("..", "..")):
-                changes.append(("remove", link, None))
+                changes.append(("remove", link, None))  # a member's skill, linked by an older relink
             else:
-                warnings.append(f"{kind}/skills/{link.name} -> {raw} is not a member link; left alone")
+                warnings.append(f"{kind}/skills/{link.name} -> {raw} is not a link relink made; left alone")
     return changes, warnings
 
 
@@ -197,7 +191,7 @@ def main(argv: list[str]) -> int:
     check = "--check" in argv
     mems = members()
     chosen, notes = choose(mems)
-    changes, warnings = plan(chosen)
+    changes, warnings = plan()
     wanted = work_dirs(member_paths(HUB, shelved=True))
     new_settings, added, removed, dirs_error = plan_dirs(wanted)
     if dirs_error:
@@ -218,15 +212,12 @@ def main(argv: list[str]) -> int:
     aside = sorted({m.name for m in member_paths(HUB, shelved=True)} - {m.name for m in mems})
     aside += [f"papers/{p.name}" for p in paper_paths(HUB, shelved=True) if p not in paper_paths(HUB)]
     if aside:
-        print(f"  set aside (no skills taken; working directories kept): {', '.join(aside)}")
-    for (source, version, member), names in sorted(groups.items()):
-        print(f"  {source} {version} <- {member} ({len(names)} skills)")
-        if verbose:
-            for n in sorted(names):
-                print(f"      {n}")
-    own = [p.name for p in own_skills() if p.name not in chosen]
-    if own:
-        print(f"  hub <- {REPO / 'skills'} ({len(own)} skills: {', '.join(own)})")
+        print(f"  set aside (working directories kept): {', '.join(aside)}")
+    own = [p.name for p in own_skills()]
+    print(f"skills linked into the hub: {len(own)} ({', '.join(own) or 'none'}) from {REPO / 'skills'}; "
+          "member and paper skills stay in their own directories")
+    for (source, version, member), names in sorted(groups.items()) if verbose else []:
+        print(f"  newest {source} {version} in {member} ({len(names)} skills, not linked): {', '.join(sorted(names))}")
     if notes:
         print("version skew between members:")
         for n in notes:

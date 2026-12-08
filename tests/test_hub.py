@@ -82,7 +82,7 @@ class HubTest(unittest.TestCase):
         self.assertEqual((self.hub / "projects/demo").resolve(), self.hub.parent / "project_demo")
         self.assertFalse((self.hub / "demo").exists())
 
-    def test_relink_exposes_the_newest_copy_of_each_skill(self) -> None:
+    def test_relink_links_the_hub_skills_only_and_reports_older_member_copies(self) -> None:
         for name, version in (("a", "2.7.0"), ("b", "2.8.0")):
             project = member(self.hub, name)
             (project / ".runops").mkdir()
@@ -95,8 +95,16 @@ class HubTest(unittest.TestCase):
         chosen, notes = relink.choose(relink.members())
         self.assertEqual(chosen["runops-x"]["member"], "b")
         self.assertEqual(len(notes), 1)
-        relink.apply(relink.plan(chosen)[0])
-        self.assertEqual(os.readlink(self.hub / ".claude" / "skills" / "runops-x"), "../../projects/b/.claude/skills/runops-x")
+        # a link an older relink made to a member's skill goes away; the hub's own skills are linked
+        for kind in (".claude", ".agents"):
+            (self.hub / kind / "skills").mkdir(parents=True, exist_ok=True)
+            (self.hub / kind / "skills" / "runops-x").symlink_to("../../projects/a/.claude/skills/runops-x")
+        relink.apply(relink.plan()[0])
+        for kind in (".claude", ".agents"):
+            self.assertEqual(sorted(p.name for p in (self.hub / kind / "skills").iterdir()),
+                             sorted(p.name for p in relink.own_skills()))
+        self.assertTrue((self.hub / ".claude" / "skills" / "hub-slides" / "SKILL.md").is_file())
+        self.assertEqual(relink.plan()[0], [])
 
     def test_relink_does_not_report_skew_for_the_same_content_under_a_local_label(self) -> None:
         for name, version in (("a", "local"), ("b", "4.22.1")):

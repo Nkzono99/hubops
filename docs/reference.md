@@ -17,15 +17,37 @@ project が増えたら `projects/` の下をグループに分けられます�
 | `./hub defer TARGET [--why TEXT] [--until DATE]` | project か論文を「後回し」として `deferred/` へ移す（下の「外す・戻す」） |
 | `./hub archive TARGET [--why TEXT]` | 完了・停止した project か論文を `archive/` へ移す |
 | `./hub restore TARGET` / `./hub shelf` | 外したものを戻す / 外したものを一覧する |
-| `./hub sync` / `list [--json]` / `context` / `doctor` / `update` | 全 project で同じ `runo`（obsops project では `obso`）を実行する（`update` は runops project だけ。`sync` のたびに `board.html` も再生成） |
+| `./hub help` | command の一覧を表示する（agent が使う一覧。hub の `AGENTS.md` には毎回使うものだけを書きます） |
+| `./hub sync` / `list [--json]` / `context` / `doctor` / `update` | 全 project で同じ `runo`（obsops project では `obso`）を実行する（`update` は runops project だけ。`sync` のたびに `board.html` も再生成。`list`・`context` の最後に、論文ごとの区分・題目・source を `paper.toml` から表示。`doctor` の最後に、skill link の検査と、下の「毎回読み込まれる指示の量」） |
 | `./hub status [--peek]` | 全 project の件数と active run、前回の確認以降に状態が変わった run、完了後に記録が無い run |
 | `./hub board` | `board.html` を hub directory に生成する（試作） |
 | `./hub slides [status\|new\|add\|build\|archive]` | 進捗スライドを `slides/` で管理し、Typst で PDF と 1 枚ごとの PNG、動画や触れる図を動かせる HTML 版にする |
 | `./hub logs [DIR [--apply]]` | hub・各 project・論文のジョブログを場所別に数え、`--apply` で `logs/` に集める |
-| `./hub relink [--check] [-v]` | skill の link と、project・論文の実体 directory に対する Claude Code 設定を揃える |
+| `./hub relink [--check] [-v]` | hub 自身の skill の link と、project・論文の実体 directory に対する Claude Code 設定を揃える |
 | `./hub sessions` | この node で各 project に開いている tmux・claude・codex |
 | `./hub term NAME` | project の tmux session に入る |
 | `./hub auto [status\|start\|pause\|resume\|stop\|tick\|enable\|...]` | 定期実行の agent（下の「定期実行の agent」）。`./hub auto help` で command 一覧 |
+
+## 毎回読み込まれる指示の量（`./hub doctor`）
+
+`./hub doctor` は最後に、hub・各 project・各論文で session が毎回読み込む指示の量を表にします（`lib/instructions.py`。
+`--json` で同じ数値）。次は表示の例です。
+
+```text
+place                          AGENTS kB  hub sect. kB  skills  descr. kB  every session kB
+hub                                 11.0                      1        0.4              11.4
+projects/dust/dust_charging          6.9           1.6      18        3.1              10.0
+papers/dust_release                 12.5                      6        2.4              14.9
+hub AGENTS.md by section: 作業の進め方 4.5, 自動運用（hub auto） 2.7, 論文 2.5, (top) 1.0
+```
+
+- `AGENTS kB` は指示の file（`CLAUDE.md` とその `@file` の取り込み先。無ければ `AGENTS.md`）、`descr. kB` は
+  `.claude/skills`（無ければ `.agents/skills`）の skill の名前と説明の合計です。`SKILL.md` の本文は skill を使うときだけ
+  読まれるので数えません。
+- `hub sect. kB` は、project の `AGENTS.md` のうち `## runops hub` の節（`./hub attach` と `./hub auto enable` が書いた部分）です。
+- hub の session が project や論文の file を読むと、その directory の指示も読み込まれることがあり、そのときは行の和になります。
+
+何を書いて何を書かないかの基準は [development.md](development.md) の「指示に何を書くか」にあります。
 
 ## グループ（`./hub move`、`--group`）
 
@@ -73,7 +95,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 ```
 
 - 動くのは symlink だけで、実体の directory はそのままです。`projects/` と `papers/` には使っているものだけが残ります。実体は Claude Code の作業 directory にも残すため、hub から読み書きするときに確認は出ません。
-- 外したものは `./hub list`・`context`・`sync`・`doctor`・`update`・`status`・`board`・`sessions`・`logs` に出ず、skill の和集合にも数えません。hub auto もその project では tick も投入もしません（`auto/config.toml` は残すので、戻せば再開します）。
+- 外したものは `./hub list`・`context`・`sync`・`doctor`・`update`・`status`・`board`・`sessions`・`logs` に出ず、skill の version の見比べにも数えません。hub auto もその project では tick も投入もしません（`auto/config.toml` は残すので、戻せば再開します）。
 - hub の `AGENTS.md` の表の行は `.hub/shelf.toml` に移り、`restore` で表の末尾に戻ります。`./hub status` と `./hub list` の最後に `shelf: deferred 1 (trial_x until 12-01), archived 2 — ./hub shelf` のような 1 行が出ます。`--until` の日を過ぎた後回しには `due` が付きます。
 - `slides/` の card と表に `projects/NAME/…` と link 経由で書かれた path は、外すときに実体の絶対 path へ書き換えます（`out/`・`logs/` は作り直されるので触りません）。`./hub slides add` が書く `from`・`read` は、はじめから実体の path です。hub の file から project・論文の中を指すときは、手で書くときも実体の path にします。
 - 待ち・実行中の job がある project は、status から消えるので `--force` なしでは外せません。外した project を `./hub detach` すると symlink と shelf の記録が消えます。
@@ -115,7 +137,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 ## `./hub relink` と旧形式の互換
 
-- `relink` は member の skill を集め、同名なら version が新しいものを選びます。hub 自身の skill（`skills/` の `hub-slides`）も同じ場所に張ります。
+- `relink` が hub の `.claude/skills/`・`.agents/skills/` に張るのは hub 自身の skill（`skills/` の `hub-slides`）だけです。project と論文の skill はそれぞれの directory に置いたままにします（session は link した skill の説明を毎回すべて読み込み、project の skill は `cd` してから使うため）。以前の `relink` が張った member の skill への link は外します。member の `.runops/skills.lock` は見比べて、古い version の skill を持つ member を知らせます。
 - member と `papers/*` の実体 directory、hub のコードの場所は `.claude/settings.json` の `permissions.additionalDirectories` に加えます。他の設定と手で足した directory は残し、外れた member の分だけ消します。管理する一覧は `.hub/permission_dirs.json` に保存します。
 - 旧形式の hub 直下にある project も検出します。同名のリンクが両方にある場合は `projects/` 側を使います。
 

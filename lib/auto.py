@@ -118,18 +118,12 @@ DEFAULTS: dict = {
 MEMBER_NOTE_MARK = "- hub auto may visit this project"
 MEMBER_NOTE = (
     "- hub auto may visit this project on a schedule: it analyses finished runs that nothing\n"
-    "  records yet, appends `[auto]` entries to `LOG.md`, and submits the continuations, small\n"
-    "  follow-ups and approved branches it may (`--created-by hub-auto`, tag `auto`). Inside a\n"
-    "  tick, `hub auto submit` stands in for the confirmation before a submit. Leave the runs it\n"
-    "  has claimed alone (see `{hub}/hub auto status`), or free one with\n"
-    "  `./hub auto release PROJECT/RUN` in the hub. Do not claim runs when you create them: if\n"
-    "  auto could misread a run's output, write the analysis steps (script, README, columns to\n"
-    "  watch) in its `why` or a `runo note` instead. Claim (`--why` required) only runs you will\n"
-    "  write up in this session; the claim ends some hours after the run finishes. Write an\n"
-    "  approved branch as `runo note RUN \"branch (approved YYYY-MM-DD, cap N core-h): ...\"` so\n"
-    "  auto can carry it out if your session ends first. Stop auto's submissions with\n"
-    "  `./hub auto hold TARGET --submits-only --why ...` (it still analyses), or keep it away\n"
-    "  entirely with `./hub auto hold TARGET --why ...`."
+    "  records yet, appends `[auto]` entries to `LOG.md`, and submits what\n"
+    "  `{hub}/auto/config.toml` allows (`--created-by hub-auto`, tag `auto`). Leave the runs it\n"
+    "  has claimed alone (see `{hub}/hub auto status`). Do not claim runs when you create them:\n"
+    "  if auto could misread a run's output, write the analysis steps (script, README, columns\n"
+    "  to watch) in its `why` or a `runo note` instead. Claims, approved branches and holds are\n"
+    "  in `{hub}/AGENTS.md` (自動運用)."
 )
 
 USAGE = """usage: ./hub auto COMMAND [args]

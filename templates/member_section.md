@@ -1,37 +1,15 @@
 ## runops hub
 
-This project is also reachable from the hub at `{hub}`
-(`./hub list`, `./hub sessions` there give the cross-project view). Work here as usual.
+This project is also reachable from the hub at `{hub}` (`./hub list` and `./hub status` there
+give the cross-project view). Work here as usual. The hub's rules are in `{hub}/AGENTS.md`;
+a session started in the hub has them already, and the lines below are what a session started
+here needs. Read the section named in a line when that line applies.
 
-- Several agents can work here at once when each owns its own runs, cases and
-  `notes/<topic>.md`. Add to `LOG.md` with `cat >> LOG.md <<'EOF'`; appends from
-  different agents do not overwrite each other.
-- When this project is a git repository, commit the files you changed once a piece of
-  work is done, staging them by path (no need to ask), and leave other agents' work in
-  progress out. hub auto commits what its agent wrote after each tick. Simulation outputs and
-  large files stay out of git (list them in `.gitignore`). Push only when the user asks.
-- Decide reversible things yourself and report them: the analysis method and figures,
-  conclusions in `LOG.md`, notes and analysis READMEs, the wording of board rows and
-  reports, and any choice you can recommend. Go with your recommendation, list what you
-  decided at the end of the report, and write the reason and the options not taken in
-  `LOG.md`. Ask about simulation submits that need
-  confirmation, push, release, deletion, changes to the claims of a submission-track
-  paper, and results that no agreed branch covers.
-- A run follows the track of the paper it answers. The tracks are in the paper table of
-  the hub's `AGENTS.md`; name the paper in the run's `why`. Runs for a submission-track
-  paper keep every check. For runs for a progress-track paper, and runs that no paper
-  uses, skip the steady-state, convergence and seed-repeat checks the main claim does
-  not need, and list them in `LOG.md` as 投稿前 (before submission).
-- Carry out branches agreed in advance. Write "if this happens, do that" in the run's
-  `why` when you create it, or with `runo note` when its submit is confirmed. When the
-  result meets the condition, do the analysis, `LOG.md` and progress-paper updates
-  without asking. If the branch needs a simulation, show its condition and a core-h cap
-  together with the parent's submit; once approved, record
-  `runo note RUN "branch (approved YYYY-MM-DD, cap N core-h): ..."`. Then submit it
-  without asking when the condition is met and the estimate is within the cap, and
-  report it. Ask when the condition is unclear or the cap would be exceeded.
-- When hub auto runs this project in research mode (`mode = "research"` in the hub's
-  `auto/config.toml`), auto's agent leads the work within `research/CHARTER.md` and the
-  `[research.NAME]` limits, and its submissions that pass the research gate are approved in
-  advance. Do not make or submit runs here directly then: write to `research/INBOX.md`
-  (`./hub auto tell NAME "..."` in the hub) or `./hub auto hold NAME --why ...` first.
+- Other agents may be working here: own your runs, cases and `notes/<topic>.md`, and add to
+  `LOG.md` with `cat >> LOG.md <<'EOF'`. Commit the files you changed without asking once a
+  piece of work is done; push only when the user asks.
+- Decide what can be undone and report it. Ask before simulation submits that need
+  confirmation, push, release, deletion, changes to the claims of a submission-track paper,
+  and results that no agreed branch covers (作業の進め方: 戻せる判断, 事前に決めた分岐).
+- Name the paper a run answers in its `why`. That paper's track decides which checks the run
+  needs (作業の進め方: 論文の区分; the tracks are in the paper table under 論文).

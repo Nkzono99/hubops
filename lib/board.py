@@ -803,6 +803,9 @@ def build(hub: Path, now: datetime) -> tuple[str, int]:
 
 
 def main() -> int:
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__)   # the columns of the board table, for whoever writes a row
+        return 0
     hub = st.HUB
     page, stale = build(hub, datetime.now().astimezone())
     out = hub / "board.html"

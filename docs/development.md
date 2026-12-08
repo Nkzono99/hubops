@@ -19,6 +19,63 @@ cd hubops
   あなた待ちの提案・質問への返事）。hub の file は読むだけで、返事は確認の後に `./hub auto` を端末で実行して伝えます。
   PyPI の配布物には入りません。入れ方とテストは [vscode/README.md](../vscode/README.md)。
 
+## 指示に何を書くか（`AGENTS.md` と skill）
+
+hub・project・論文の `AGENTS.md` と skill の説明は、session のたびに全部読み込まれます。`templates/AGENTS.md`、
+`templates/member_section*.md`、`lib/auto.py` が member に足す注記、`skills/` を変えるときは、1 行ごとに次を問い、
+どれにも当たらない行は書きません。
+
+1. **モデルの既定の振る舞いを変えるか。** 例: 投入の前に確認する、project の記録は確認なしで commit する。
+   言われなくてもすること（差分を見てから commit する、図に軸の名前を書く）は書きません。
+2. **その環境やその repository でしか分からない事実か。** 例: `runo` は cwd から `runops.toml` を探す、
+   `projects/<name>/` の link は `archive`・`defer` で動く。
+3. **実際に起きた失敗から来たか。** そうなら規則 1 行と出来事 1 行で書き、経緯は hub の `LOG`・`FEEDBACK` に置きます。
+4. **毎回の判断に要るか、ある作業のときだけ要るか。** 毎回要るものだけを `AGENTS.md` に書きます。ある作業のときだけ
+   要るものは、その作業で読む場所に置きます（project を加える手順は `projects/README.md`、論文を加える手順は
+   `papers/README.md`、board の列の書き方は `./hub board --help`、command の一覧は `./hub help`、skill の本文）。
+5. **状態から導けるか。** project・論文・command・skill の一覧と現状は書かず、`./hub list`・`context`・`status`・`help` と
+   ハーネスの skill 一覧に任せます。表の「内容」は目的 1 行です。
+
+runops（project の管理区間）と paperops（論文の管理区間と skill）も、この基準で書きます。
+
+日付付きの出どころ（「（2026-11-21 ユーザー）」）は、古い既定を上書きしたことを示すときだけ残します。
+site 固有の注意（スケジューラの option、partition）は hub の template に入れず、site 用の plugin か project の
+job 手順に置きます。hub はどの site にも置けるようにします。
+
+### 規則ごとの正本
+
+同じ規則を複数の階層に写すと、hub から project を読んだ session に二重に入り、片方だけが直されます。規則は
+1 か所に書き、ほかからは節の名前で指します。
+
+| 規則 | 正本 | ほかの場所に書くもの |
+|---|---|---|
+| 戻せる判断と、聞くこと（投入・push・release・削除） | hub `AGENTS.md`「作業の進め方」 | member section に 1 項（聞くことの一覧）と節の名前 |
+| 事前に決めた分岐と承認の印の書き方 | hub `AGENTS.md`「作業の進め方」 | member section は節の名前だけ。hub auto の節には書かない |
+| run が従う論文の区分 | hub `AGENTS.md`「作業の進め方」「論文」 | member section に 1 項。区分の値は論文の `paper.toml` |
+| hub auto の claim・hold | hub `AGENTS.md`「自動運用」 | member には `auto enable` が足す注記（claim された run に触らない、作るときに claim しない） |
+| 研究モードで run を直接作らない | hub `AGENTS.md`「自動運用」 | member には `auto research init` が足す注記（その project が研究モードの間だけ） |
+| commit・push・release | hub `AGENTS.md`「作業の進め方」「論文」 | member section に 1 項。paperops の管理区間は、方針が無いときの既定だけ |
+| simulator、`runo` の使い方、投入前の確認 | project の `AGENTS.md`（runops の管理区間） | hub には書かない |
+| BRIEF・`numbers.tex`・`refs.bib` の規則 | 論文の `AGENTS.md`（paperops の管理区間） | hub には並列作業の単位だけ |
+
+member section は、project を直接開いた session が hub の規則を読まずに始めても困らない最小限（並列作業と commit、
+聞くことの一覧、論文の区分）にします。project の `AGENTS.md` は物理 path で探されるので、hub の `AGENTS.md` は
+project を直接開いた session には読み込まれません。
+
+skill も同じ考えで置きます。hub の session に link するのは hub 自身の skill だけで、project と論文の skill は
+それぞれの directory にあります（`./hub relink`）。
+
+### 量を測る・減らす
+
+- `./hub doctor` の最後の表が、各階層で毎回読み込まれる量です（[reference.md](reference.md) の「毎回読み込まれる指示の量」）。
+- `tests/test_instructions.py` は template の大きさに上限を置いています（hub の `AGENTS.md` 12 kB、member section 1.5 kB）。
+  上限を上げるのは、足す行が上の基準に当たり、ほかに削れる行が無いときだけです。
+- 行を消してよいか迷うときは、消した版と残した版で同じ依頼を数件流し、振る舞いが変わらなければ消します。
+  変わったら残し、理由を 1 行添えます。
+- 既にある hub は `init` し直しても `AGENTS.md`・`.hub/member_section*.md`・member の `## runops hub` の節を上書きしません。
+  新しい template に合わせるときは、agent が `templates/` と見比べて、その hub で足された規則を残しながら縮めます
+  （`.hub/member_section.md` を消すと、次の `attach`・`new` で template から作り直されます）。
+
 ## テストと配布物チェック
 
 ```bash

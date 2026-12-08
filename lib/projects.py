@@ -8,6 +8,7 @@
     projects.py find NAME                        the link of NAME (in use, older layout, or set aside); exit 1 if none
     projects.py groups                           the groups under projects/, one a line
     projects.py shelf-line                       one line on what is set aside, or nothing
+    projects.py papers                           one line per paper in use: track, title, sources (paper.toml)
 
 Where a link sits says what it is (lib/shelf.py moves it: ./hub defer / archive / restore / move):
 
@@ -258,6 +259,23 @@ def paper_paths(hub: Path, shelved: bool = False) -> list[Path]:
     return [papers[name] for name in sorted(papers)]
 
 
+def paper_lines(hub: Path) -> list[str]:
+    """One line per paper in use: where it is, its track, title and sources, read from its ``paper.toml``."""
+    out = []
+    for link in paper_paths(hub):
+        try:
+            with open(link / "paper.toml", "rb") as f:
+                data = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            out.append(f"papers/{link.name}  !! paper.toml not read ({type(exc).__name__})")
+            continue
+        paper = data.get("paper") or {}
+        sources = [str(s.get("name") or s.get("path") or "?") for s in data.get("sources") or [] if isinstance(s, dict)]
+        out.append(f"papers/{link.name}  {paper.get('track') or 'track unset'}  {paper.get('title') or '(no title)'}"
+                   + (f"  <- {', '.join(sources)}" if sources else ""))
+    return out
+
+
 # ---------------------------------------------------------------- the tables in AGENTS.md
 
 def rows(lines: list[str], header: str = HEADER) -> tuple[int, int]:
@@ -364,6 +382,12 @@ def main(argv: list[str]) -> int:
     if argv == ["groups"]:
         for group in groups(hub):
             print(group)
+        return 0
+    if argv == ["papers"]:
+        lines = paper_lines(hub)
+        if lines:
+            print("===== papers (track, title <- sources; from each paper.toml)")
+            print("\n".join(lines))
         return 0
     if argv == ["shelf-line"]:
         line = shelf_line(hub)

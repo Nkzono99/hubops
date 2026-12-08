@@ -3,13 +3,16 @@
 # (simulations, runops.toml, runo) and obsops projects (satellite data analysis, obsops.toml, obso).
 # This file lives in the hubops repository; a hub directory holds a symlink to it.
 #   <repo>/hub init DIR      make DIR a hub directory (symlink to this script, AGENTS.md skeleton)
+#   ./hub help              print this list
 #   ./hub list [--json]   ./hub context   ./hub sync   ./hub doctor   ./hub update
 #       run the same runo (obso in an obsops project) command in every member project
-#       (update is for runops projects only, and also relinks)
+#       (update is for runops projects only, and also relinks; list and context end with the
+#       papers: track, title and sources from each paper.toml; doctor ends with the hub's skill
+#       links and how much instruction text every session carries, lib/instructions.py)
 #   ./hub status [--peek]    run counts, active runs, changes since the last look, unwritten results
 #   ./hub board              write board.html: what waits for the person, each line of work, runs
 #       (./hub sync rewrites it too)
-#   ./hub relink [--check]   regenerate .claude/.agents skill symlinks from members, and keep the
+#   ./hub relink [--check]   link the hub's own skills into .claude/.agents (member skills stay in the members), and keep the
 #       real paths of members and papers/* in .claude/settings.json permissions.additionalDirectories
 #   ./hub new NAME SIM... [--group G] --desc TEXT          create ../project_NAME with runo init and add it
 #       (SIM obsops: an obsops project with obso init)
@@ -33,7 +36,7 @@
 set -u
 code=$(dirname "$(readlink -f "$0")")
 cmd=${1:-}
-usage='usage: ./hub {list|context|sync|doctor|update|status|board|relink|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
+usage='usage: ./hub {help|list|context|sync|doctor|update|status|board|relink|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
        <repo>/hub init DIR'
 
 # lib/*.py need Python >= 3.11. Prefer the interpreter recorded by uvx init, then
@@ -62,6 +65,11 @@ member_section() {
 # Whether DIR is a member project: runops (runops.toml) or obsops (obsops.toml).
 is_project() { [ -f "$1/runops.toml" ] || [ -f "$1/obsops.toml" ]; }
 
+if [ "$cmd" = help ] || [ "$cmd" = -h ] || [ "$cmd" = --help ]; then
+  # the list at the top of this file, without the leading "# "
+  sed -n '2,/^set -u$/{/^set -u$/d;s/^# \{0,1\}//;p}' "$code/hub"
+  exit 0
+fi
 if [ "$cmd" = init ]; then
   dir=${2:-}
   [ -n "$dir" ] || { echo "$usage" >&2; exit 2; }
@@ -279,6 +287,9 @@ for line in "${lines[@]}"; do
   (cd "$link" && "$tool" "$@") || { echo "!! $name: $tool $cmd failed (exit $?)"; status=1; }
 done
 # What is set aside is skipped above; say so once, so it is not forgotten.
+if [ "$cmd" = list ] || [ "$cmd" = context ]; then
+  projects papers || status=1
+fi
 projects shelf-line
 # The board is derived from what sync just refreshed; a failure here does not fail the sync.
 if [ "$cmd" = sync ]; then
@@ -291,5 +302,7 @@ fi
 if [ "$cmd" = doctor ]; then
   echo "===== hub skill links"
   relink --check || status=1
+  echo "===== instructions every session carries (AGENTS.md and skill descriptions)"
+  "$PY" "$code/lib/instructions.py" || status=1
 fi
 exit $status

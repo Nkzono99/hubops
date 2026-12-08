@@ -35,6 +35,7 @@ packages = ["src/hubops"]
 "hub" = "hubops/_runtime/hub"
 "lib/auto.py" = "hubops/_runtime/lib/auto.py"
 "lib/board.py" = "hubops/_runtime/lib/board.py"
+"lib/instructions.py" = "hubops/_runtime/lib/instructions.py"
 "lib/logs.py" = "hubops/_runtime/lib/logs.py"
 "lib/projects.py" = "hubops/_runtime/lib/projects.py"
 "lib/relink.py" = "hubops/_runtime/lib/relink.py"

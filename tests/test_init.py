@@ -30,7 +30,9 @@ class InitTest(unittest.TestCase):
         self.assertTrue((self.hub / ".hub/runtime/lib/board.py").is_file())
         self.assertTrue((self.hub / ".hub/runtime/LICENSE").is_file())
         self.assertIn("人が行う準備は hub の `init`", (self.hub / "AGENTS.md").read_text())
-        self.assertIn("uv tool install", (self.hub / "AGENTS.md").read_text())
+        # the steps for adding a project are read when needed, not in every session
+        self.assertIn("`projects/README.md` の手順", (self.hub / "AGENTS.md").read_text())
+        self.assertIn("uv tool install", (self.hub / "projects" / "README.md").read_text())
         self.assertEqual((self.hub / "CLAUDE.md").read_text(), "@AGENTS.md\n")
         for place in ("projects", "papers", "slides", "deferred/projects", "deferred/papers",
                       "archive/projects", "archive/papers"):
