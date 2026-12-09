@@ -535,35 +535,54 @@ AGENDA_Y = TOP + 12            # top of the list on the page "今回行ったこ
 AGENDA_W = PAGE_W - 2 * MX - 20
 AGENDA_GAP, AGENDA_GUTTER = 10.0, 30.0
 AGENDA_HALF = (AGENDA_W - AGENDA_GUTTER) / 2
+AGENDA_SCALES = (1.0, 0.92, 0.85, 0.78)   # the list's type shrinks in these steps until two columns hold it
 
 
-def agenda_blocks(sections: list[dict], pages: list[dict]) -> list[str]:
+def agenda_blocks(sections: list[dict], pages: list[dict], scale: float = 1.0) -> list[str]:
     """What was done this time: one block per section, listing its new cards."""
     blocks = []
     for sec in sections:
         name = sec["meta"].get("表示名", sec["name"])
         new = [p for p in pages if p["section"] == name and p["kind"] != "recap" and p["first"]]
         if new:
-            subs = ", ".join(f"[#text(size: 18pt, {lit(p['card_title'])})]" for p in new)
-            blocks.append(f"#list(marker: [•], spacing: 10pt, [#text(size: 24pt, {lit(name)}) #list(marker: [–], spacing: 8pt, {subs})])")
+            subs = ", ".join(f"[#text(size: {18 * scale:.1f}pt, {lit(p['card_title'])})]" for p in new)
+            blocks.append(f"#list(marker: [•], spacing: {10 * scale:.1f}pt, [#text(size: {24 * scale:.1f}pt, {lit(name)}) "
+                          f"#list(marker: [–], spacing: {8 * scale:.1f}pt, {subs})])")
     return blocks
 
 
-def agenda_columns(full: list[float], half: list[float]) -> tuple[list[list[int]], bool]:
-    """Which blocks go in which column, and whether they fit: one column for a single section, else
-    the split into two (in order) whose taller column is the shortest. Two columns even when one
-    would fit (2026-11-26 user: the list reads better in two columns, and the one-column estimate
-    had let the last section run off the page)."""
-    room = BOTTOM - AGENDA_Y
-    tall = lambda hs: sum(hs) + AGENDA_GAP * max(0, len(hs) - 1)
-    n = len(full)
+def agenda_column(blocks: list[str], members: list[int], scale: float = 1.0) -> str:
+    """One column of the list, the same markup for the measure and for the page. The body size is set
+    too, since the leading and the paragraph spacing are in em of it, not of the list's own text."""
+    body = f"\n#v({AGENDA_GAP * scale:.1f}pt)\n".join(blocks[k] for k in members)
+    return f"#set text(size: {BODY_PT * scale:.1f}pt)\n{body}" if scale != 1.0 and body else body
+
+
+def agenda_splits(n: int) -> list[list[list[int]]]:
+    """The layouts to try: one column for a single section, else every split into two (in order).
+    Two columns even when one would fit (2026-11-26 user: the list reads better in two columns)."""
     if n < 2:
-        return [list(range(n))], tall(full) <= room
-    k = min(range(1, n), key=lambda k: max(tall(half[:k]), tall(half[k:])))
-    return [list(range(k)), list(range(k, n))], max(tall(half[:k]), tall(half[k:])) <= room
+        return [[list(range(n))]]
+    return [[list(range(k)), list(range(k, n))] for k in range(1, n)]
 
 
-def front_typst(meta: dict, blocks: list[str], columns: list[list[int]]) -> str:
+def agenda_layout(tall: dict[tuple[float, int, int], float], n: int) -> tuple[float, list[list[int]], bool]:
+    """The largest type in AGENDA_SCALES at which the list fits, the columns, and whether it fits.
+    ``tall[(scale, a, b)]`` is the measured height of blocks a..b-1 set as one column: the columns are
+    measured whole, since a sum of the blocks missed the paragraph spacing Typst puts between them
+    (2026-12-09: the last section ran off the page while the check said it fit)."""
+    room = BOTTOM - AGENDA_Y
+    height = lambda scale, cols: max((tall[(scale, c[0], c[-1] + 1)] for c in cols if c), default=0.0)
+    best = (AGENDA_SCALES[-1], [list(range(n))], False)
+    for scale in AGENDA_SCALES:
+        cols = min(agenda_splits(n), key=lambda cols: height(scale, cols))
+        best = (scale, cols, height(scale, cols) <= room)
+        if best[2]:
+            break
+    return best
+
+
+def front_typst(meta: dict, blocks: list[str], columns: list[list[int]], scale: float = 1.0) -> str:
     """The title page, and the page of what was done this time."""
     out = ["#page[#align(center + horizon)[",
            f"#text(size: 48pt, weight: \"light\", {lit(meta.get('題', '進捗報告'))})\\",
@@ -572,7 +591,7 @@ def front_typst(meta: dict, blocks: list[str], columns: list[list[int]]) -> str:
     width = AGENDA_W if len(columns) == 1 else AGENDA_HALF
     for c, members in enumerate(columns):
         x = MX + 10 + c * (AGENDA_HALF + AGENDA_GUTTER)
-        body = f"\n#v({AGENDA_GAP}pt)\n".join(blocks[k] for k in members)
+        body = agenda_column(blocks, members, scale)
         out.append(f"#at({x:.1f}, {AGENDA_Y})[#block(width: {width:.1f}pt)[\n{body}\n]]")
     out.append("]")
     return "\n".join(out)
@@ -679,10 +698,13 @@ def cmd_build(argv: list[str]) -> int:
     # Pass 1: measure every text block at every width it may get, and every title.
     aw = PAGE_W - 2 * MX
     probe = [head, f'#mq("ref", {aw}, title[あ])']
-    agenda = agenda_blocks(sections, pages)
-    for k, block in enumerate(agenda):
-        probe.append(f'#mq("agenda/{k}", {AGENDA_W}, [\n{block}])')
-        probe.append(f'#mq("agenda/{k}", {AGENDA_HALF}, [\n{block}])')
+    agendas = {scale: agenda_blocks(sections, pages, scale) for scale in AGENDA_SCALES}
+    n_agenda = len(agendas[1.0])
+    spans = {(c[0], c[-1] + 1) for cols in agenda_splits(n_agenda) for c in cols if c}
+    agenda_w = AGENDA_W if n_agenda < 2 else AGENDA_HALF
+    for scale, blocks in agendas.items():
+        for a, b in sorted(spans):
+            probe.append(f'#mq("agenda/{scale}/{a}-{b}", {agenda_w}, [\n{agenda_column(blocks, list(range(a, b)), scale)}])')
     for p in pages:
         shown = rich(p["title"]) or '#"";'
         probe.append(f"#mq({lit(p['id'] + '/title')}, {title_width(p):.1f}, title[{shown}])")
@@ -705,11 +727,11 @@ def cmd_build(argv: list[str]) -> int:
             tables.setdefault(m["id"], {})[int(m["s"])] = (m["w"], m["h"], m.get("wn", m["w"]), m.get("hn", m["h"]))
 
     # Pass 2: place everything.
-    columns, fits = agenda_columns([heights[f"agenda/{k}"][AGENDA_W] for k in range(len(agenda))],
-                                   [heights[f"agenda/{k}"][AGENDA_HALF] for k in range(len(agenda))])
+    scale, columns, fits = agenda_layout({(sc, a, b): heights[f"agenda/{sc}/{a}-{b}"][agenda_w]
+                                          for sc in AGENDA_SCALES for a, b in spans}, n_agenda)
     if not fits:
-        problems.append("「今回行ったこと」が2列でも収まらない。新規の card のタイトルを短くするか、節をまとめる")
-    body, report = [head, front_typst(meta, agenda, columns)], []
+        problems.append(f"「今回行ったこと」が2列で文字を{scale:.0%}にしても収まらない。新規の card のタイトルを短くするか、節をまとめる")
+    body, report = [head, front_typst(meta, agendas[scale], columns, scale)], []
     html_body, media = list(body), {}      # the HTML deck differs only on the pages with a movie or an interactive figure
     covers = meta.get("節の表紙", "あり").strip() not in ("なし", "無し", "no", "off")
     n, opened = 2, None
@@ -799,9 +821,11 @@ def cmd_build(argv: list[str]) -> int:
     (out / "check.json").write_text(json.dumps({
         "built": datetime.now().astimezone().isoformat(timespec="seconds"), "typst": run(typst + ["--version"]).stdout.strip(),
         "font": font, "pages": made, "html": {"bytes": (out / "deck.html").stat().st_size, "movies": movies, "interactive": frames},
-        "problems": problems, "slides": report}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        "agenda_scale": scale, "problems": problems, "slides": report}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     print(f"{deck.name}: {made} 枚 -> {out / 'deck.pdf'}")
+    if scale < 1.0:
+        print(f"  「今回行ったこと」は2列に収めるため文字を{scale:.0%}にした")
     print(f"  HTML -> {out / 'deck.html'}（{(out / 'deck.html').stat().st_size / 1e6:.1f} MB"
           + (f"、動画は {', '.join(str(k) for k in movies)} 枚目" if movies else "")
           + (f"、触れる図は {', '.join(str(k) for k in frames)} 枚目" if frames else "") + "）")

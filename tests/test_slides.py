@@ -183,11 +183,23 @@ class SlidesTest(unittest.TestCase):
     def test_a_long_list_of_what_was_done_goes_into_two_columns(self) -> None:
         s = self.slides
         room = s.BOTTOM - s.AGENDA_Y
-        self.assertEqual(s.agenda_columns([100.0], [110.0]), ([[0]], True))
-        self.assertEqual(s.agenda_columns([100.0, 100.0], [110.0, 110.0]), ([[0], [1]], True))
-        columns, fits = s.agenda_columns([200.0, 120.0, 150.0, 90.0], [200.0, 130.0, 150.0, 100.0])
-        self.assertEqual((columns, fits), ([[0, 1], [2, 3]], True))      # 340 / 260 beats 200 / 400
-        self.assertFalse(s.agenda_columns([room, room, room], [room, room, room])[1])
+
+        def tall(heights: list[float], gap: float = 26.0, shrink: float = 1.0) -> dict:
+            """Measured columns: blocks a..b-1 with the spacing Typst puts between them, at each scale."""
+            return {(sc, a, b): sum(heights[a:b]) * (sc / shrink if sc < 1 else 1) + gap * (b - a - 1)
+                    for sc in s.AGENDA_SCALES for a in range(len(heights)) for b in range(a + 1, len(heights) + 1)}
+        self.assertEqual(s.agenda_layout(tall([100.0]), 1), (1.0, [[0]], True))
+        self.assertEqual(s.agenda_layout(tall([100.0, 100.0]), 2), (1.0, [[0], [1]], True))
+        self.assertEqual(s.agenda_layout(tall([200.0, 130.0, 150.0, 100.0]), 4), (1.0, [[0, 1], [2, 3]], True))
+        self.assertEqual(s.agenda_layout({}, 0), (1.0, [[]], True))
+        # 154 + 108 + 63 + 63 with three gaps sums to 388 < room, but is 466 as measured: shrink the type
+        right = [154.0, 108.0, 63.0, 63.0]
+        scale, columns, fits = s.agenda_layout(tall([176.0, 108.0, 63.0] + right), 7)
+        self.assertEqual((columns, fits), ([[0, 1, 2], [3, 4, 5, 6]], True))
+        self.assertLess(scale, 1.0)
+        self.assertFalse(s.agenda_layout(tall([room, room, room]), 3)[2])
+        self.assertEqual(s.agenda_column(["#A;", "#B;"], [0, 1]), "#A;\n#v(10.0pt)\n#B;")
+        self.assertEqual(s.agenda_column(["#A;", "#B;"], [0, 1], 0.85), "#set text(size: 17.0pt)\n#A;\n#v(8.5pt)\n#B;")
         blocks = s.agenda_blocks([{"name": "a", "meta": {"表示名": "A"}}, {"name": "b", "meta": {}}],
                                  [{"section": "A", "kind": "new", "first": True, "card_title": "結果"},
                                   {"section": "A", "kind": "recap", "first": True, "card_title": "おさらい"},
@@ -195,6 +207,7 @@ class SlidesTest(unittest.TestCase):
         self.assertEqual(len(blocks), 1)
         self.assertIn('"結果"', blocks[0])
         self.assertNotIn("おさらい", blocks[0])
+        self.assertIn("size: 20.4pt", s.agenda_blocks([{"name": "a", "meta": {}}], [{"section": "a", "kind": "new", "first": True, "card_title": "x"}], 0.85)[0])
         page = s.front_typst({"題": "題"}, ["#A;", "#B;"], [[0], [1]])
         self.assertEqual(page.count(f"#block(width: {s.AGENDA_HALF:.1f}pt)"), 2)
 
