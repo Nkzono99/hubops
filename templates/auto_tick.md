@@ -57,8 +57,9 @@ run の `why` や note に事前に決めた分岐（「こうなったらこう
 - **何もしない**: 問いに答えが出た、または次の判断に人の考えが要る。
 - **継続**（$continue_state）: `why` の目標（到達時刻、準定常の判定など）に届いておらず、同じ入力のまま
   先へ進めれば答えが出る場合。時間切れで止まった run の続きも含む。この project で以前の継続がどう作られたか
-  （LOG、親子の run の差分、pre_commands の checkpoint の確認）に倣い、`runo new --from RUN` で作る。
-  親から変えてよい入力は終了時刻と checkpoint の key だけ（$continue_keys）で、MPI と thread の配置は親と同じにする。
+  （LOG、親子の run の差分、pre_commands の checkpoint の確認）に倣い、`runo new --from RUN --continue` で作る。
+  親から変えてよい入力は、adapter が継続用に挙げる key（終了時刻、checkpoint）だけにする。ほかの key を変えると
+  `runo new` が警告を出し（manifest の `origin.continue_extra`）、継続としては投入できない。MPI と thread の配置は親と同じにする。
 - **小さい派生**（$derive_state）: それが無いと結論が書けない計算（欠けた対照など）で、1 本 $derived_per_run core-h 以下のもの。
   seed の繰り返しと定常・収束の確認は、run が答える論文の区分が「投稿」のときだけ派生にする。区分が「進捗」の論文のための
   run と、どの論文にも使わない run では投入せず、LOG に「投稿前」として書く（区分は hub の AGENTS.md の論文の表にある。

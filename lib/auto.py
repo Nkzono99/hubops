@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-import fnmatch
 import getpass
 import hashlib
 import html
@@ -98,14 +97,10 @@ DEFAULTS: dict = {
     },
     "analysis": {"partitions": ["gr10451a"], "max_cores": 32, "max_hours": 1.0},
     "research": {},  # [research.NAME]: the limits of a project with mode = "research" (see research_settings)
+    # The input keys a continuation may change come from each adapter (runops >= 2.13 records
+    # origin.continued and origin.continue_extra); the hub says only which job keys may change.
     "continue": {
         "job_keys": ["walltime", "partition", "pre_commands", "memory", "job_name"],
-        "keys": {
-            "beach": ["run.batch_count"],
-            "emses": ["jobcon.nstep", "jobcon.jobnum", "jobcon.resume", "jobcon.checkpoint_*"],
-            "emses_checkpoint": ["jobcon.nstep", "jobcon.jobnum", "jobcon.resume", "jobcon.checkpoint_*"],
-            "grain": ["run.steps", "checkpoint.*", "output.*"],
-        },
     },
     "projects": {},
     # [digest]: one mail a day, written by an agent (see run_digest); off while "to" is empty
@@ -915,11 +910,6 @@ def flat_params(value, prefix: str = "") -> dict:
     return out
 
 
-def changed_params(parent: dict, child: dict) -> list[str]:
-    a, b = flat_params(parent.get("params", {})), flat_params(child.get("params", {}))
-    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
-
-
 def duplicate_input(first: dict, second: dict, *, compare_builds: bool) -> bool:
     if not first.get("input_hash") or first["input_hash"] != second.get("input_hash"):
         return False
@@ -933,20 +923,25 @@ def duplicate_input(first: dict, second: dict, *, compare_builds: bool) -> bool:
 def continuation_problems(config: dict, parent: dict, child: dict) -> list[str]:
     """Why CHILD is not a continuation of PARENT; empty when it is one.
 
-    A continuation changes only the end time and checkpoint keys of its adapter
-    (``[continue.keys]``) and the job keys in ``[continue].job_keys``, and keeps the layout.
+    runops (2.13 or later) records whether a run was made with ``runo new --from PARENT --continue``
+    (``origin.continued``) and the input keys it changed beyond those its adapter lets a
+    continuation change, the end time and checkpoint keys (``origin.continue_extra``). A
+    continuation is such a run with nothing extra that keeps the MPI/thread layout and changes
+    no job key other than ``[continue].job_keys``.
     """
-    adapter = child.get("simulator", {}).get("adapter", "")
-    keys = config["continue"]["keys"]
-    patterns = keys.get(adapter, keys.get("*", []))
-    other = [k for k in changed_params(parent, child) if not any(fnmatch.fnmatchcase(k, p) for p in patterns)]
+    origin = child.get("origin", {})
+    continued = origin.get("continued")
     problems = []
-    if other:
-        shown = ", ".join(other[:8]) + (f" and {len(other) - 8} more" if len(other) > 8 else "")
-        problems.append(
-            f"inputs other than the continuation keys ({', '.join(patterns) or 'none for ' + adapter}) "
-            f"differ from the parent: {shown}"
-        )
+    if continued is None:
+        problems.append("its manifest does not record whether it was made with runo new --continue "
+                        "(runops before 2.13); make it again with runops 2.13 or later")
+    elif not continued:
+        problems.append("it was not made with runo new --from PARENT --continue")
+    else:
+        extra = [str(k) for k in origin.get("continue_extra") or []]
+        if extra:
+            shown = ", ".join(extra[:8]) + (f" and {len(extra) - 8} more" if len(extra) > 8 else "")
+            problems.append(f"it changes inputs that its adapter does not count as continuation keys: {shown}")
     pj, cj = parent.get("job", {}), child.get("job", {})
     layout = [k for k in LAYOUT_KEYS if pj.get(k) != cj.get(k)]
     if layout:
@@ -1465,49 +1460,6 @@ def effective_input(project: Path, run_dir: str, data: dict) -> dict:
     return flat
 
 
-def emu_command(project: Path) -> str:
-    local = project / ".venv" / "bin" / "emu"
-    return str(local) if local.is_file() else (shutil.which("emu") or "")
-
-
-def emu_problems(project: Path, run_dir: str) -> list[str]:
-    """An EMSES input whose simulation-unit values do not follow its ``[meta.physical]`` (``emu apply``).
-
-    The charter fixes physical values in ``meta.physical``; the simulator reads the converted
-    ``[[species]]`` and ``[plasma]`` values. ``emu apply`` to a scratch file must change nothing.
-    """
-    path = project / run_dir / "input" / "plasma.toml" if run_dir else None
-    if path is None or not path.is_file():
-        return []
-    try:
-        content = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        return [f"input/plasma.toml does not parse: {exc}"]
-    if "physical" not in content.get("meta", {}):
-        return []
-    emu = emu_command(project)
-    if not emu:
-        return ["input/plasma.toml has [meta.physical] but no emu was found to check the species against it"]
-    out = AUTO / "tmp" / f"emu-{os.getpid()}-{hashlib.sha1(str(path).encode()).hexdigest()[:12]}.toml"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        res = subprocess.run([emu, "apply", str(path), "-o", str(out)], capture_output=True, text=True, timeout=120)
-        if res.returncode != 0 or not out.is_file():
-            return [f"emu apply failed on input/plasma.toml (exit {res.returncode}): {res.stderr.strip()[-200:]}"]
-        applied = flat_params(tomllib.loads(out.read_text(encoding="utf-8")))
-    except (OSError, subprocess.TimeoutExpired, tomllib.TOMLDecodeError) as exc:
-        return [f"emu apply on input/plasma.toml: {exc}"]
-    finally:
-        out.unlink(missing_ok=True)
-    have = flat_params(content)
-    differ = sorted(k for k in set(have) | set(applied) if not same_value(have.get(k, MISSING), applied.get(k, MISSING)))
-    if differ:
-        shown = ", ".join(differ[:8]) + (f" and {len(differ) - 8} more" if len(differ) > 8 else "")
-        return [f"input/plasma.toml does not follow its [meta.physical] (emu apply would change {shown}); "
-                "edit meta.physical and run emu apply"]
-    return []
-
-
 def charter_problems(config: dict, rs: dict, project: Path, by_id: dict[str, dict], data: dict, kind: str,
                      run_dir: str = "") -> list[str]:
     """Where a run's input leaves the charter: the fixed values. Every other key is the agent's to choose.
@@ -1516,8 +1468,6 @@ def charter_problems(config: dict, rs: dict, project: Path, by_id: dict[str, dic
     """
     flat = effective_input(project, run_dir, data)
     problems = []
-    if data.get("simulator", {}).get("adapter", "") in ("emses", "emses_checkpoint"):
-        problems += emu_problems(project, run_dir)
     for key, want in rs["fixed"].items():
         if key not in flat:
             problems.append(f"the charter fixes {key} = {want!r}, but the run's input has no {key}")
@@ -2621,7 +2571,6 @@ def budget_text(config: dict, name: str) -> str:
 def build_prompt(config: dict, work: dict, tick: str) -> str:
     settings = project_settings(config, work["project"]) or {}
     limits = config["analysis"]
-    keys = "; ".join(f"{adapter}: {', '.join(k)}" for adapter, k in config["continue"]["keys"].items())
     accepted = "\n".join(
         f"- #{p['id']}（{p.get('kind')}、見積もり {float(p.get('core_h') or 0):,.0f} core-h）{p.get('title')}: {p.get('why')}"
         for p in work["proposals"]
@@ -2638,7 +2587,7 @@ def build_prompt(config: dict, work: dict, tick: str) -> str:
         "derive_state": "この project では有効" if settings.get("derive") and not hold else off,
         "branch_state": "この project では有効" if settings.get("branch") and not hold else off,
         "hold_state": hold or "なし",
-        "derived_per_run": f"{config['budget']['derived_per_run']:,}", "continue_keys": keys,
+        "derived_per_run": f"{config['budget']['derived_per_run']:,}",
         "window_days": f"{config['budget']['window_days']:g}", "budget": budget_text(config, work["project"]),
         "accepted": accepted, "quiet_hours": f"{config['auto']['quiet_hours']:g}",
         "worklist": json.dumps(work["runs"], ensure_ascii=False, indent=1),

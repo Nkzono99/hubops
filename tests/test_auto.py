@@ -73,15 +73,18 @@ class AutoBase(unittest.TestCase):
     def add_run(self, rid: str, status: str = "created", parent: str = "", by: str = "hub-auto",
                 params: dict | None = None, job: dict | None = None, attempts: list | None = None,
                 input_hash: str = "", adapter: str = "beach", why: str = "", notes: list | None = None,
-                tags: list | None = None) -> dict:
+                tags: list | None = None, continued: bool = True, extra: list | None = None) -> dict:
         run_dir = f"runs/{rid}"
         job = {"partition": "gr20001a", "walltime": "1:00:00", "processes": 8, "threads": 14, "cores": 14,
                **(job or {})}
         if attempts:
             job["attempts"] = attempts
+        origin = {"parent_run": parent, "created_by": by}
+        if parent:  # what runops (>= 2.13) records for runo new --from PARENT [--continue]
+            origin |= {"continued": continued, "continue_extra": extra or []} if continued else {"continued": False}
         data = {
             "run": {"id": rid, "status": status, "why": why or f"why {rid}"},
-            "origin": {"parent_run": parent, "created_by": by},
+            "origin": origin,
             "simulator": {"adapter": adapter},
             "job": job,
             "params": params or {"run.batch_count": 100},
@@ -122,42 +125,29 @@ class AutoTest(AutoBase):
         self.assertEqual(self.auto.reserved(job), 13440)
         self.assertEqual(self.auto.walltime_hours("1-00:30:00"), 24.5)
 
-    def test_a_continuation_changes_only_the_end_time_and_keeps_the_layout(self) -> None:
+    def test_a_continuation_is_what_runops_records_as_one_and_keeps_the_layout(self) -> None:
+        # runops >= 2.13 records origin.continued, and in continue_extra the inputs changed beyond the
+        # adapter's continuation keys; the hub no longer keeps its own table of keys per adapter
         parent = {"simulator": {"adapter": "beach"}, "params": {"run.batch_count": 100, "x": 1},
                   "job": {"processes": 8, "cores": 14, "walltime": "1:00:00"}}
         child = {"simulator": {"adapter": "beach"}, "params": {"run.batch_count": 200, "x": 1},
+                 "origin": {"continued": True, "continue_extra": []},
                  "job": {"processes": 8, "cores": 14, "walltime": "9:00:00", "pre_commands": ["check"]}}
         self.assertEqual(self.auto.continuation_problems(self.config, parent, child), [])
-        child["params"]["x"] = 2
-        self.assertIn("x", self.auto.continuation_problems(self.config, parent, child)[0])
-        child["params"]["x"] = 1
+        child["origin"]["continue_extra"] = ["x", "species.1.wp"]
+        self.assertIn("x, species.1.wp", self.auto.continuation_problems(self.config, parent, child)[0])
+        child["origin"] = {"continued": False}
+        self.assertIn("--continue", self.auto.continuation_problems(self.config, parent, child)[0])
+        child["origin"] = {}
+        self.assertIn("runops before 2.13", self.auto.continuation_problems(self.config, parent, child)[0])
+        child["origin"] = {"continued": True, "continue_extra": []}
         child["job"]["processes"] = 4
         self.assertIn("layout", self.auto.continuation_problems(self.config, parent, child)[0])
-
-    def test_nested_params_are_compared_by_dotted_key(self) -> None:
-        # emses records params as nested tables; the continuation keys are dotted
-        job = {"processes": 256, "cores": 1, "walltime": "24:00:00"}
-        parent = {"simulator": {"adapter": "emses"}, "job": job,
-                  "params": {"jobcon": {"jobnum": [0, 1], "nstep": 240000},
-                             "species": [{"wp": 2.0}, {"wp": 0.05}], "memo": {"note": "a"}}}
-        child = copy.deepcopy(parent)
-        child["params"]["jobcon"] = {"jobnum": [1, 1], "nstep": 480000}
-        self.assertEqual(self.auto.continuation_problems(self.config, parent, child), [])
-        child["params"]["species"][1]["wp"] = 0.1
-        problems = self.auto.continuation_problems(self.config, parent, child)
-        self.assertIn("species.1.wp", problems[0])
-        self.assertNotIn("jobcon", problems[0].split(": ", 1)[1])
+        child["job"]["processes"] = 8
+        child["job"]["modules"] = ["hdf5"]
+        self.assertIn("modules", self.auto.continuation_problems(self.config, parent, child)[0])
         self.assertEqual(self.auto.flat_params({"run.batch_count": 3, "a": {"b": [1, 2]}}),
                          {"run.batch_count": 3, "a.b": [1, 2]})
-        # grain: run.steps is cumulative, the restart file and output settings may change
-        grain = {"simulator": {"adapter": "grain"}, "job": {"processes": 1, "cores": 4, "walltime": "4:00:00"},
-                 "params": {"run": {"steps": 100000, "dt": 1e-6}, "seed": 3}}
-        longer = copy.deepcopy(grain)
-        longer["params"]["run"]["steps"] = 300000
-        longer["params"]["checkpoint"] = {"restart": "restart.bin"}
-        self.assertEqual(self.auto.continuation_problems(self.config, grain, longer), [])
-        longer["params"]["run"]["dt"] = 2e-6
-        self.assertIn("run.dt", self.auto.continuation_problems(self.config, grain, longer)[0])
 
     # ------------------------------------------------------------ the gate
 
@@ -197,9 +187,12 @@ class AutoTest(AutoBase):
 
     def test_a_derived_input_cannot_pass_as_a_continuation(self) -> None:
         self.add_run("P", status="completed", by="human", attempts=self.finished(48, hours=10))
-        self.add_run("C", parent="P", params={"run.batch_count": 100, "seed": 2})
+        self.add_run("C", parent="P", params={"run.batch_count": 100, "seed": 2}, extra=["seed"])
         _, problems = self.auto.gate(self.config, "demo", self.project, ["C"], "continue")
         self.assertTrue(any("seed" in p for p in problems), problems)
+        self.add_run("D", parent="P", params={"run.batch_count": 200}, continued=False)
+        _, problems = self.auto.gate(self.config, "demo", self.project, ["D"], "continue")
+        self.assertTrue(any("not made with runo new --from PARENT --continue" in p for p in problems), problems)
 
     def test_the_chain_of_auto_continuations_is_limited(self) -> None:
         self.add_run("H", status="completed", by="human", attempts=self.finished(90, hours=50))
@@ -991,25 +984,6 @@ class ResearchTest(AutoBase):
         (folder / "plasma.toml").write_text('[[species]]\nwp = 2.0\ntemperature_ev = 10.0\n'
                                             '[geometry]\nradius_um = 500\n', encoding="utf-8")
         self.assertEqual(self.problems(["R1"]), [])
-
-    def test_an_emses_input_must_follow_its_meta_physical(self) -> None:
-        emu = self.project / ".venv" / "bin" / "emu"
-        emu.parent.mkdir(parents=True)
-        emu.write_text("#!/bin/sh\n# emu apply IN -o OUT: copy, changing the species' wp unless it is already 2.0\n"
-                       "sed 's/^wp = .*/wp = 2.0/' \"$2\" > \"$4\"\n", encoding="utf-8")
-        emu.chmod(0o755)
-        self.own("R1")
-        folder = self.project / "runs" / "R1" / "input"
-        folder.mkdir()
-        body = '[meta.physical]\ndensity_m3 = 5e6\n[[species]]\nwp = {wp}\ntemperature_ev = 10.0\n'
-        base = self.project / "runs" / self.BASE / "input"
-        base.mkdir()
-        (base / "plasma.toml").write_text(body.format(wp="2.0"), encoding="utf-8")
-        (folder / "plasma.toml").write_text(body.format(wp="2.0"), encoding="utf-8")
-        self.assertEqual(self.problems(["R1"]), [])
-        (folder / "plasma.toml").write_text(body.format(wp="3.0"), encoding="utf-8")
-        self.assertTrue(any("does not follow its [meta.physical]" in p and "species.0.wp" in p
-                            for p in self.problems(["R1"])))
 
     def test_only_smoke_runs_go_before_the_base_run_is_set(self) -> None:
         self.research(base_run="")

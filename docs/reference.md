@@ -171,7 +171,11 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
    sandbox は workspace-write で、書けるのは project と `auto/` だけです。指示は `templates/auto_tick.md`
    （`auto/ticks/ID/PROJECT.prompt.md` に実際の文面が残ります）。
 3. **投入（gate）**: agent は `hub auto submit RUN --kind continue|derive|branch` で投入し、script が予算、継続の条件、重複、
-   hold、claim、show_my_time の残りを調べてから `runo submit` します。`branch` は、人が run の note か why に
+   hold、claim、show_my_time の残りを調べてから `runo submit` します。継続の条件は、`runo new --from RUN --continue` で
+   作られ（runops 2.13 以降。manifest の `origin.continued`）、adapter が継続用に挙げる key（終了時刻、checkpoint）の
+   ほかに親から変えた入力が無く（`origin.continue_extra` が空）、MPI・thread の配置が親と同じで、`[continue].job_keys`
+   のほかに job の設定を変えていないことです。入力どうしの食い違い（EMSES の `[meta.physical]` と換算済みの値など）は
+   adapter の `check_inputs` が調べ、`runo submit` が投入を拒否します。`branch` は、人が run の note か why に
    `分岐（承認 YYYY-MM-DD、上限 N core-h）: …`（英語なら `branch (approved YYYY-MM-DD, cap N core-h): …`）と書いた分岐で、
    上限（cores × walltime の合計。同じ承認で auto が前に投入した分も数える）と週の枠の中なら通ります。人が作って
    created のまま置いた run も、その承認を持つか、承認のある run（`--branch-of`）が名指ししていれば投入できます。通らないものは `hub auto propose` で提案になり、
@@ -311,7 +315,7 @@ at = "06:00"
 
 | file（`auto/` の下） | 中身 |
 |---|---|
-| `config.toml` | 間隔、予算、解析 job の枠、継続とみなす key、対象の project（`enable`・`disable` が書き換える） |
+| `config.toml` | 間隔、予算、解析 job の枠、継続で変えてよい job の key、対象の project（`enable`・`disable` が書き換える） |
 | `control.json` | 人の指示（run・paused・stopped、`now`、`kick`）。ループは `POLL`（10 秒）ごとに読む |
 | `heartbeat.json` | ループの host・pid・状態。`status` はこれと `loop.lock` の flock から生死を判断する |
 | `ledger.jsonl` | 投入（planned → submit / submit-failed）、解析 job、提案、defer、release、取り消し、tick と agent の要約、人の claim・hold とその期限切れ |

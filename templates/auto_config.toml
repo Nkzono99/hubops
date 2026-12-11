@@ -52,14 +52,8 @@ partitions = ["gr10451a"]
 max_cores = 32
 max_hours = 1.0
 
-[continue]                   # 継続とみなす条件。親 run から変えてよい job の key
+[continue]                   # 継続で親 run から変えてよい job の key。入力の key は adapter が決める（runops 2.13 以降）
 job_keys = ["walltime", "partition", "pre_commands", "memory", "job_name"]
-
-[continue.keys]              # 親 run から変えてよい入力の key（simulator の adapter ごと、fnmatch の型）
-beach = ["run.batch_count"]
-emses = ["jobcon.nstep", "jobcon.jobnum", "jobcon.resume", "jobcon.checkpoint_*"]
-emses_checkpoint = ["jobcon.nstep", "jobcon.jobnum", "jobcon.resume", "jobcon.checkpoint_*"]
-grain = ["run.steps", "checkpoint.*", "output.*"]
 
 # 研究モード（実験的機能。agent が charter の範囲で研究を進める project。始め方は docs/research-mode.md）。
 # [projects.NAME] に mode = "research" と書き、この表を足す。./hub auto research init NAME で research/ の雛形を作る。
