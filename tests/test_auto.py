@@ -1116,15 +1116,16 @@ class ResearchTest(AutoBase):
         self.research(start=(today - timedelta(days=2)).isoformat(), end=(today - timedelta(days=1)).isoformat())
         self.assertEqual(sorted(self.kinds()), ["final", "inbox"])
 
-    def test_people_runs_wait_for_their_session_and_own_runs_do_not(self) -> None:
+    def test_people_runs_go_to_the_agent_at_once_unless_claimed(self) -> None:
         self.add_run("P1", status="completed", by="human", adapter="emses", params=self.params(),
                      attempts=self.finished(0.5))
         self.add_run("P2", status="completed", by="human", adapter="emses", params=self.params(),
-                     attempts=self.finished(7, job_id="2"))
+                     attempts=self.finished(0.5, job_id="2"))
         self.add_run("A1", status="completed", adapter="emses", params=self.params(), attempts=self.finished(0.5, job_id="3"))
+        self.assertEqual(self.quiet_main("claim", "demo/P2", "--why", "this session writes it up"), 0)
         work = self.work()
-        self.assertEqual(sorted(r["id"] for r in work["runs"]), ["A1", "P2"])
-        self.assertEqual([(s["id"], s["kind"]) for s in work["skipped"]], [("P1", "quiet")])
+        self.assertEqual(sorted(r["id"] for r in work["runs"]), ["A1", "P1"])
+        self.assertEqual([(s["id"], s["kind"]) for s in work["skipped"]], [("P2", "claim")])
 
     def test_people_runs_and_log_entries_wake_the_agent_until_it_has_seen_them(self) -> None:
         self.remember()

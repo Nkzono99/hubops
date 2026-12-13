@@ -1233,8 +1233,8 @@ def reader_copy(project: Path, dest: Path) -> int:
 # ``[research.NAME]``. The agent wakes for its own finished runs (no quiet hours), an early check
 # of a run that does not move, a plan when nothing of its own waits or runs (or PLAN.md has a
 # queue), the weekly review, a line the person wrote in INBOX.md, and runs or LOG entries people
-# added. People work in the project too: their runs are theirs (the agent writes one up only after
-# quiet hours with no record) and outside the research budget. ``autonomy`` is the share of
+# added. People work in the project too: the agent writes up their finished runs as it does its
+# own but never continues or cancels them, and they are outside the research budget. ``autonomy`` is the share of
 # the week's and the term's core-hours it may submit on its own; beyond that it proposes.
 # With ``wake_min`` the loop looks at the queue every that many minutes between ticks and runs a
 # tick in that project alone as soon as one of auto's own jobs has left it.
@@ -2438,13 +2438,13 @@ def worklist(config: dict, name: str, project: Path, runs: list[dict], events: l
              research: dict | None = None) -> dict:
     """What a tick hands to the agent of one project.
 
-    In a research-mode project (RESEARCH, its settings) the agent writes up its own runs, so they
-    go to it as soon as they finish; people's runs there wait ``quiet_hours`` as anywhere, for the
-    session that made them. The work also lists why the agent wakes and what people added.
+    In a research-mode project (RESEARCH, its settings) the agent writes the runs up, its own and
+    people's, so they go to it as soon as they finish (a person keeps one with a claim); the work
+    also lists why the agent wakes and what people added.
     """
     settings = project_settings(config, name) or {"analyze": False}
     limits = config["auto"]
-    quiet = timedelta(hours=float(limits["quiet_hours"]))
+    quiet = timedelta(hours=0 if research is not None else float(limits["quiet_hours"]))
     children: dict[str, list[dict]] = defaultdict(list)
     for run in runs:
         if run.get("parent_run"):
@@ -2464,8 +2464,7 @@ def worklist(config: dict, name: str, project: Path, runs: list[dict], events: l
         last = (data.get("job", {}).get("attempts") or [{}])[-1]
         ended = parse_time(last.get("finished_at", ""))
         why = ""
-        own = research is not None and data.get("origin", {}).get("created_by") == CREATOR
-        if ended is not None and not own and now() - ended < quiet:
+        if ended is not None and now() - ended < quiet:
             why = ("quiet", f"finished {ago(ended)} ago (quiet_hours {limits['quiet_hours']})")
         for kind, text in [
             ("hold", held(name, rid)), ("claim", claimed_by_other(name, rid, holder, ended)),
@@ -2666,7 +2665,7 @@ def build_prompt(config: dict, work: dict, tick: str) -> str:
 
 
 TRIGGER_WORDS = {
-    "completed": "completed（記録の無い run の完了・失敗。自分の run はすぐ、人の run は quiet_hours の後に来る。解析する）",
+    "completed": "completed（記録の無い run の完了・失敗。自分の run も人の run も解析する）",
     "early": "early（起動後に進捗が動かない run。2 節）",
     "plan": "plan（次の実験を計画して投入する。3 節）",
     "weekly": "weekly（週の振り返り。7 節）",
@@ -4851,9 +4850,9 @@ RESEARCH_NOTE = (
     "  project (`runo`, the hub's usual approval rules; they do not count against the research\n"
     "  budget): say in `why` what the run answers, and record results in `LOG.md` under a dated\n"
     "  heading without `[research]`. The agent reads people's new runs and LOG entries at its\n"
-    "  next tick and folds them into its plan, `research/RESULTS.md` and the board. It does not\n"
-    "  change people's runs, and writes one up only when nothing records it `quiet_hours` after\n"
-    "  it ends (claim it to keep it). `research/PLAN.md` and `RESULTS.md` are the agent's: ask\n"
+    "  next tick and folds them into its plan, `research/RESULTS.md` and the board. It writes up\n"
+    "  people's finished runs as it does its own (claim one to write it up yourself) but never\n"
+    "  continues or cancels them. `research/PLAN.md` and `RESULTS.md` are the agent's: ask\n"
     "  through `research/INBOX.md` (`./hub auto tell {name} \"...\"` in the hub), and hold\n"
     "  (`./hub auto hold {name} --why ...`) only to stop the agent. Nobody but the person edits\n"
     "  the charter."

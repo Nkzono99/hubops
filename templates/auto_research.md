@@ -61,8 +61,9 @@ $phase_note
   `runops.toml` に版ごとの実行ファイルを登録し、同じ入力で元の版と比較できる。計算の投入には上記の submit を使う。
   境界条件・数値解法・診断の選択も、charter の範囲では agent が決めて smoke で検証する。
 - **人の run と解析**: 人が作った run（基準の run `$base_run` と、対話の session が足した run）は読むだけにし、継続・再投入・
-  取り消しはしない。自分の run の親や比較の相手にするのはよい。人の run が仕事の一覧に来たら（完了から $quiet_hours 時間たっても
-  記録が無い）、1 節どおり解析して note を書く。人の解析の file（script、README、notes）は書き換えず、足すなら末尾に日付付きで。
+  取り消しはしない。自分の run の親や比較の相手にするのはよい。人の run も完了して記録が無ければ仕事の一覧に来るので、
+  自分の run と同じく 1 節どおり解析して note を書く（人は必要な追加の解析を後から自分で足す）。人の解析の file（script、README、
+  notes）は書き換えず、足すなら末尾に日付付きで。
 - **終わりの申告**: charter の「終わり方」に当たると判断したら（目的に答える絵が描けた、期間の総額を使い切った）、
   `$hub_auto finish --why "<どの条件に当たるか、根拠>"` で終わりを申告する。申告の後は投入できず、走っている自分の run が
   片付いてから final が来る。判定を満たしただけでは申告しない（3 節）。
@@ -286,8 +287,8 @@ $accepted
 
 ## 仕事の一覧
 
-完了または失敗して、LOG・note・解析の file にまだ run id が出てこない run（自分の run は完了してすぐ、人の run は完了から
-$quiet_hours 時間たっても記録が無いときに渡す）。`created_by` が `hub-auto` でない run は人の run。
+完了または失敗して、LOG・note・解析の file にまだ run id が出てこない run（研究モードでは完了してすぐ渡す。人が claim した run は
+来ない）。`created_by` が `hub-auto` でない run は人の run。
 
 ```json
 $worklist
