@@ -71,6 +71,8 @@ hub/
 ├── projects/              各 runops project・obsops project への symlink（例: projects/crater/）。
 │                          増えたらグループに分けられる（例: projects/terrain/crater/、./hub move）
 ├── papers/                各 paperops 論文への symlink（例: papers/sheath/）
+├── codes/                 （任意）hub から開発する repository の作業場。中の symlink の先が
+│                          エージェントの作業 directory に入る（./hub relink）
 ├── archive/, deferred/    一覧から外した project・論文の symlink（./hub archive / defer）
 ├── slides/                進捗スライドの deck・card・archive
 └── .hub/                  hubops のコード・Python path・状態

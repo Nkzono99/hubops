@@ -157,12 +157,17 @@ class HubTest(unittest.TestCase):
         (codes / "sim" / "worktrees").symlink_to(outside / "sim-worktrees")
         (codes / "sim" / "gone").symlink_to(outside / "nowhere")  # a dangling link is left out
         (codes / "model").symlink_to(outside / "model")          # a bare link to a checkout counts too
+        (outside / "tool").mkdir()
+        (codes / "ops" / "tool").mkdir(parents=True)             # a group: codes/GROUP/NAME
+        (codes / "ops" / "tool" / "main").symlink_to(outside / "tool")
+        (outside / "scratch").mkdir()
+        (codes / "sim" / "working" / "out").symlink_to(outside / "scratch")  # scratch under working/ is not searched
         (codes / "README.md").write_text("", encoding="utf-8")
         relink = load("relink", self.hub)
         self.assertEqual(relink.main([]), 0)
         settings = self.hub / ".claude" / "settings.json"
         dirs = json.loads(settings.read_text(encoding="utf-8"))["permissions"]["additionalDirectories"]
-        self.assertEqual(dirs, [str((outside / n).resolve()) for n in ("model", "sim", "sim-worktrees")] + [str(REPO)])
+        self.assertEqual(dirs, [str((outside / n).resolve()) for n in ("model", "tool", "sim", "sim-worktrees")] + [str(REPO)])
         self.assertEqual(relink.main(["--check"]), 0)
         (codes / "sim" / "worktrees").unlink()
         self.assertEqual(relink.main([]), 0)

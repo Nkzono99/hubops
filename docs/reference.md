@@ -138,7 +138,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 ## `./hub relink` と旧形式の互換
 
 - `relink` が hub の `.claude/skills/`・`.agents/skills/` に張るのは hub 自身の skill（`skills/` の `hub-slides`）だけです。project と論文の skill はそれぞれの directory に置いたままにします（session は link した skill の説明を毎回すべて読み込み、project の skill は `cd` してから使うため）。以前の `relink` が張った member の skill への link は外します。member の `.runops/skills.lock` は見比べて、古い version の skill を持つ member を知らせます。
-- member と `papers/*` の実体 directory、`codes/` の下の link が指す directory（`codes/NAME` 自身が link ならその先、directory ならその中の link の先。開発する repository と worktree の置き場）、hub のコードの場所は `.claude/settings.json` の `permissions.additionalDirectories` に加えます。他の設定と手で足した directory は残し、外れた member の分だけ消します。管理する一覧は `.hub/permission_dirs.json` に保存します。
+- member と `papers/*` の実体 directory、`codes/` の下の link が指す directory（`codes/NAME` 自身が link ならその先、directory ならその中の link の先。`codes/GROUP/NAME` のようにグループに分けてもよい。開発する repository と worktree の置き場で、`working/` の中は見ない）、hub のコードの場所は `.claude/settings.json` の `permissions.additionalDirectories` に加えます。他の設定と手で足した directory は残し、外れた member の分だけ消します。管理する一覧は `.hub/permission_dirs.json` に保存します。
 - 旧形式の hub 直下にある project も検出します。同名のリンクが両方にある場合は `projects/` 側を使います。
 
 ## ジョブログの整理（`./hub logs`）

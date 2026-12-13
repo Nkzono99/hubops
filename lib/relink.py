@@ -17,8 +17,9 @@ Working directories: members, papers/* and the repositories under codes/ are sym
 directories outside the hub, so Claude Code counts their files as outside the working
 directory and asks before every write, even in auto mode. relink keeps
 `permissions.additionalDirectories` in `.claude/settings.json` equal to their real paths
-plus this repository. Under codes/, NAME is a link to a checkout or a directory holding
-links (the checkout, the place of its worktrees); each link to a directory counts. Other keys
+plus this repository. Under codes/, NAME (or GROUP/NAME) is a link to a checkout or a
+directory holding links (the checkout, the place of its worktrees); each link to a
+directory counts. Other keys
 and directories added by hand stay; a directory relink added earlier is removed once
 it is no longer a member (the list relink manages is kept in .hub/permission_dirs.json).
 

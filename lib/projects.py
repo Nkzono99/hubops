@@ -262,24 +262,26 @@ def paper_paths(hub: Path, shelved: bool = False) -> list[Path]:
 def code_paths(hub: Path) -> list[Path]:
     """The links under codes/ that lead to a directory: repositories an agent develops from the hub.
 
-    ``codes/NAME`` is either a link to a checkout, or a directory of the hub (its rules, a log, scratch)
-    that holds links to the checkout and to the place where its worktrees are made. Each such link counts,
-    so a new place is added by linking it there.
+    ``codes/NAME`` is a link to a checkout, or a directory of the hub (its rules, a log, scratch) that
+    holds links to the checkout and to the place where its worktrees are made; such directories may sit
+    in groups (``codes/GROUP/NAME``). Every link to a directory found on the way down counts, so a new
+    place is added by linking it there. Links are not followed, and ``working/`` (scratch output) and
+    dot names are not searched.
     """
     root = hub / "codes"
-    if not root.is_dir():
-        return []
-    out = []
-    for entry in sorted(root.iterdir()):
-        if entry.name.startswith("."):
-            continue
-        if entry.is_symlink():
-            links = [entry]
-        elif entry.is_dir():
-            links = sorted(p for p in entry.iterdir() if p.is_symlink() and not p.name.startswith("."))
-        else:
-            links = []
-        out += [link for link in links if link.is_dir()]
+    out: list[Path] = []
+    for here, dirnames, _ in os.walk(root):
+        here_path = Path(here)
+        kept = []
+        for name in sorted(dirnames):
+            path = here_path / name
+            if name.startswith("."):
+                continue
+            if path.is_symlink():
+                out.append(path)
+            elif name != "working" and len(path.relative_to(root).parts) < 4:
+                kept.append(name)
+        dirnames[:] = kept
     return out
 
 
