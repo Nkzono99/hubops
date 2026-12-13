@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -64,6 +65,9 @@ class InstructionsTest(unittest.TestCase):
         tool.parent.mkdir()
         tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         tool.chmod(0o755)
+        # runo's interpreter beside it, as in a uv tool venv: ./hub finds Python >= 3.11 there when the
+        # python3 on PATH is older (the system python3 on KUDPC login nodes is 3.6)
+        (tool.parent / "python").symlink_to(sys.executable)
         env = {**self.env, "PATH": f"{tool.parent}{os.pathsep}{self.env['PATH']}"}
         res = subprocess.run(["bash", str(self.hub / "hub"), "doctor"], capture_output=True, text=True, env=env)
         self.assertIn("instructions every session carries", res.stdout, res.stderr)
