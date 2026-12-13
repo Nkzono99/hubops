@@ -3212,10 +3212,10 @@ def describe_event(event: dict) -> str:
     return json.dumps(event, ensure_ascii=False)
 
 
-def git_changes(project: Path) -> dict[str, float] | None:
-    """Changed and untracked paths of a git project with their mtimes; None outside a repository."""
+def git_changes(project: Path, *only: str) -> dict[str, float] | None:
+    """Changed and untracked paths of a git project with their mtimes (under ONLY, when given); None outside a repository."""
     res = subprocess.run(["git", "--literal-pathspecs", "-C", str(project), "status", "--porcelain=v1", "-z",
-                          "--untracked-files=all"], capture_output=True, check=False)
+                          "--untracked-files=all", "--", *only], capture_output=True, check=False)
     if res.returncode != 0:
         return None
     changes: dict[str, float] = {}
@@ -3248,11 +3248,19 @@ def commit_agent_changes(project: Path, tick: str, before: dict[str, float] | No
     paths = sorted(p for p, mtime in after.items() if before.get(p) != mtime)
     if not paths:
         return ""
+    message = message or f"[auto] {tick} の記録\n\nhub auto の agent が書いた LOG・note・解析の file と run の状態。\n"
+    return commit_paths(project, paths, message, push)
+
+
+def commit_paths(project: Path, paths: list[str], message: str, push: bool = False) -> str:
+    """Commit PATHS (relative to the repository at PROJECT) alone, leaving what else is staged; push when asked.
+
+    Returns one line for the report.
+    """
     spec = b"".join(os.fsencode(p) + b"\0" for p in paths)
     base = ["git", "--literal-pathspecs", "-C", str(project)]
     added = subprocess.run([*base, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
                            input=spec, capture_output=True, check=False)
-    message = message or f"[auto] {tick} の記録\n\nhub auto の agent が書いた LOG・note・解析の file と run の状態。\n"
     done = added.returncode == 0 and subprocess.run(
         [*base, "commit", "-q", "-m", message, "--pathspec-from-file=-", "--pathspec-file-nul"],
         input=spec, capture_output=True, check=False)
@@ -3267,6 +3275,37 @@ def commit_agent_changes(project: Path, tick: str, before: dict[str, float] | No
         why = pushed.stderr.strip().splitlines()
         line += ", pushed" if pushed.returncode == 0 else f", push failed: {why[-1] if why else 'unknown error'}"
     return line
+
+
+# hub auto's records in auto/, which go into the hub's own repository after a tick and after the mail. The state
+# (control, heartbeat, claims, ticks, research state, the mail's inputs) stays out, and auto/config.toml is the
+# person's: they change it after pause --wait and commit it with their change.
+HUB_RECORDS = ("auto/ledger.jsonl", "auto/holds.json", "auto/readers.json", "auto/reports/", "auto/proposals/")
+
+
+def hub_record(path: str) -> bool:
+    if any(path == r or (r.endswith("/") and path.startswith(r)) for r in HUB_RECORDS):
+        return True
+    parts = path.split("/")
+    return len(parts) == 4 and parts[:2] == ["auto", "digest"] and parts[3] == "mail.md"
+
+
+def commit_hub_records(config: dict, label: str) -> str:
+    """Commit hub auto's records under auto/ when the hub directory is a git repository of its own.
+
+    Only the records (HUB_RECORDS and the mail's ``mail.md``) are committed, and what .gitignore leaves out stays out.
+    With ``[auto] push_after_commit``, the commit is pushed when the branch has an upstream.
+    Returns one line for the log, or "" when there is nothing to do.
+    """
+    top = subprocess.run(["git", "-C", str(HUB), "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                         check=False)
+    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != HUB.resolve():
+        return ""   # not a repository, or the hub is a folder inside someone else's
+    paths = sorted(p for p in (git_changes(HUB, "auto") or {}) if hub_record(p))
+    if not paths:
+        return ""
+    message = f"[auto] {label} の台帳\n\nhub auto が auto/ に書いた台帳・提案・報告・読み手の状態・メールの本文。\n"
+    return commit_paths(HUB, paths, message, push=bool(config["auto"].get("push_after_commit")))
 
 
 def tick_report(tick: str, started: datetime, ended: datetime, works: list[dict], notes: list[str],
@@ -3556,6 +3595,9 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
     ledger_add(event="tick", tick=tick, host=HOST, started=stamp(started), ended=stamp(ended),
                result=last["result"], agents=len(results), failures=failures, **summary)
     prune_ticks(config)
+    committed = commit_hub_records(config, tick)
+    if committed:
+        say(f"hub: {committed}")
     return last
 
 
@@ -4013,6 +4055,9 @@ def run_digest(config: dict, should_stop, beat, say, send: bool = True, to: str 
     say(f"digest {label}: " + (f"sent ({result['minutes']} min)" if sent else
                                f"not sent: {problem}" if problem else f"written, not sent ({mail})")
         + ("; " + "; ".join(notes) if notes else ""))
+    committed = commit_hub_records(config, label)
+    if committed:
+        say(f"hub: {committed}")
     return {"sent": sent, "problem": problem, "folder": str(folder), "notes": notes, "minutes": result["minutes"]}
 
 
