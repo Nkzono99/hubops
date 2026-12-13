@@ -28,7 +28,7 @@ hub・project・論文の `AGENTS.md` と skill の説明は、session のたび
 1. **モデルの既定の振る舞いを変えるか。** 例: 投入の前に確認する、project の記録は確認なしで commit する。
    言われなくてもすること（差分を見てから commit する、図に軸の名前を書く）は書きません。
 2. **その環境やその repository でしか分からない事実か。** 例: `runo` は cwd から `runops.toml` を探す、
-   `projects/<name>/` の link は `archive`・`defer` で動く。
+   `projects/<name>/` の link は `archive`・`defer`・`move` で動く。
 3. **実際に起きた失敗から来たか。** そうなら規則 1 行と出来事 1 行で書き、経緯は hub の `LOG`・`FEEDBACK` に置きます。
 4. **毎回の判断に要るか、ある作業のときだけ要るか。** 毎回要るものだけを `AGENTS.md` に書きます。ある作業のときだけ
    要るものは、その作業で読む場所に置きます（project を加える手順は `projects/README.md`、論文を加える手順は
