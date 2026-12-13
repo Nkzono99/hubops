@@ -38,7 +38,7 @@ FIGURES = {
         "board.html → 02  papers/ — paperops — 論文。執筆・図表の管理。進捗確認と課題の整理。 "
         "図・結論 → 03  slides/ — typst — 進捗スライド。結果を card 化・PDF 生成。発表後 archive（次は差分）。"
         "論文から実験へ戻る矢印は「進捗確認・課題 → 次の実験計画」。 "
-        "3 つの工程の下に codes/ — git worktree — 開発（任意）。simulator・ライブラリ・道具を、"
+        "3 つの工程の下に codes/ — git worktree — 開発。simulator・ライブラリ・道具を、"
         "worktree を切って実装・テスト。できた版を project が採用（継続中の系列は版を固定）。"
         "実験から開発へ「機能・修正の依頼」、開発から実験へ「新しい版」。 "
         "projects/ · papers/ · codes/ は symlink（単独利用も可）。",
