@@ -12,17 +12,18 @@ hub auto の研究モードでは、指定した project で、auto の agent �
 | | 安全網の auto | 研究モード |
 |---|---|---|
 | 研究を主に進めるもの | 人の対話 session | auto の agent |
-| agent が起きるとき | 完了から `quiet_hours` たっても記録の無い run があるとき | 自分の run の完了、計画の空き、週の振り返り、人の書き込み、点検 |
+| agent が起きるとき | 完了から `quiet_hours` たっても記録の無い run があるとき | 自分の run の完了、計画の空き、週の振り返り、人の書き込み、人が足した run と記録、点検 |
 | 次の run | 継続、小さい派生、承認済みの分岐。新しい問いは提案に回す | charter の範囲で agent が設計して投入する |
 | 予算 | auto 全体の週の枠 | project ごとの週の枠と期間の総額（auto 全体の枠の内訳に入る） |
-| 人がすること | run ごとの記録と判断 | charter を書く。論文の BRIEF と週報を読み、必要なら INBOX で伝える。期間の後に延長か終了を決める |
+| 人がすること | run ごとの記録と判断 | charter を書く。論文の BRIEF と週報を読み、必要なら INBOX で伝える。自分でも run と解析を足せる。期間の後に延長か終了を決める |
 
 同じループ、gate、台帳、`pause`・`stop`・`hold` の上に載せてあるので、止め方と予算の数え方は安全網と同じです。
 
 ## 始め方
 
-1. **project を決める。** 研究モードの project では人が run を直接作らないので、対話で進めている project とは分けます
-   （新しく作るなら `./hub new`）。基準になる run を 1 本、対話の session で smoke として通しておきます。
+1. **project を決める。** 研究は agent が進めるので、問いと予算を agent に任せられる project を選びます
+   （新しく作るなら `./hub new`）。人も同じ project で run と解析を足せます（下の「人がすること」）。
+   基準になる run を 1 本、対話の session で smoke として通しておきます。
 2. **雛形を作る。** `./hub auto research init NAME` が `research/CHARTER.md`・`PLAN.md`・`INBOX.md`・`weekly/` を作ります
    （既にある file は上書きしません）。
 3. **charter を書く。** 「必須」の節（問いを決める固定値、agent が決めないこと）だけを gate と人が守り、ほかは目安として、
@@ -57,7 +58,7 @@ hub auto の研究モードでは、指定した project で、auto の agent �
 人が切り上げる（`./hub auto research finish NAME --why ...`）と、投入が止まり、自分の run が片付いてから最終報告
 （`research/REPORT.md`）が出ます。その後は `./hub auto status` に `decide: … extend | close` と出るので、報告と論文の BRIEF を読んで
 決めます。延長は `./hub auto research extend NAME --end DATE [--term CORE_H]`、終えるなら `./hub auto research close NAME`
-（安全網に戻り、人が run を直接作れるようになります）。どちらも先に `./hub auto pause --wait` します。
+（安全網に戻ります）。どちらも先に `./hub auto pause --wait` します。
 
 ## 自律の割合を段階で上げる
 
@@ -76,7 +77,15 @@ hub auto の研究モードでは、指定した project で、auto の agent �
 - **BRIEF と週報を読む。** 論文を結び付けていれば、その `BRIEF.md` がいまの主張です。`research/weekly/` に週ごとの振り返り
   （問いごとの進展、使った計算、次の週の配分）、`research/RESULTS.md` にいまの答えの表が出ます。
 - **伝えたいことは INBOX に書く。** `./hub auto tell NAME "..."` で 1 行足すと、次の tick で agent が読み、LOG に対応を書きます。
-- **その project で run を直接作らない。** 作るなら先に `./hub auto hold NAME --why ...` します。
+- **自分でも実験と解析を足せる。** 研究モードの project でも、対話の session でほかの project と同じように `runo` で run を作って
+  投入し、解析できます（投入の確認は hub の規則どおり。研究の枠には数えません）。agent に伝わるように、run の `why` に答える問いを、
+  結果は `LOG.md` に `[research]` を付けない日付入りの見出しで書きます。agent は次の tick で人の新しい run と見出しを読み
+  （起きる理由 `people`）、PLAN（同じ計算を積まない）、`research/RESULTS.md`、board に取り込み、LOG に対応を書きます。
+  - 人の run を agent は変えません（継続・再投入・取り消しをしない）。記録の無いまま `quiet_hours` たつと、安全網と同じく
+    agent が解析を拾います。自分で書くつもりなら `./hub auto claim NAME/RUN --why ...`。
+  - `research/PLAN.md` と `RESULTS.md` は agent が毎回書き直すので、直したいことは INBOX に書きます。board の行は足してよく、
+    agent は人の行を消しません。
+  - agent を止めたいときだけ hold します（下の「止める」）。
 - **止める。** `./hub auto hold NAME --why ...`（この project だけ）、`./hub auto pause`（ループ全体）。
   投入済みの job は止まりません。止めるなら `./hub auto cancel`。
 

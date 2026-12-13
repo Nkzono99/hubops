@@ -28,7 +28,8 @@
    - `$charter`（目的、問い、固定する条件）
    - `research/RESULTS.md`（いまの答えの表。あれば、採用している値と系列の設定はここから取る）と `research/PLAN.md`
    - 最新の週報 $weekly_latest と、期間が終わっていれば `research/REPORT.md`
-   - `LOG.md` の `[research]` の見出し（`grep -n '\[research\]' LOG.md` で一覧を見て、前の回より後のものと、結論に効くものを読む）
+   - `LOG.md` の見出し（`grep -n '^## ' LOG.md` で一覧を見て、前の回より後のものと、結論に効くものを読む）。`[research]` は実験の役、
+     期間中の `[research]`・`[auto]` の付かない見出しは人が対話の session で足した run と解析で、どちらも結果として扱う
    - `analysis/README.md` と `analysis/*/README.md`、`research/reviews/` と `research/directions/`（別の agent の点検と、面白い方向の案）
    主張に使う数値と図は、LOG の要約ではなく解析の表（csv）と図の file まで行って確かめる。図は開いて見る。
 4. `BRIEF.md` を書く・直す。

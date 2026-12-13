@@ -16,7 +16,8 @@
 
 1. charter `$charter`: 目的、問い、「必須」の節（固定する条件、予算の枠、agent が決めないこと）。
 2. `research/PLAN.md`（いまの計画。「面白くなりそうな線」の節があれば、agent がすでに持っている線）と、最新の週報 $weekly_latest。
-3. `LOG.md` の `[research]` の見出しと、必要な本文（`grep -n '\[research\]' LOG.md` にあたる検索から）。
+3. `LOG.md` の見出しと、必要な本文（`grep -n '^## ' LOG.md` にあたる検索から）。`[research]` は研究の agent の記録で、
+   期間中の `[research]`・`[auto]` の付かない見出しは人が対話の session で足した run と解析。
    結論に付いた「限界」「未確定」「想定外」「予想を外れた」の記述を特に見る。
 4. `research/reviews/`（別の agent による点検と、それへの答え）。
 5. `analysis/` の図（png）と表（csv、json）。気になった数値は表まで辿って確かめる。
@@ -46,7 +47,7 @@
 
 $research_budget
 
-## run の一覧（hub-auto が作った run と基準 run。新しい順）
+## run の一覧（hub-auto の run、期間中に人が足した run、基準 run。新しい順）
 
 $runs_table
 

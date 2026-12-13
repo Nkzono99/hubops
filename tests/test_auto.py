@@ -872,8 +872,9 @@ class ResearchTest(AutoBase):
         self.base_params = {"species": [{"wp": 2.0, "temperature_ev": 10.0}], "geometry": {"radius_um": 50},
                             "jobcon": {"nstep": 1000}, "memo": {"note": "base"}}
         self.add_run(self.BASE, status="completed", by="human", adapter="emses", params=self.base_params,
-                     attempts=self.finished(30))
-        (self.project / "LOG.md").write_text(f"# Log\n\n## {self.auto.now():%Y-%m-%d} — base run {self.BASE}\n",
+                     attempts=self.finished(24 * 4))
+        # the person passed the base run before the term (a heading of the term would be people's news)
+        (self.project / "LOG.md").write_text(f"# Log\n\n## {today - timedelta(days=3)} — base run {self.BASE}\n",
                                              encoding="utf-8")
 
     def research(self, **changes) -> None:
@@ -1112,8 +1113,50 @@ class ResearchTest(AutoBase):
         self.assertEqual(len(self.auto.inbox_open(inbox)), 1)
         self.assertIn("inbox", self.kinds())
         today = at.date()
-        self.research(start=(today - timedelta(days=9)).isoformat(), end=(today - timedelta(days=1)).isoformat())
+        self.research(start=(today - timedelta(days=2)).isoformat(), end=(today - timedelta(days=1)).isoformat())
         self.assertEqual(sorted(self.kinds()), ["final", "inbox"])
+
+    def test_people_runs_wait_for_their_session_and_own_runs_do_not(self) -> None:
+        self.add_run("P1", status="completed", by="human", adapter="emses", params=self.params(),
+                     attempts=self.finished(0.5))
+        self.add_run("P2", status="completed", by="human", adapter="emses", params=self.params(),
+                     attempts=self.finished(7, job_id="2"))
+        self.add_run("A1", status="completed", adapter="emses", params=self.params(), attempts=self.finished(0.5, job_id="3"))
+        work = self.work()
+        self.assertEqual(sorted(r["id"] for r in work["runs"]), ["A1", "P2"])
+        self.assertEqual([(s["id"], s["kind"]) for s in work["skipped"]], [("P1", "quiet")])
+
+    def test_people_runs_and_log_entries_wake_the_agent_until_it_has_seen_them(self) -> None:
+        self.remember()
+        self.assertEqual(self.kinds(), [])
+        now, today = self.auto.now(), self.auto.now().date()
+        self.add_run("P0", status="running", by="human", adapter="emses",
+                     params=self.params())["created_at"] = self.auto.stamp(now - timedelta(days=5))  # before the term
+        self.add_run("P1", status="running", by="human", adapter="emses", params=self.params(),
+                     why="Q1 の上端の位置を人が確かめる")["created_at"] = self.auto.stamp(now - timedelta(hours=1))
+        log = self.project / "LOG.md"
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(f"\n## {today}　上端の位置を変えて準中性域を調べた\n\n- 人の解析\n"
+                         f"\n## {today} — [research] 自分の記録\n\n## {today} — [auto] 安全網の記録\n")
+        work = self.work()
+        trigger = next(t for t in work["research"]["triggers"] if t["kind"] == "people")
+        self.assertEqual((trigger["runs"], len(trigger["headings"])), (["P1"], 1))
+        text = self.auto.people_text(work)
+        self.assertIn("新しい run P1", text)
+        self.assertIn("上端の位置を変えて準中性域", text)
+        self.assertNotIn("自分の記録", text)
+        self.assertNotIn("P0", text)
+        self.remember()
+        self.assertNotIn("people", self.kinds())
+        self.assertIn("人の run P1（running", self.auto.people_text(self.work()))  # listed, without waking the agent
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(f"\n## {today} — P1 の結果\n")
+        self.assertIn("people", self.kinds())
+        rs = self.auto.research_settings(self.config, "demo")
+        table = self.auto.review_runs_table(self.project, self.runs, self.BASE, start=rs["start_at"])
+        self.assertIn("| P1 | 人 |", table)
+        self.assertIn(f"| {self.BASE} | 基準 |", table)
+        self.assertNotIn("| P0 |", table)
 
     def test_an_own_run_that_does_not_move_is_checked_once(self) -> None:
         start = self.auto.stamp(self.auto.now() - timedelta(minutes=40))
@@ -1157,6 +1200,8 @@ class ResearchTest(AutoBase):
         self.assertIn("plan（次の実験を計画して投入する", prompt)
         self.assertIn("`species.0.temperature_ev` = 10.0", prompt)
         self.assertNotIn("$research_budget", prompt)
+        self.assertIn("## 人が足した run と記録\n", prompt)
+        self.assertNotIn("$people", prompt)
         self.assertEqual(charter.read_text(encoding="utf-8"), "# charter\n")
         self.assertEqual(self.auto.control()["want"], "paused")
         self.assertIn("changed by the agent", next((self.auto.AUTO / "ticks").glob("T*/demo.changed.CHARTER.md"))
@@ -1543,6 +1588,18 @@ class ResearchTest(AutoBase):
         self.assertIn("半径 30 µm も", self.auto.inbox_open(self.project / "research" / "INBOX.md")[0])
         agents = (self.project / "AGENTS.md").read_text(encoding="utf-8")
         self.assertEqual(agents.count("research mode"), 1)
+        self.assertIn("People add runs and analyses here", agents)
+        # an older note (people did not make runs then) is brought up to date in place, once
+        older = ("- This project runs in hub auto's research mode: auto's agent leads the work within\n"
+                 "  `research/CHARTER.md`. People do not make or submit runs here directly.\n")
+        (self.project / "AGENTS.md").write_text(agents.replace(
+            agents[agents.index(self.auto.RESEARCH_NOTE_MARK):].split("\n\n")[0].rstrip("\n") + "\n", older),
+            encoding="utf-8")
+        self.assertTrue(self.auto.add_research_note(self.project, "demo"))
+        self.assertFalse(self.auto.add_research_note(self.project, "demo"))
+        agents = (self.project / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertNotIn("do not make or submit", agents)
+        self.assertEqual(agents.count(self.auto.RESEARCH_NOTE_MARK), 1)
         text = out.getvalue()
         self.assertIn("research: demo (day 3 of 23, autonomy 0.3)", text)
         self.assertIn("research mode:", text)
