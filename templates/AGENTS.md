@@ -83,8 +83,8 @@ project と論文の一覧は `./hub list`、各 project の入口は `./hub con
 
 ## 開発（codes）
 
-`codes/` には hub から開発する repository の作業場を置く。開発の依頼は `codes/README.md` の形と手順に従い、`main` の checkout では
-なく変更ごとの worktree で行う。commit は確認なしで行い、push・PR・merge・release は依頼に含まれるときだけ行う。
+`codes/` の repository は `./hub codes add` で加え、`main` の checkout ではなく、変更ごとに `./hub codes worktree` で切る
+worktree で開発する（手順は `codes/README.md`）。commit は確認なしで行い、push・PR・merge・release は依頼に含まれるときだけ行う。
 
 ## 自動運用（hub auto）
 

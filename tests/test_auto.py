@@ -1487,7 +1487,12 @@ class ResearchTest(AutoBase):
             return self.auto.main(list(argv))
 
     def test_the_last_days_take_only_runs_that_end_within_the_term(self) -> None:
-        today = self.auto.now().date()
+        # At noon the term below has 36 h left; with the real clock it has 24-48 h, and a 38 h run fits before 10:00.
+        noon = self.auto.now().replace(hour=12, minute=0, second=0, microsecond=0)
+        patcher = unittest.mock.patch.object(self.auto, "now", return_value=noon)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        today = noon.date()
         self.research(start=(today - timedelta(days=9)).isoformat(), end=(today + timedelta(days=1)).isoformat(),
                       directions_hours=72)
         rs = self.auto.research_settings(self.config, "demo")

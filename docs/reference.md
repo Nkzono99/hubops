@@ -11,6 +11,10 @@ project が増えたら `projects/` の下をグループに分けられます�
 | command | 用途 |
 |---|---|
 | `./hub attach NAME PATH SIM... [--group G] --desc TEXT` | 既存の runops project か obsops project を `projects/`（`--group` なら `projects/G/`）に加える（obsops では SIM を省ける） |
+| `./hub codes [list]` | hub から開発する repository（`codes/`）の checkout・branch・worktree を一覧する（下の「開発する repository」） |
+| `./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] --desc TEXT` | checkout を `codes/NAME` に加える（link `main`・`worktrees`、`working/`、`AGENTS.md`・`LOG.md` を作って relink） |
+| `./hub codes worktree NAME TOPIC [--branch B] [--base REF]` | 変更 1 つ分の worktree を `worktrees/TOPIC` に切り、`working/TOPIC/` を作る |
+| `./hub codes remove NAME` | link だけを消して relink する（checkout、worktree、記録は残る） |
 | `./hub new NAME SIM... [--group G] --desc TEXT` | `../project_NAME` に新しい project を作って加える（SIM が `obsops` なら `obso init`） |
 | `./hub move NAME GROUP` | project の link をグループ `projects/GROUP/` へ移す（`.` で `projects/` の直下へ戻す） |
 | `./hub detach NAME` | hub から外す（symlink と表の行だけを消す。実体は残る） |
@@ -139,6 +143,26 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 - 書式: [lib/slides.py](../lib/slides.py) の冒頭
 - 作り方: [skills/hub-slides/SKILL.md](../skills/hub-slides/SKILL.md)
+
+## 開発する repository（`./hub codes`）
+
+`codes/NAME`（グループに分けるなら `codes/GROUP/NAME`）は hub の directory で、次のものを持ちます。`./hub codes add` がすべてを作り、
+加えた code にもう一度 `add` すると欠けているものだけを作ります。
+
+| 名前 | 中身 |
+|---|---|
+| `main` | checkout への link。checkout はその branch のまま置き、そこでは作業しない |
+| `worktrees` | worktree の置き場への link（checkout の外）。`--worktrees` が無ければ、既に加えた code の置き場と同じ親の下の `NAME`（初めての code なら checkout の隣の `worktrees/NAME`） |
+| `working/` | 検証と build の出力（topic ごとの directory）。relink は中を見ない |
+| `AGENTS.md` | その code の規則（使う project、触ってはいけないもの、採用の仕方）。`add` は `--desc` と repository の `AGENTS.md` の有無から雛形を書き、agent が書き足す |
+| `LOG.md` | 依頼・変更・採用の記録。`add`・`worktree`・`remove` が 1 項目ずつ足す |
+
+- `--clone URL` は PATH（既定は hub の隣の `NAME`）に clone してから加えます。
+- `./hub codes worktree NAME TOPIC` は origin を fetch し、`worktrees/TOPIC` に新しい branch（既定は TOPIC）を `--base`（既定は origin の
+  既定 branch）から切ります。base を追跡しない branch にするので、push は同じ名前の branch へ行きます。同じ名前の branch が既にあれば、
+  それを checkout します。`working/TOPIC/` も作ります。
+- `./hub codes remove NAME` は link の `main` と `worktrees` だけを消します。`codes/NAME` の記録は残り、`./hub codes add NAME PATH` で
+  戻せます。`codes/NAME` 自身が checkout への link のもの（relink が数える形）は一覧と `remove` だけが扱います。
 
 ## `./hub relink` と旧形式の互換
 
