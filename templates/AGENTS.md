@@ -97,7 +97,7 @@ project と論文の一覧は `./hub list`、各 project の入口は `./hub con
   自分が記録する run だけに `--why` を付けて使う。
 - **hold は理由を付けて、範囲を選ぶ。** 方針を変えた系列で古い入力からの投入だけを止めるなら
   `./hub auto hold TARGET --submits-only --why ...`（解析は続く）。auto に一切触らせないなら `--submits-only` なし。
-- **研究モード（実験的機能）の project は agent が進め、人も run と解析を足せる。** `auto/config.toml` で `mode = "research"` の
+- **研究モードの project は agent が進め、人も run と解析を足せる。** `auto/config.toml` で `mode = "research"` の
   project は、agent が `research/CHARTER.md`（人が書く）と `[research.NAME]` の枠の中で次の計算まで決め、研究の gate を通った
   投入は承認済みとする。人の session もほかの project と同じ規則で run を作って投入し、解析してよい（研究の枠には数えない）。
   run の `why` に答える問いを、結果は `LOG.md` に `[research]` を付けない見出しで書くと、agent が次の tick で読んで計画と
