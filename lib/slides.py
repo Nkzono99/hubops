@@ -15,7 +15,8 @@ Layout, under ``<hub>/slides/``::
                                Each section opens with a cover slide (its 表示名 and 説明) unless
                                the deck says ``- 節の表紙: なし``
     <deck>/cards/<slug>/       card.toml and its figures (copies, so the deck keeps what was shown)
-    <deck>/out/                deck.pdf, png/NN.png, deck.html, check.json
+    <deck>/out/                deck_YYYYMMDD_hhhhh.{pdf,html}, png/NN.png, check.json
+                               deck.pdf and deck.html link to the latest build
     _library/<section>/<slug>/ cards reused across decks (setups, schematics, model explanations)
     _archive/<deck>/           presented decks, with a copy of the library cards they used
 
@@ -671,6 +672,30 @@ def find_typst(given: str) -> str:
     die("typst not found (install it from https://github.com/typst/typst/releases, or pass --typst PATH)")
 
 
+def write_deck(deck: Path, meta: dict, web: bytes, typst: list[str], common: list[str]) -> tuple[Path, Path]:
+    """Name both downloads after the presentation day and the self-contained HTML.
+
+    The HTML includes the PDF stills as well as movies and interactive figures,
+    without the PDF creation timestamp. Keep the short, relative links after archive.
+    """
+    out = deck / "out"
+    day = deck_day(deck, meta)
+    stamp = day.strftime("%Y%m%d") if day else deck.name
+    stem = f"deck_{stamp}_{hashlib.sha256(web).hexdigest()[:5]}"
+    pdf, page = out / f"{stem}.pdf", out / f"{stem}.html"
+    with tempfile.TemporaryDirectory(dir=out / "tmp") as tmp:
+        stage = Path(tmp)
+        # Untagged: an older poppler reports a syntax error for the tags Typst writes by default.
+        run(typst + ["compile", "--no-pdf-tags"] + common + [str(out / "deck.typ"), str(stage / pdf.name)])
+        (stage / page.name).write_bytes(web)
+        for target in (pdf, page):
+            (stage / target.name).replace(target)
+            alias = stage / f"deck{target.suffix}"
+            alias.symlink_to(target.name)
+            alias.replace(out / alias.name)
+    return pdf, page
+
+
 def cmd_build(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="./hub slides build")
     ap.add_argument("deck")
@@ -715,15 +740,17 @@ def cmd_build(argv: list[str]) -> int:
         if p.get("table"):
             for size in TABLE_SIZES:
                 probe.append(f"#mt({lit(p['id'])}, {size}, [{table_typst(p['table'], size)}])")
-    (out / "measure.typ").write_text("\n".join(probe) + "\n", encoding="utf-8")
-    measured = json.loads(run(typst + ["query"] + common + [str(out / "measure.typ"), "<m>", "--field", "value"]).stdout)
+    measure = out / "tmp" / "measure.typ"
+    measure.parent.mkdir(exist_ok=True)
+    measure.write_text("\n".join(probe) + "\n", encoding="utf-8")
+    measured = json.loads(run(typst + ["query"] + common + [str(measure), "<m>", "--field", "value"]).stdout)
     heights: dict[str, dict[float, float]] = {}
     for m in measured:
         heights.setdefault(m["id"], {})[float(m["w"])] = m["h"]
     line = heights["ref"][aw]
     tables: dict[str, dict[int, tuple[float, float]]] = {}
     if any(p.get("table") for p in pages):
-        for m in json.loads(run(typst + ["query"] + common + [str(out / "measure.typ"), "<t>", "--field", "value"]).stdout):
+        for m in json.loads(run(typst + ["query"] + common + [str(measure), "<t>", "--field", "value"]).stdout):
             tables.setdefault(m["id"], {})[int(m["s"])] = (m["w"], m["h"], m.get("wn", m["w"]), m.get("hn", m["h"]))
 
     # Pass 2: place everything.
@@ -789,8 +816,6 @@ def cmd_build(argv: list[str]) -> int:
     (out / "deck-html.typ").write_text("\n".join(html_body) + "\n", encoding="utf-8")
     for old in (out / "png").glob("*.png"):
         old.unlink()
-    # Untagged: an older poppler reports a syntax error for the tags Typst writes by default.
-    run(typst + ["compile", "--no-pdf-tags"] + common + [str(out / "deck.typ"), str(out / "deck.pdf")])
     run(typst + ["compile"] + common + ["--ppi", "144", str(out / "deck.typ"), str(out / "png" / "{0p}.png")])
     for f in (out / "png").glob("*.png"):   # Typst pads to the digits of the page count: keep at least two
         if f.stem.isdigit() and len(f.stem) < 2:
@@ -815,18 +840,19 @@ def cmd_build(argv: list[str]) -> int:
             groups.append({"name": r["section"], "pages": []})
         groups[-1]["pages"].append(r["page"] - 1)
     title = "　".join(x for x in (meta.get("題", "進捗報告"), meta.get("日付", "")) if x)
-    (out / "deck.html").write_text(deck_html(title, svgs, stills, media, groups), encoding="utf-8")
+    pdf, page = write_deck(deck, meta, deck_html(title, svgs, stills, media, groups).encode("utf-8"), typst, common)
     movies = sorted(k for k, m in media.items() if m["kind"] != "frame")
     frames = sorted(k for k, m in media.items() if m["kind"] == "frame")
     (out / "check.json").write_text(json.dumps({
         "built": datetime.now().astimezone().isoformat(timespec="seconds"), "typst": run(typst + ["--version"]).stdout.strip(),
-        "font": font, "pages": made, "html": {"bytes": (out / "deck.html").stat().st_size, "movies": movies, "interactive": frames},
+        "files": {"pdf": pdf.name, "html": page.name},
+        "font": font, "pages": made, "html": {"bytes": page.stat().st_size, "movies": movies, "interactive": frames},
         "agenda_scale": scale, "problems": problems, "slides": report}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    print(f"{deck.name}: {made} 枚 -> {out / 'deck.pdf'}")
+    print(f"{deck.name}: {made} 枚 -> {pdf}")
     if scale < 1.0:
         print(f"  「今回行ったこと」は2列に収めるため文字を{scale:.0%}にした")
-    print(f"  HTML -> {out / 'deck.html'}（{(out / 'deck.html').stat().st_size / 1e6:.1f} MB"
+    print(f"  HTML -> {page}（{page.stat().st_size / 1e6:.1f} MB"
           + (f"、動画は {', '.join(str(k) for k in movies)} 枚目" if movies else "")
           + (f"、触れる図は {', '.join(str(k) for k in frames)} 枚目" if frames else "") + "）")
     for r in report:
@@ -1057,11 +1083,15 @@ def cmd_status(argv: list[str]) -> int:
         meta, sections = read_index(deck)
         check = deck / "out" / "check.json"
         state = "not built"
+        files = {}
         if check.is_file():
             data = json.loads(check.read_text(encoding="utf-8"))
+            files = data.get("files", {})
             newer = any(p.stat().st_mtime > check.stat().st_mtime for p in [deck / "INDEX.md", *deck.glob("cards/*/card.toml")])
             state = f"{data['pages']} 枚, built {data.get('built', '?')[:16]}" + (f", {len(data['problems'])} problem(s)" if data["problems"] else "") + (", cards changed since" if newer else "")
         print(f"  {deck.name}  {meta.get('題', '')}  ({state})")
+        if files:
+            print(f"      out/{files['pdf']}  out/{files['html']}")
         for sec in sections:
             new = 0
             for ref in sec["cards"]:

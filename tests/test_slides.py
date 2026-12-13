@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
 import io
 import json
 import struct
@@ -261,6 +262,47 @@ class SlidesTest(unittest.TestCase):
         self.assertIn("タイトルが1行に収まらない", out)
         self.assertIn("文が収まらない", out)
 
+    def test_downloads_share_a_stable_name_and_latest_links_survive_archive(self) -> None:
+        s = self.slides
+        self.call(s.cmd_new, "20261127", "--title", "初稿")
+        deck = self.hub / "slides/20261127"
+        out = deck / "out"
+        out.mkdir(exist_ok=True)
+        for ext in ("pdf", "html"):  # A build from before versioned filenames
+            (out / f"deck.{ext}").write_bytes(b"old")
+
+        def build() -> dict:
+            code, message = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+            self.assertEqual(code, 0, message)
+            files = json.loads((out / "check.json").read_text(encoding="utf-8"))["files"]
+            digest = hashlib.sha256((out / "deck.html").read_bytes()).hexdigest()[:5]
+            _, status = self.call(s.cmd_status)
+            for ext in ("pdf", "html"):
+                name = f"deck_20261127_{digest}.{ext}"
+                self.assertEqual(files[ext], name)
+                self.assertIn(name, message)
+                self.assertIn(name, status)
+                self.assertFalse((out / name).is_symlink())
+                self.assertTrue((out / name).samefile(out / f"deck.{ext}"))
+            return files
+
+        first = build()
+        self.assertTrue((out / "tmp/measure.typ").is_file())
+        self.assertFalse((out / "measure.typ").exists())
+        screenshot = out / "tmp/check-59.png"
+        screenshot.write_bytes(b"preview")
+        self.assertEqual(build(), first)
+        self.assertEqual(screenshot.read_bytes(), b"preview")
+        index = deck / "INDEX.md"
+        index.write_text(index.read_text(encoding="utf-8").replace("初稿", "改訂版"), encoding="utf-8")
+        latest = build()
+        self.assertNotEqual(first, latest)
+        self.assertIn("初稿", (out / first["html"]).read_text(encoding="utf-8"))
+        self.call(s.cmd_archive, "20261127")
+        kept = self.hub / "slides/_archive/20261127/out"
+        for ext, name in latest.items():
+            self.assertTrue((kept / name).samefile(kept / f"deck.{ext}"))
+
     def test_a_movie_plays_in_the_html_deck_where_the_pdf_shows_its_still(self) -> None:
         s = self.slides
         self.call(s.cmd_new, "20261127", "--title", "個別ミーティング")
@@ -303,6 +345,8 @@ class SlidesTest(unittest.TestCase):
         code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
         self.assertEqual(code, 0, out)
         self.assertIn("縦横比が違う", out)
+        changed = json.loads((deck / "check.json").read_text(encoding="utf-8"))
+        self.assertNotEqual(changed["files"]["pdf"], check["files"]["pdf"])  # only the movie changed
         card.write_text(card.read_text(encoding="utf-8").replace("file = \"a.png\"", "# no still"), encoding="utf-8")
         code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
         self.assertEqual(code, 1)
