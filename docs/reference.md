@@ -132,7 +132,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 `build` と `status` に出る `out/deck_YYYYMMDD_hhhhh.pdf` と `.html` をダウンロードに使います。
 日付は発表日、末尾は静止画と動画を含む HTML の SHA-256 の先頭 5 桁で、両形式で共通です。
-別の版も `out/` に残り、`deck.pdf` と `deck.html` は最新版を指します。ファイル名は `check.json` の `files` からも読めます。
+`out/` に残るのは最新版だけで（build し直すと前の版は消えます）、`deck.pdf` と `deck.html` はそれを指します。ファイル名は `check.json` の `files` からも読めます。
 1 枚ごとの PNG は `out/png/`、確認用のスクリーンショットや作業用のファイルは `out/tmp/` に置きます。
 
 結果 1 つを card（`card.toml` と図または CSV 表）にして project ごとの節に足し、Typst で PDF と 1 枚ごとの PNG にします。同じ枚は 1 file の HTML 版（`out/deck.html`）にもなり、`movie` を書いた図は動画が流れ、`interactive` を書いた図は触れる HTML になります（PDF には静止画）。HTML 版はホイールでも送れ、↓ か G で節ごとの一覧、S で左にスライドの一覧（サイドバー）を出せます。図は PNG・JPEG・SVG を使えます。BEACH の run の 3D の表面（`[figures.mesh3d]`）と、画像をスライダーで切り替える図（`[figures.frames]`）は、card にデータを書けば build が作ります。発表後は archive し、次の deck は前回からの差分だけで作ります。画像生成 AI による図には `ai_image` で印を付けられます。

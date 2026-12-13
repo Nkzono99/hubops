@@ -16,7 +16,7 @@ Layout, under ``<hub>/slides/``::
                                the deck says ``- 節の表紙: なし``
     <deck>/cards/<slug>/       card.toml and its figures (copies, so the deck keeps what was shown)
     <deck>/out/                deck_YYYYMMDD_hhhhh.{pdf,html}, png/NN.png, check.json
-                               deck.pdf and deck.html link to the latest build
+                               only the latest build; deck.pdf and deck.html link to it
     _library/<section>/<slug>/ cards reused across decks (setups, schematics, model explanations)
     _archive/<deck>/           presented decks, with a copy of the library cards they used
 
@@ -672,11 +672,15 @@ def find_typst(given: str) -> str:
     die("typst not found (install it from https://github.com/typst/typst/releases, or pass --typst PATH)")
 
 
+BUILD_NAME = re.compile(r"deck_.+_[0-9a-f]{5}\.(?:pdf|html)")
+
+
 def write_deck(deck: Path, meta: dict, web: bytes, typst: list[str], common: list[str]) -> tuple[Path, Path]:
     """Name both downloads after the presentation day and the self-contained HTML.
 
     The HTML includes the PDF stills as well as movies and interactive figures,
-    without the PDF creation timestamp. Keep the short, relative links after archive.
+    without the PDF creation timestamp. Keep the short, relative links after archive,
+    and only the latest build: older names leave no way to tell which one is current.
     """
     out = deck / "out"
     day = deck_day(deck, meta)
@@ -693,6 +697,9 @@ def write_deck(deck: Path, meta: dict, web: bytes, typst: list[str], common: lis
             alias = stage / f"deck{target.suffix}"
             alias.symlink_to(target.name)
             alias.replace(out / alias.name)
+    for earlier in out.iterdir():
+        if BUILD_NAME.fullmatch(earlier.name) and earlier.name not in (pdf.name, page.name):
+            earlier.unlink()
     return pdf, page
 
 
