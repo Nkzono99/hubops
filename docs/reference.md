@@ -188,6 +188,12 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
    解析 job の枠（`[analysis]`）を超える直接の投入を拒否します。
 4. **後処理（script）**: 予約を外し、agent の最後のメッセージと台帳の出来事を `auto/reports/YYYY-MM.md` に追記します。
    tick の要約（同期できた project、hold、agent に渡した run、見送った run の理由別の数）は台帳と `loop.log` の終了行に残ります。
+   agent が project に書いたもの（LOG・note・解析の file と run の状態）は、その project に `[auto] T… の記録` として commit します。
+5. **hub の記録の commit（script）**: hub の directory がそれ自体で git repository なら、`auto/` のうち hub auto の記録
+   （`ledger.jsonl`、`holds.json`、`readers.json`、`reports/`、`proposals/`、毎日のメールの `mail.md`）を `[auto] T… の台帳` として
+   hub に commit します。`.gitignore` で外したものと、状態の file（`control.json`、`claims/`、`ticks/` など）は入れません。
+   `auto/config.toml` は人が `pause --wait` の後に直して、自分の変更と一緒に commit するので入れません。どちらの commit も、
+   `[auto] push_after_commit = true` なら upstream のある branch へ push します。
 
 人の側の予約と hold:
 
@@ -218,6 +224,7 @@ at = "06:00"
   図の位置で、メールは本文（text）と、図を文中に並べた HTML の両方を持ちます。送るのは hub auto で、宛先は設定からだけ取ります
   （`sendmail` の command は `[digest] sendmail` で替えられます。既定は `/usr/sbin/sendmail -t -i`）。
 - **試す**: `./hub auto digest --no-send` は `mail.md` と `mail.eml` を書くだけ、`./hub auto digest` はいま書いて送ります。
+- **記録**: 書いた `mail.md` は tick と同じく hub に commit します（`input/`・`log/`・`figures/`・`mail.eml` は入れません）。
 - 失敗した日は `retry_hours`（既定 2）時間おきにやり直します。pause の間は送りません。状態は `./hub auto status` の `digest:` の行。
 
 ### 研究モード

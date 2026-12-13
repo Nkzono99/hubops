@@ -689,6 +689,28 @@ class AutoTest(AutoBase):
         agent = [e for e in self.auto.ledger() if e["event"] == "agent"]
         self.assertEqual((agent[0]["project"], agent[0]["exit"]), ("demo", 0))
 
+    def test_a_tick_commits_the_hubs_records_and_leaves_the_config(self) -> None:
+        env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        with unittest.mock.patch.dict(os.environ, env):
+            git = lambda *args: subprocess.run(["git", "-C", str(self.hub), *args], capture_output=True,  # noqa: E731
+                                               text=True, check=True).stdout
+            git("init", "-q")
+            (self.hub / "README.md").write_text("hub\n", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-q", "-m", "start")
+            self.write_log()
+            self.auto.write_json(self.auto.AUTO / "holds.json", {"demo": {"why": "mine"}})
+            said: list[str] = []
+            result = self.auto.run_tick(self.config, sync=False, say=said.append)
+            self.assertEqual(git("log", "-1", "--format=%s").strip(), f"[auto] {result['tick']} の台帳")
+            self.assertEqual(set(git("show", "--name-only", "--format=", "HEAD").split()),
+                             {"auto/ledger.jsonl", "auto/holds.json"})
+            self.assertTrue(any(line.startswith("hub: git commit ") for line in said), said)
+            left = git("status", "--porcelain", "--untracked-files=all").splitlines()
+            self.assertIn("?? auto/config.toml", left)               # the person commits it with their change
+            self.assertNotIn("auto/ledger.jsonl", " ".join(left))
+
     def test_usage_counts_what_auto_did_and_who_wrote_up_the_runs(self) -> None:
         self.write_log()
         self.add_run("ready", status="completed", attempts=self.finished(30))
@@ -732,6 +754,29 @@ class DigestTest(AutoBase):
         catcher.write_text(f"import sys\nopen({str(self.box)!r}, 'wb').write(sys.stdin.buffer.read())\n", encoding="utf-8")
         self.config["digest"].update(to="me@example.org", at="06:00", sendmail=[sys.executable, str(catcher)])
         self.auto.command_text = lambda command, timeout=300: "status of the hub\n"
+
+    def test_the_mails_text_goes_into_the_hubs_repository(self) -> None:
+        env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        with unittest.mock.patch.dict(os.environ, env):
+            git = lambda *args: subprocess.run(["git", "-C", str(self.hub), *args], capture_output=True,  # noqa: E731
+                                               text=True, check=True).stdout
+            git("init", "-q")
+            (self.hub / "README.md").write_text("hub\n", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-q", "-m", "start")
+
+            def agent(config, name, folder, tick, logs, prompt, *rest, **kw):
+                (folder / "mail.md").write_text("件名: 朝\n\n本文\n", encoding="utf-8")
+                (folder / "figures" / "01.png").write_bytes(bytes.fromhex("89504e470d0a1a0a"))
+                return {"exit": 0, "reason": "", "minutes": 0.1, "last": ""}
+
+            self.auto.run_agent = agent
+            result = self.auto.run_digest(self.config, lambda: "", lambda **_: None, lambda _: None, send=False)
+            self.assertFalse(result["problem"])
+            day = Path(result["folder"]).name
+            self.assertEqual(set(git("show", "--name-only", "--format=", "HEAD").split()),
+                             {f"auto/digest/{day}/mail.md", "auto/ledger.jsonl"})   # not the figures, eml, inputs
 
     def test_the_mail_is_due_once_a_day_from_the_set_time(self) -> None:
         day = self.auto.now().replace(hour=5, minute=0, second=0, microsecond=0)
@@ -850,6 +895,43 @@ class AutoCommitTest(unittest.TestCase):
         self.assertEqual(self.auto.commit_agent_changes(plain, "T1", None), "")
         before = self.auto.git_changes(self.project)
         self.assertEqual(self.auto.commit_agent_changes(self.project, "T1", before), "")
+
+
+    def hub_repository(self) -> None:
+        subprocess.run(["git", "-C", str(self.hub), "init", "-q"], check=True)
+        (self.hub / "README.md").write_text("hub\n")
+        subprocess.run(["git", "-C", str(self.hub), "add", "README.md"], check=True)
+        subprocess.run(["git", "-C", str(self.hub), "commit", "-q", "-m", "start"], check=True)
+
+    def test_the_hub_commits_only_auto_records(self) -> None:
+        self.hub_repository()
+        auto = self.hub / "auto"
+        files = {"ledger.jsonl": "{}\n", "readers.json": "{}", "proposals/0001.json": "{}",
+                 "reports/2026-12.md": "# r\n", "digest/2026-12-13/mail.md": "mail\n",
+                 "digest/2026-12-13/input/status.txt": "x", "digest/2026-12-13/mail.eml": "x",
+                 "config.toml": "[auto]\n", "control.json": "{}", "ticks/T1/demo.prompt.md": "x"}
+        for name, text in files.items():
+            (auto / name).parent.mkdir(parents=True, exist_ok=True)
+            (auto / name).write_text(text)
+        (self.hub / "FEEDBACK.md").write_text("mine\n")
+        line = self.auto.commit_hub_records({"auto": {"push_after_commit": False}}, "T1")
+        self.assertTrue(line.startswith("git commit ") and "(5 files)" in line, line)
+        shown = subprocess.run(["git", "-C", str(self.hub), "show", "--name-only", "--format=%s", "HEAD"],
+                               capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(shown[0], "[auto]")
+        self.assertEqual(set(shown[3:]), {"auto/ledger.jsonl", "auto/readers.json", "auto/proposals/0001.json",
+                                          "auto/reports/2026-12.md", "auto/digest/2026-12-13/mail.md"})
+        self.assertEqual(self.auto.commit_hub_records({"auto": {}}, "T2"), "")   # nothing new
+
+    def test_the_hub_commits_nothing_unless_it_is_its_own_repository(self) -> None:
+        (self.hub / "auto").mkdir()
+        (self.hub / "auto" / "ledger.jsonl").write_text("{}\n")
+        self.assertEqual(self.auto.commit_hub_records({"auto": {}}, "T1"), "")    # no repository at all
+        outer = self.hub.parent
+        subprocess.run(["git", "-C", str(outer), "init", "-q"], check=True)       # the hub is a folder in another
+        self.assertEqual(self.auto.commit_hub_records({"auto": {}}, "T1"), "")
+        log = subprocess.run(["git", "-C", str(outer), "log", "--oneline"], capture_output=True, text=True)
+        self.assertNotEqual(log.returncode, 0)                                    # still no commit there
 
 
 class ResearchTest(AutoBase):
