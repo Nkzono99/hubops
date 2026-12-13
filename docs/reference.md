@@ -220,9 +220,9 @@ at = "06:00"
 - **試す**: `./hub auto digest --no-send` は `mail.md` と `mail.eml` を書くだけ、`./hub auto digest` はいま書いて送ります。
 - 失敗した日は `retry_hours`（既定 2）時間おきにやり直します。pause の間は送りません。状態は `./hub auto status` の `digest:` の行。
 
-### 研究モード（実験的機能）
+### 研究モード
 
-始め方と運用の注意は [研究モード](research-mode.md)。設定の名前や既定値は今後も変わります。
+始め方と運用の注意は [研究モード](research-mode.md)。
 
 `[projects.NAME]` に `mode = "research"` と書き、`[research.NAME]` を足した project では、agent が人の書いた charter
 （`research/CHARTER.md`）の範囲で、次に何を計算するかまで決めて進めます。ほかの project は上の安全網のままです。

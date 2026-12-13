@@ -55,7 +55,7 @@ max_hours = 1.0
 [continue]                   # 継続で親 run から変えてよい job の key。入力の key は adapter が決める（runops 2.13 以降）
 job_keys = ["walltime", "partition", "pre_commands", "memory", "job_name"]
 
-# 研究モード（実験的機能。agent が charter の範囲で研究を進める project。始め方は docs/research-mode.md）。
+# 研究モード（agent が charter の範囲で研究を進める project。始め方は docs/research-mode.md）。
 # [projects.NAME] に mode = "research" と書き、この表を足す。./hub auto research init NAME で research/ の雛形を作る。
 # 値の意味は docs/reference.md。
 #

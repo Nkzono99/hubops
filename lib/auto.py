@@ -154,7 +154,7 @@ for people (any login node; the state lives in auto/ on the shared file system)
                                it once a day at "at"); --no-send only writes auto/digest/DATE/mail.md
   log [-f] [-n N]              the loop's own log
 
-research mode, experimental (a project with mode = "research" and a [research.NAME] table in auto/config.toml)
+research mode (a project with mode = "research" and a [research.NAME] table in auto/config.toml)
   research init NAME           make research/CHARTER.md (skeleton), PLAN.md, INBOX.md, weekly/ (never overwrites)
   research status NAME         the project's research budget and state
   research finish NAME --why TEXT
