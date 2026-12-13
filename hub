@@ -15,6 +15,12 @@
 #   ./hub relink [--check]   link the hub's own skills into .claude/.agents (member skills stay in the members), and keep the
 #       real paths of members, papers/* and the repositories linked under codes/ in .claude/settings.json
 #       permissions.additionalDirectories
+#   ./hub codes [list]       the repositories developed from the hub (codes/): checkout, branch, worktrees
+#   ./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] --desc TEXT
+#       add a checkout as codes/NAME: links main and worktrees, working/, AGENTS.md, LOG.md, then relink
+#       (again on a code already added: make what is missing)
+#   ./hub codes worktree NAME TOPIC [--branch B] [--base REF]   a worktree for one change, and working/TOPIC/
+#   ./hub codes remove NAME  drop its links and relink; the checkout, worktrees and records stay (lib/codes.py)
 #   ./hub new NAME SIM... [--group G] --desc TEXT          create ../project_NAME with runo init and add it
 #       (SIM obsops: an obsops project with obso init)
 #   ./hub attach NAME PATH SIM... [--group G] --desc TEXT  add an existing runops or obsops project
@@ -37,7 +43,7 @@
 set -u
 code=$(dirname "$(readlink -f "$0")")
 cmd=${1:-}
-usage='usage: ./hub {help|list|context|sync|doctor|update|status|board|relink|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
+usage='usage: ./hub {help|list|context|sync|doctor|update|status|board|relink|codes|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
        <repo>/hub init DIR'
 
 # lib/*.py need Python >= 3.11. Prefer the interpreter recorded by uvx init, then
@@ -161,6 +167,12 @@ case "$cmd" in
   auto) shift; "$PY" "$code/lib/auto.py" "$@"; exit $? ;;
   shelf) shift; "$PY" "$code/lib/shelf.py" list "$@"; exit $? ;;
   defer|archive|restore|move) "$PY" "$code/lib/shelf.py" "$@" && relink; exit $? ;;
+  codes)
+    shift
+    "$PY" "$code/lib/codes.py" "$@" || exit $?
+    case " $* " in *" -h "*|*" --help "*) exit 0 ;; esac
+    case "${1:-}" in add|remove) relink ;; esac
+    exit $? ;;
   term|detach)
     name=${2:-}
     name=${name%/}
