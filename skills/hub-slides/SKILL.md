@@ -6,14 +6,15 @@ description: Add a result to the hub's progress slides, or build and archive a d
 # 進捗スライド
 
 hub の `slides/` に、結果 1 つを card 1 つとして溜めていき、発表ごとの deck にまとめる。
-deck は PDF（と 1 枚ごとの PNG）になる。同じ枚を 1 file の HTML 版（`out/deck.html`）にも書き出し、
+deck は PDF（と 1 枚ごとの PNG）になる。同じ枚を 1 file の HTML 版にも書き出し、
 動画と触れる図はそこで動く。PDF には同じ場所に静止画が出る（下の「動画と触れる図」）。発表したら archive し、次の deck は前回からの差分だけで作る。
 
 ```
 slides/
 ├── <発表日>/INDEX.md          索引 = 並び順。project ごとの節に card を並べた表
 ├── <発表日>/cards/<slug>/     card.toml、図の写し、描いた図の script と data
-├── <発表日>/out/              deck.pdf、png/NN.png、deck.html（HTML 版）、check.json
+├── <発表日>/out/              deck_YYYYMMDD_hhhhh.pdf と .html、png/NN.png、check.json
+├── <発表日>/out/tmp/          確認用のスクリーンショット、一覧画像、検査用スクリプトと一時ファイル
 ├── _library/<project>/<slug>/ 使い回す card（設定、模式図、モデルの説明）
 └── _archive/<発表日>/         発表済みの deck
 ```
@@ -38,7 +39,10 @@ slides/
    deck の先頭の `- 節の表紙: なし` で入れなくできる。
 4. **`card.toml` を書く。** 下の「節の組み立て」と「1 枚の作り方」に従う。その節に場の全体像の枚が無ければ、指標の枚より先に作る。
 5. **build して、足した枚の PNG を開く。** `./hub slides build 20261127`。直したら build し直す。
-6. **報告する。** 足した card、何枚目か、開いて確かめた枚、job を使ったなら id と資源。
+   目視確認用に作った画像やブラウザの検査記録は、その deck の `out/tmp/` に置く。
+6. **報告する。** PDF と HTML は `build` や `status` に出る発表日とハッシュ付きの名前でリンクする。
+   `hhhhh` は動画や静止画を含む HTML の SHA-256 の先頭 5 桁。`deck.pdf` と `deck.html` は最新版へのリンク。
+   足した card、何枚目か、開いて確かめた枚、job を使ったなら id と資源を伝える。
 
 ## 節の組み立て：大枠から指標へ
 
