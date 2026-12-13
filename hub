@@ -13,7 +13,8 @@
 #   ./hub board              write board.html: what waits for the person, each line of work, runs
 #       (./hub sync rewrites it too)
 #   ./hub relink [--check]   link the hub's own skills into .claude/.agents (member skills stay in the members), and keep the
-#       real paths of members and papers/* in .claude/settings.json permissions.additionalDirectories
+#       real paths of members, papers/* and the repositories linked under codes/ in .claude/settings.json
+#       permissions.additionalDirectories
 #   ./hub new NAME SIM... [--group G] --desc TEXT          create ../project_NAME with runo init and add it
 #       (SIM obsops: an obsops project with obso init)
 #   ./hub attach NAME PATH SIM... [--group G] --desc TEXT  add an existing runops or obsops project

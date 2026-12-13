@@ -13,10 +13,12 @@ skill is older than another's (`runo update` there).
 Members and papers set aside (./hub defer / archive) are left out of that comparison, but stay in the
 working directories, so their data can still be read and edited from the hub without prompts.
 
-Working directories: members and papers/* are symlinks to directories outside the hub,
-so Claude Code counts their files as outside the working directory and asks before
-every write, even in auto mode. relink keeps `permissions.additionalDirectories` in
-`.claude/settings.json` equal to their real paths plus this repository. Other keys
+Working directories: members, papers/* and the repositories under codes/ are symlinks to
+directories outside the hub, so Claude Code counts their files as outside the working
+directory and asks before every write, even in auto mode. relink keeps
+`permissions.additionalDirectories` in `.claude/settings.json` equal to their real paths
+plus this repository. Under codes/, NAME is a link to a checkout or a directory holding
+links (the checkout, the place of its worktrees); each link to a directory counts. Other keys
 and directories added by hand stay; a directory relink added earlier is removed once
 it is no longer a member (the list relink manages is kept in .hub/permission_dirs.json).
 
@@ -31,7 +33,7 @@ import os
 import sys
 from pathlib import Path
 
-from projects import duplicates, member_paths, member_tool, paper_paths
+from projects import code_paths, duplicates, member_paths, member_tool, paper_paths
 
 try:
     import tomllib
@@ -134,13 +136,14 @@ def apply(changes: list[tuple]) -> None:
 
 
 def work_dirs(mems: list[Path]) -> list[str]:
-    """Real paths an agent working from the hub writes to: members, papers/*, this repository.
+    """Real paths an agent working from the hub writes to: members, papers/*, codes/, this repository.
 
     MEMS are the members to include (relink passes those set aside too). Papers set aside stay.
     A path inside the hub is already part of the working directory and is left out.
     """
     paths = [m.resolve() for m in mems]
     paths += [p.resolve() for p in paper_paths(HUB, shelved=True)]
+    paths += [p.resolve() for p in code_paths(HUB)]
     paths.append(REPO)
     out: list[str] = []
     for p in paths:

@@ -146,6 +146,29 @@ class HubTest(unittest.TestCase):
         self.assertIn("/by/hand", dirs)
         self.assertIn(str((self.hub.parent / "project_b").resolve()), dirs)
 
+    def test_relink_keeps_the_directories_linked_under_codes_as_working_directories(self) -> None:
+        outside = self.hub.parent
+        for name in ("sim", "sim-worktrees", "model"):
+            (outside / name).mkdir()
+        codes = self.hub / "codes"
+        (codes / "sim" / "working").mkdir(parents=True)        # a directory of the hub: its own files need no entry
+        (codes / "sim" / "LOG.md").write_text("", encoding="utf-8")
+        (codes / "sim" / "main").symlink_to(outside / "sim")
+        (codes / "sim" / "worktrees").symlink_to(outside / "sim-worktrees")
+        (codes / "sim" / "gone").symlink_to(outside / "nowhere")  # a dangling link is left out
+        (codes / "model").symlink_to(outside / "model")          # a bare link to a checkout counts too
+        (codes / "README.md").write_text("", encoding="utf-8")
+        relink = load("relink", self.hub)
+        self.assertEqual(relink.main([]), 0)
+        settings = self.hub / ".claude" / "settings.json"
+        dirs = json.loads(settings.read_text(encoding="utf-8"))["permissions"]["additionalDirectories"]
+        self.assertEqual(dirs, [str((outside / n).resolve()) for n in ("model", "sim", "sim-worktrees")] + [str(REPO)])
+        self.assertEqual(relink.main(["--check"]), 0)
+        (codes / "sim" / "worktrees").unlink()
+        self.assertEqual(relink.main([]), 0)
+        dirs = json.loads(settings.read_text(encoding="utf-8"))["permissions"]["additionalDirectories"]
+        self.assertNotIn(str((outside / "sim-worktrees").resolve()), dirs)
+
     def test_relink_leaves_unreadable_settings_alone(self) -> None:
         member(self.hub, "a")
         settings = self.hub / ".claude" / "settings.json"

@@ -259,6 +259,30 @@ def paper_paths(hub: Path, shelved: bool = False) -> list[Path]:
     return [papers[name] for name in sorted(papers)]
 
 
+def code_paths(hub: Path) -> list[Path]:
+    """The links under codes/ that lead to a directory: repositories an agent develops from the hub.
+
+    ``codes/NAME`` is either a link to a checkout, or a directory of the hub (its rules, a log, scratch)
+    that holds links to the checkout and to the place where its worktrees are made. Each such link counts,
+    so a new place is added by linking it there.
+    """
+    root = hub / "codes"
+    if not root.is_dir():
+        return []
+    out = []
+    for entry in sorted(root.iterdir()):
+        if entry.name.startswith("."):
+            continue
+        if entry.is_symlink():
+            links = [entry]
+        elif entry.is_dir():
+            links = sorted(p for p in entry.iterdir() if p.is_symlink() and not p.name.startswith("."))
+        else:
+            links = []
+        out += [link for link in links if link.is_dir()]
+    return out
+
+
 def paper_lines(hub: Path) -> list[str]:
     """One line per paper in use: where it is, its track, title and sources, read from its ``paper.toml``."""
     out = []
