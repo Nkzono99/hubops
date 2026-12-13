@@ -230,10 +230,12 @@ at = "06:00"
 - charter で認めた境界条件・数値解法と project 内のシミュレータ改修は agent が選びます。パッチとビルド手順を保存し、
   project 専用の版を別の実行ファイルとして登録します。研究モードでは入力が同じでも、記録された実行ファイルの
   ハッシュが異なるものを比較できます。片方でもハッシュが不明なら従来どおり重複として扱います。
-- **起きるとき**: 完了・失敗した run（待ち時間なし。人と取り合わないので `quiet_hours` を待たない）、早期点検（auto の run が
+- **起きるとき**: 完了・失敗して記録の無い run（待ち時間なし。人の run も解析する。人が claim した run は除く）、早期点検（auto の run が
   起動から `early_check_min` 分たっても進捗が動かない。job ごとに 1 回）、計画（auto の run が待機・実行中でない、または
   `research/PLAN.md` の「## 次の実験」に項目がある。自律の枠に残りがあり、前の計画から `plan_min_hours` 以上）、週の振り返り
-  （`weekly`）、人の書き込み（`research/INBOX.md` に「済 T…」の付いていない行があり、前回から変わった）、結び付けた論文の BRIEF の変更。
+  （`weekly`）、人の書き込み（`research/INBOX.md` に「済 T…」の付いていない行があり、前回から変わった）、人が足した run と記録
+  （`people`。期間中に hub-auto でない作成者が作った run と、期間中の日付で `[research]`・`[auto]` の付かない `LOG.md` の見出しのうち、
+  前の prompt に出していないもの。最終報告の後は起こさない）、結び付けた論文の BRIEF の変更。
   期間の終わり方は下の「期間の段と終わり方」。1 日の agent の時間が `agent_minutes_per_day` に達したら、翌日まで起こしません。
   状態は `auto/research/NAME.json` にあります。指示は `templates/auto_research.md` です。
 - **tick の間に起こす（`wake_min`）**: `[research.NAME]` に `wake_min = 5` と書くと、ループは tick を待つ間、その分数ごとに `squeue` を見て、
@@ -325,7 +327,7 @@ at = "06:00"
 | `heartbeat.json` | ループの host・pid・状態。`status` はこれと `loop.lock` の flock から生死を判断する |
 | `ledger.jsonl` | 投入（planned → submit / submit-failed）、解析 job、提案、defer、release、取り消し、tick と agent の要約、人の claim・hold とその期限切れ |
 | `claims/`、`holds.json`、`proposals/` | 予約（期限付き）、触らせない対象、提案 |
-| `research/NAME.json` | 研究モードの project の状態（前の計画、週の振り返り、INBOX の hash、日ごとの agent の時間、早期点検した job） |
+| `research/NAME.json` | 研究モードの project の状態（前の計画、週の振り返り、INBOX の hash、日ごとの agent の時間、早期点検した job、agent に見せた人の run と LOG の見出し） |
 | `reports/`、`ticks/`、`loop.log` | tick ごとの報告、tick の作業 file（`keep_tick_days` 日で消える）、ループのログ |
 
 止める・再開する command は `auto/control.json` を書くだけなので、どの ssh session・login node からでも効きます。

@@ -15,7 +15,8 @@ agent が自分では出しにくい点を挙げる。
 1. charter `$charter`: 目的、問い、「必須」の節。目的と問いが挙げる範囲（パラメータの範囲、対象、求める量）を控える。
 2. `research/PLAN.md`（いまの計画と、agent 自身の「点検」）、`research/RESULTS.md`（いまの答えの表。あれば）、最新の週報 $weekly_latest。
    期間の終わりが近ければ、RESULTS の値が LOG と図・表で支えられているか、限界が値の近くに書いてあるかも見る。
-3. `LOG.md` の `[research]` の見出し（`grep -n '\[research\]' LOG.md`）。$log_since
+3. `LOG.md` の見出し（`grep -n '^## ' LOG.md`）。`[research]` は研究の agent の記録で、期間中の `[research]`・`[auto]` の付かない
+   見出しは人が対話の session で足した run と解析。$log_since
    結論の根拠は、図・表・csv まで辿ってよい（開いて数値を確かめる）。
 4. 前回の点検 $last_review と、その各項目の行末にある agent の答え（「→ 済 …」）。
 5. 下の run の一覧と予算。
@@ -48,7 +49,7 @@ agent が自分では出しにくい点を挙げる。
 
 $research_budget
 
-## run の一覧（hub-auto が作った run と基準 run。新しい順）
+## run の一覧（hub-auto の run、期間中に人が足した run、基準 run。新しい順）
 
 $runs_table
 

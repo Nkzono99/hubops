@@ -21,7 +21,8 @@ the same state and can pause, resume or stop the loop:
     holds.json          projects and runs auto leaves alone
     proposals/N.json    follow-ups beyond the automatic limits
     reports/YYYY-MM.md  what each tick did
-    research/NAME.json  a research project's state: last plan, weekly review, INBOX hash, agent minutes
+    research/NAME.json  a research project's state: last plan, weekly review, INBOX hash, agent minutes,
+                        people's runs and LOG entries the agent was shown
     ticks/ID/           worklist, prompt, agent events and final message of one tick
     loop.log            the loop's own output
     bin/                sbatch and tssrun wrappers put first on the agent's PATH
@@ -162,7 +163,7 @@ research mode, experimental (a project with mode = "research" and a [research.NA
   research extend NAME --end DATE [--term CORE_H] [--week CORE_H]
                                after the final report (or to take back a finish): a new end and limits; the
                                report moves to research/reports/ (not while a tick runs)
-  research close NAME          after the final report: back to the safety net; people make runs there again
+  research close NAME          after the final report: back to the safety net
   tell NAME TEXT               add a dated line to NAME's research/INBOX.md; the next tick reads it
   readers [--check [NAME...]]  the models of the read-only roles (review, directions) and which are left out;
                                --check asks each for one word and lifts or sets the leave-out
@@ -1231,7 +1232,9 @@ def reader_copy(project: Path, dest: Path) -> int:
 # work within a charter the person wrote (``research/CHARTER.md``) and the limits of
 # ``[research.NAME]``. The agent wakes for its own finished runs (no quiet hours), an early check
 # of a run that does not move, a plan when nothing of its own waits or runs (or PLAN.md has a
-# queue), the weekly review and a line the person wrote in INBOX.md. ``autonomy`` is the share of
+# queue), the weekly review, a line the person wrote in INBOX.md, and runs or LOG entries people
+# added. People work in the project too: the agent writes up their finished runs as it does its
+# own but never continues or cancels them, and they are outside the research budget. ``autonomy`` is the share of
 # the week's and the term's core-hours it may submit on its own; beyond that it proposes.
 # With ``wake_min`` the loop looks at the queue every that many minutes between ticks and runs a
 # tick in that project alone as soon as one of auto's own jobs has left it.
@@ -1725,8 +1728,58 @@ def early_runs(rs: dict, project: Path, runs: list[dict], state: dict, at: datet
     return found
 
 
+# A LOG heading the agents wrote (``## 2026-12-13 — [research] ...``, ``[auto]`` of the safety net);
+# the other dated headings of the term are people's.
+AGENT_HEADING = re.compile(r"\[(?:research|auto)\b")
+DATED_HEADING = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})")
+DONE = {"completed", "failed", "cancelled"}
+
+
+def heading_key(line: str) -> str:
+    return hashlib.sha1(" ".join(line.split()).encode("utf-8")).hexdigest()[:12]
+
+
+def people_activity(rs: dict, project: Path, runs: list[dict], state: dict) -> dict:
+    """What people added to a research project in its term, and what the research agent has not seen.
+
+    People's runs are the runs hub-auto did not make, made since the term started (the base run
+    aside); people's LOG entries are the term's dated headings without ``[research]`` or ``[auto]``.
+    The agent has seen what an earlier prompt listed (``people_runs``, ``people_headings`` in the state).
+    """
+    first_day = f"{rs['start_at']:%Y-%m-%d}"
+    seen_runs = set(state.get("people_runs") or [])
+    found, new = [], []
+    for run in runs:
+        data = manifest(project, run.get("run_dir", ""))
+        if data.get("origin", {}).get("created_by") == CREATOR or run.get("id") == rs["base_run"]:
+            continue
+        made = run.get("created_at") or data.get("run", {}).get("created_at", "")
+        when = parse_time(made)
+        if when is None or when < rs["start_at"]:
+            continue
+        entry = {"id": run["id"], "status": run.get("status", ""), "label": run.get("label", ""), "created_at": made,
+                 "created_by": data.get("origin", {}).get("created_by", ""),
+                 "why": " ".join(str(data.get("run", {}).get("why", "") or "").split())[:300]}
+        found.append(entry)
+        if run["id"] not in seen_runs:
+            new.append(entry)
+    log = project / "LOG.md"
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is_file() else []
+    seen_headings = set(state.get("people_headings") or [])
+    headings = []
+    for number, line in enumerate(lines, 1):
+        match = DATED_HEADING.match(line)
+        if not match or match.group(1) < first_day or AGENT_HEADING.search(line):
+            continue
+        key = heading_key(line)
+        if key not in seen_headings:
+            headings.append({"line": number, "text": " ".join(line[2:].split())[:200], "key": key})
+    return {"runs": found, "new_runs": new, "headings": headings}
+
+
 def research_triggers(config: dict, rs: dict, name: str, project: Path, runs: list[dict], items: list[dict],
-                      events: list[dict], at: datetime | None = None) -> tuple[list[dict], list[str]]:
+                      events: list[dict], at: datetime | None = None,
+                      people: dict | None = None) -> tuple[list[dict], list[str]]:
     """Why the research agent should wake this tick, and notes (e.g. today's agent minutes are spent)."""
     at = at or now()
     state = research_state(name)
@@ -1760,6 +1813,13 @@ def research_triggers(config: dict, rs: dict, name: str, project: Path, runs: li
     opened = inbox_open(inbox)
     if opened and file_sha(inbox) != state.get("inbox_sha", ""):
         triggers.append({"kind": "inbox", "lines": opened[-10:], "why": f"{len(opened)} open lines in research/INBOX.md"})
+    if phase in ("run", "wrapup", "ending"):
+        people = people if people is not None else people_activity(rs, project, runs, state)
+        if people["new_runs"] or people["headings"]:
+            triggers.append({"kind": "people", "runs": [r["id"] for r in people["new_runs"]],
+                             "headings": [h["key"] for h in people["headings"]],
+                             "why": f"people added {len(people['new_runs'])} runs and {len(people['headings'])} "
+                                    "LOG entries since the research agent last looked"})
     last_review = parse_time(state.get("review_at", ""))
     if (in_term and float(rs["review_hours"]) > 0 and file_sha(project / "LOG.md") != state.get("review_log_sha", "")
             and (last_review is None or at - last_review >= timedelta(hours=float(rs["review_hours"])))):
@@ -1840,6 +1900,9 @@ def after_research_agent(name: str, project: Path, work: dict, minutes: float, a
     for trigger in work["research"]["triggers"]:
         if trigger["kind"] == "brief":
             state["brief_sha"] = file_sha(Path(trigger["path"]))
+        if trigger["kind"] == "people":
+            state["people_runs"] = sorted(set(state.get("people_runs") or []) | set(trigger["runs"]))
+            state["people_headings"] = sorted(set(state.get("people_headings") or []) | set(trigger["headings"]))
     state.pop("review_sha", None)  # until 0.4: the hash of the newest review alone
     state["asked"] = {str(p.relative_to(project)): file_sha(p) for p in advice_files(project)}
     day = at.date().isoformat()
@@ -2375,8 +2438,9 @@ def worklist(config: dict, name: str, project: Path, runs: list[dict], events: l
              research: dict | None = None) -> dict:
     """What a tick hands to the agent of one project.
 
-    In a research-mode project (RESEARCH, its settings) nobody else writes the runs up, so they
-    go to the agent as soon as they finish, and the work also lists why the agent wakes.
+    In a research-mode project (RESEARCH, its settings) the agent writes the runs up, its own and
+    people's, so they go to it as soon as they finish (a person keeps one with a claim); the work
+    also lists why the agent wakes and what people added.
     """
     settings = project_settings(config, name) or {"analyze": False}
     limits = config["auto"]
@@ -2450,12 +2514,13 @@ def worklist(config: dict, name: str, project: Path, runs: list[dict], events: l
     if held(name, submits=True):
         work["submit_hold"] = held(name, submits=True)
     if research is not None:
-        triggers, notes = research_triggers(config, research, name, project, runs, items, events)
+        people = people_activity(research, project, runs, research_state(name))
+        triggers, notes = research_triggers(config, research, name, project, runs, items, events, people=people)
         if notes and items:  # today's agent minutes are spent: the finished runs wait too
             work["skipped"] += [{"id": i["id"], "kind": "minutes", "reason": "today's agent minutes are spent"}
                                 for i in items]
             work["runs"] = []
-        work["research"] = {"triggers": triggers, "notes": notes}
+        work["research"] = {"triggers": triggers, "notes": notes, "people": people}
     return work
 
 
@@ -2600,15 +2665,33 @@ def build_prompt(config: dict, work: dict, tick: str) -> str:
 
 
 TRIGGER_WORDS = {
-    "completed": "completed（自分の run の完了・失敗。解析する）",
+    "completed": "completed（記録の無い run の完了・失敗。自分の run も人の run も解析する）",
     "early": "early（起動後に進捗が動かない run。2 節）",
     "plan": "plan（次の実験を計画して投入する。3 節）",
     "weekly": "weekly（週の振り返り。7 節）",
     "inbox": "inbox（人の書き込み。5 節）",
+    "people": "people（人が run か LOG の記録を足した。下の「人が足した run と記録」と 5 節）",
     "answer": "answer（別の agent の点検・見どころに答える。6 節）",
     "final": "final（期間が終わった、または終わりを申告した。8 節の最終報告だけを書く）",
     "brief": "brief（結び付いた論文の BRIEF が変わった。9 節）",
 }
+
+
+def people_text(work: dict) -> str:
+    """People's runs and LOG entries for the research prompt: what is new, then their runs that still wait or run."""
+    people = work["research"].get("people") or {}
+    woke = any(t["kind"] == "people" for t in work["research"]["triggers"])
+    lines, shown = [], set()
+    for run in (people.get("new_runs") or [])[:15] if woke else []:
+        shown.add(run["id"])
+        lines.append(f"- 新しい run {run['id']}（{run['status']}、{run['label']}、作成 {hm(run['created_at'])}、"
+                     f"{run['created_by'] or '?'}）: {run['why'][:200] or 'why なし'}")
+    for heading in (people.get("headings") or [])[:15] if woke else []:
+        lines.append(f"- 新しい記録 LOG.md {heading['line']} 行目: {heading['text']}")
+    waiting = [r for r in people.get("runs") or [] if r["id"] not in shown and r["status"] not in DONE]
+    for run in waiting[:15]:
+        lines.append(f"- 人の run {run['id']}（{run['status']}、{run['label']}）: {run['why'][:200] or 'why なし'}")
+    return "\n".join(lines) or "- なし"
 
 
 def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
@@ -2655,7 +2738,7 @@ def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
         "charter": rs["charter"], "base_run": rs["base_run"] or "（未設定）", "triggers": "\n".join(lines) or "- なし",
         "research_budget": research_budget_text(config, rs, tick), "charter_numbers": numbers,
         "smoke_core_h": f"{rs['smoke_core_h']:g}", "weekly_path": f"research/weekly/{week:%G-W%V}.md",
-        "phase_note": phase_note, "paper_note": paper_note,
+        "phase_note": phase_note, "paper_note": paper_note, "people": people_text(work),
     }
 
 
@@ -2675,16 +2758,21 @@ hub auto が研究の agent とは別に起こした聞き役（{reader}。読�
 """
 
 
-def review_runs_table(project: Path, runs: list[dict], base: str, limit: int = 60) -> str:
-    """hub-auto's runs and the base run, newest first as runo lists them, for the reviewer."""
-    rows = ["| run | 状態 | run_dir | 資源（p×c、walltime） | 親 | why（先頭） |", "|---|---|---|---|---|---|"]
+def review_runs_table(project: Path, runs: list[dict], base: str, limit: int = 60,
+                      start: datetime | None = None) -> str:
+    """hub-auto's runs, people's runs made since START and the base run, newest first as runo lists them."""
+    rows = ["| run | 作成 | 状態 | run_dir | 資源（p×c、walltime） | 親 | why（先頭） |", "|---|---|---|---|---|---|---|"]
     for run in runs:
         data = manifest(project, run.get("run_dir", ""))
-        if data.get("origin", {}).get("created_by") != CREATOR and run.get("id") != base:
+        own = data.get("origin", {}).get("created_by") == CREATOR
+        made = parse_time(run.get("created_at") or data.get("run", {}).get("created_at", ""))
+        people = start is not None and made is not None and made >= start
+        if not own and run.get("id") != base and not people:
             continue
+        who = "auto" if own else "基準" if run.get("id") == base else "人"
         res = run.get("resources") or {}
         why = " ".join(str(data.get("run", {}).get("why", "") or "").split()).replace("|", "/")
-        rows.append(f"| {run.get('id')} | {run.get('status', '')} | {run.get('run_dir', '')} | "
+        rows.append(f"| {run.get('id')} | {who} | {run.get('status', '')} | {run.get('run_dir', '')} | "
                     f"{res.get('processes', '?')}×{res.get('cores', '?')}、{res.get('walltime') or run.get('walltime', '')} | "
                     f"{run.get('parent_run') or '-'} | {why[:200]}{'…' if len(why) > 200 else ''} |")
         if len(rows) - 2 >= limit:
@@ -2707,7 +2795,8 @@ def review_prompt(config: dict, rs: dict, name: str, project: Path, tick: str, s
         "last_review": f"`{last.relative_to(project)}`" if last else "（初回なので無い）",
         "log_since": (f"前回の点検（{hm(state.get('review_at'))}）の後に足されたのは {lines + 1} 行目から。そこを中心に、"
                       "結論が前の見出しに頼っていれば前も読む。" if last and lines else "初回なので全体の見出しを読む。"),
-        "research_budget": research_budget_text(config, rs), "runs_table": review_runs_table(project, runs, rs["base_run"]),
+        "research_budget": research_budget_text(config, rs),
+        "runs_table": review_runs_table(project, runs, rs["base_run"], start=rs["start_at"]),
     }
     return Template((TEMPLATES / "auto_review.md").read_text(encoding="utf-8")).safe_substitute(mapping)
 
@@ -2791,7 +2880,8 @@ def directions_prompt(config: dict, rs: dict, name: str, project: Path, tick: st
         "weekly_latest": f"`{weekly[-1].relative_to(project)}`" if weekly else "（まだ無い）",
         "last_directions": ("、".join(f"`{p.relative_to(project)}`" for p in last)
                             + f"（{hm(state.get('directions_at'))}）" if last else "（初回なので無い）"),
-        "research_budget": research_budget_text(config, rs), "runs_table": review_runs_table(project, runs, rs["base_run"]),
+        "research_budget": research_budget_text(config, rs),
+        "runs_table": review_runs_table(project, runs, rs["base_run"], start=rs["start_at"]),
     }
     return Template((TEMPLATES / "auto_directions.md").read_text(encoding="utf-8")).safe_substitute(mapping)
 
@@ -4220,6 +4310,8 @@ def cmd_enable(args) -> int:
                                                for k, v in table.items()))
     if add_member_note(path):
         print(f"added the hub auto note to {path / 'AGENTS.md'} (## runops hub)")
+    if mode == "research" and add_research_note(path, args.name):
+        print(f"brought the research-mode note of {path / 'AGENTS.md'} up to date")
     return 0
 
 
@@ -4754,20 +4846,35 @@ RESEARCH_NOTE = (
     "- This project runs in hub auto's research mode: auto's agent leads the work within\n"
     "  `research/CHARTER.md` and `[research.{name}]` in `{hub}/auto/config.toml`. Its submissions\n"
     "  that pass the research gate (`hub auto submit --kind research|smoke|...`) are approved in\n"
-    "  advance by the charter and that table. People do not make or submit runs here directly:\n"
-    "  write to `research/INBOX.md` (or `./hub auto tell {name} \"...\"` in the hub), or\n"
-    "  `./hub auto hold {name} --why ...` first. Nobody but the person edits the charter."
+    "  advance by the charter and that table. People add runs and analyses here as in any\n"
+    "  project (`runo`, the hub's usual approval rules; they do not count against the research\n"
+    "  budget): say in `why` what the run answers, and record results in `LOG.md` under a dated\n"
+    "  heading without `[research]`. The agent reads people's new runs and LOG entries at its\n"
+    "  next tick and folds them into its plan, `research/RESULTS.md` and the board. It writes up\n"
+    "  people's finished runs as it does its own (claim one to write it up yourself) but never\n"
+    "  continues or cancels them. `research/PLAN.md` and `RESULTS.md` are the agent's: ask\n"
+    "  through `research/INBOX.md` (`./hub auto tell {name} \"...\"` in the hub), and hold\n"
+    "  (`./hub auto hold {name} --why ...`) only to stop the agent. Nobody but the person edits\n"
+    "  the charter."
 )
 
 
 def add_research_note(path: Path, name: str) -> bool:
-    """Put the research-mode note into the member's ``## runops hub`` section (once)."""
+    """Put the research-mode note into the member's ``## runops hub`` section, or bring an older one up to date."""
     agents = path / "AGENTS.md"
     text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
-    if RESEARCH_NOTE_MARK in text:
-        return False
     note = RESEARCH_NOTE.format(hub=HUB, name=name)
     lines = text.splitlines()
+    first = next((i for i, line in enumerate(lines) if line.startswith(RESEARCH_NOTE_MARK)), None)
+    if first is not None:
+        last = first + 1
+        while last < len(lines) and lines[last].startswith("  ") and lines[last].strip():
+            last += 1
+        if lines[first:last] == note.splitlines():
+            return False
+        lines[first:last] = note.splitlines()
+        agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return True
     if "## runops hub" in lines:
         start = lines.index("## runops hub")
         end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
@@ -4921,8 +5028,8 @@ def cmd_research_close(args, path: Path) -> int:
         tomllib.loads(cfg.read_text(encoding="utf-8"))
     removed = remove_research_note(path)
     ledger_add(event="close", project=args.name, phase=phase, end=rs["end"])
-    print(f"{args.name}: research mode is off; hub auto works there as the safety net again and people make runs "
-          "directly" + ("; took the research-mode note out of its AGENTS.md" if removed else ""))
+    print(f"{args.name}: research mode is off; hub auto works there as the safety net again"
+          + ("; took the research-mode note out of its AGENTS.md" if removed else ""))
     if rs["paper"]:
         print(f"  its paper: {rs['paper']} (the writer no longer updates it)")
     return 0
@@ -4958,7 +5065,7 @@ def cmd_research(args) -> int:
             made.append("research/weekly/")
         print(f"{args.name}: made {', '.join(made)}" if made else f"{args.name}: research/ is already there; nothing overwritten")
         if add_research_note(path, args.name):
-            print(f"added the research-mode note to {path / 'AGENTS.md'} (## runops hub)")
+            print(f"added or updated the research-mode note in {path / 'AGENTS.md'} (## runops hub)")
         if rs is None:
             print(f"next: set [projects.{args.name}] mode = \"research\" and a [research.{args.name}] table in "
                   f"{AUTO / 'config.toml'}")

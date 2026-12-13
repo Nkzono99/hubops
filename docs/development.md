@@ -53,7 +53,7 @@ job 手順に置きます。hub はどの site にも置けるようにします
 | 事前に決めた分岐と承認の印の書き方 | hub `AGENTS.md`「作業の進め方」 | member section は節の名前だけ。hub auto の節には書かない |
 | run が従う論文の区分 | hub `AGENTS.md`「作業の進め方」「論文」 | member section に 1 項。区分の値は論文の `paper.toml` |
 | hub auto の claim・hold | hub `AGENTS.md`「自動運用」 | member には `auto enable` が足す注記（claim された run に触らない、作るときに claim しない） |
-| 研究モードで run を直接作らない | hub `AGENTS.md`「自動運用」 | member には `auto research init` が足す注記（その project が研究モードの間だけ） |
+| 研究モードの project での人と agent の分担 | hub `AGENTS.md`「自動運用」 | member には `auto research init`（と研究モードの project の `auto enable`）が足し、古ければ書き直す注記（その project が研究モードの間だけ） |
 | commit・push・release | hub `AGENTS.md`「作業の進め方」「論文」 | member section に 1 項。paperops の管理区間は、方針が無いときの既定だけ |
 | simulator、`runo` の使い方、投入前の確認 | project の `AGENTS.md`（runops の管理区間） | hub には書かない |
 | BRIEF・`numbers.tex`・`refs.bib` の規則 | 論文の `AGENTS.md`（paperops の管理区間） | hub には並列作業の単位だけ |
