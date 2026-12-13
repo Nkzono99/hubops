@@ -262,7 +262,7 @@ class SlidesTest(unittest.TestCase):
         self.assertIn("タイトルが1行に収まらない", out)
         self.assertIn("文が収まらない", out)
 
-    def test_downloads_share_a_stable_name_and_latest_links_survive_archive(self) -> None:
+    def test_downloads_keep_only_the_latest_build_and_its_links_survive_archive(self) -> None:
         s = self.slides
         self.call(s.cmd_new, "20261127", "--title", "初稿")
         deck = self.hub / "slides/20261127"
@@ -297,7 +297,10 @@ class SlidesTest(unittest.TestCase):
         index.write_text(index.read_text(encoding="utf-8").replace("初稿", "改訂版"), encoding="utf-8")
         latest = build()
         self.assertNotEqual(first, latest)
-        self.assertIn("初稿", (out / first["html"]).read_text(encoding="utf-8"))
+        for name in first.values():   # only the latest build stays
+            self.assertFalse((out / name).exists())
+        others = sorted(x.name for x in out.iterdir() if x.name.startswith("deck") and x.suffix in (".pdf", ".html"))
+        self.assertEqual(others, sorted(["deck.pdf", "deck.html", *latest.values()]))
         self.call(s.cmd_archive, "20261127")
         kept = self.hub / "slides/_archive/20261127/out"
         for ext, name in latest.items():

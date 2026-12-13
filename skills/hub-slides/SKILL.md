@@ -41,7 +41,7 @@ slides/
 5. **build して、足した枚の PNG を開く。** `./hub slides build 20261127`。直したら build し直す。
    目視確認用に作った画像やブラウザの検査記録は、その deck の `out/tmp/` に置く。
 6. **報告する。** PDF と HTML は `build` や `status` に出る発表日とハッシュ付きの名前でリンクする。
-   `hhhhh` は動画や静止画を含む HTML の SHA-256 の先頭 5 桁。`deck.pdf` と `deck.html` は最新版へのリンク。
+   `hhhhh` は動画や静止画を含む HTML の SHA-256 の先頭 5 桁。`out/` には最新版だけが残り、`deck.pdf` と `deck.html` はそれへのリンク。
    足した card、何枚目か、開いて確かめた枚、job を使ったなら id と資源を伝える。
 
 ## 節の組み立て：大枠から指標へ
