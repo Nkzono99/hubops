@@ -87,6 +87,18 @@ python3 tests/check_distribution.py dist
 - 単体テストは標準ライブラリだけで動きます（Python 3.11 以上）。HPC では環境の規則に従って計算ノードで実行してください。
 - `tests/check_distribution.py` は wheel と sdist をそれぞれ `uvx` で実行し、キャッシュ削除後の `./hub`、project の attach・detach、編集した規則を保持する再初期化を確かめます（`uv` とネットワーク接続を使います）。
 
+## README の図
+
+`.github/assets/hero-*.svg` と `pipeline-*.svg` は `.github/assets/readme_art.typ`（Typst）から作ります。文言や配置を変えたら
+source を直し、4 枚を作り直します。README は main の SVG を URL で読むので、merge すると PyPI の頁の図も替わります。
+
+```bash
+python3 .github/assets/make_readme_art.py --font-path <IBM Plex の font の directory>
+```
+
+書体は IBM Plex Mono と IBM Plex Sans JP（OFL。<https://github.com/google/fonts> の `ofl/ibmplexmono`・`ofl/ibmplexsansjp`）で、
+SVG には輪郭で入ります。図の文言を変えたら、`make_readme_art.py` の `FIGURES`（SVG の `<desc>`）と README の `alt` も合わせます。
+
 ## PyPI への公開
 
 `hubops` は PyPI の Trusted Publishing で公開します（token を置かない）。GitHub で release を publish すると、
