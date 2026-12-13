@@ -81,6 +81,11 @@ project と論文の一覧は `./hub list`、各 project の入口は `./hub con
 - **並列作業の単位は、図 1 枚（`figures/<name>/`）と節 1 つ（`manuscript/sections/` の file）。** `BRIEF.md`、
   `numbers.tex`、`refs.bib` を同時に書く agent は 1 つにする。
 
+## 開発（codes）
+
+`codes/` には hub から開発する repository の作業場を置く。開発の依頼は `codes/README.md` の形と手順に従い、`main` の checkout では
+なく変更ごとの worktree で行う。commit は確認なしで行い、push・PR・merge・release は依頼に含まれるときだけ行う。
+
 ## 自動運用（hub auto）
 
 `./hub auto` のループは、`auto/config.toml` で有効にした project を一定間隔で `runo sync` し、完了・失敗から

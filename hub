@@ -88,9 +88,9 @@ if [ "$cmd" = init ]; then
   member_section > /dev/null
   member_section obsops > /dev/null
   # The places a hub uses, made up front with a note each, so that a new user sees what a hub can hold.
-  mkdir -p "$hub/papers" "$hub/slides" "$hub/deferred/projects" "$hub/deferred/papers" \
+  mkdir -p "$hub/papers" "$hub/codes" "$hub/slides" "$hub/deferred/projects" "$hub/deferred/papers" \
            "$hub/archive/projects" "$hub/archive/papers" || exit 1
-  for place in projects papers slides deferred archive; do
+  for place in projects papers codes slides deferred archive; do
     [ -e "$hub/$place/README.md" ] || cp "$code/templates/dirs/$place.md" "$hub/$place/README.md" || exit 1
   done
   echo "hub directory ready: $hub"

@@ -160,7 +160,6 @@
   put(36.04pt, cy + 22.2pt, mono(8.3pt, [codes/], fill: pal.strong, weight: "medium"))
   at(72pt, cy + 12.9pt, tag([git worktree], pal.violet, pal.violet-bg))
   put(36.04pt, cy + 44.4pt, sans(15pt, [開発], fill: pal.strong, weight: "bold"))
-  put(76pt, cy + 43.6pt, sans(8.6pt, [（任意）]))
   put(235.2pt, cy + 23.4pt, sans(10.3pt, [simulator・ライブラリ・道具を、worktree を切って実装・テスト]))
   put(235.2pt, cy + 41.4pt, sans(10.3pt, [できた版を project が採用（継続中の系列は版を固定）]))
 
