@@ -26,7 +26,7 @@ agent が行う。人が行う準備は hub の `init` と agent の起動まで
 - **外したもの（`archive/`・`deferred/`、`./hub shelf`）は名指しされたときだけ扱う。** 読むのはその場所のままでよい。
   run を投入・継続するなら先に `./hub restore` する（外したままだと sync・status・auto に出ない）。
 - **hub の file から project・論文の中の file を指すときは、実体の絶対 path で書く。** `projects/<name>/…` の
-  link は `./hub archive`・`defer` で動く。
+  link は `./hub archive`・`defer`・`move` で動く。
 - **戻せる判断は agent が決めて報告する。** 解析の方法と図、LOG・note・解析 README の結論、board と報告の書き方、
   agent が推奨を出せる選択は、推奨で進め、報告の最後に決めたことを 1 行ずつ示す。理由と採らなかった案は `LOG.md` に
   書く。聞くのは、確認が要る simulation の投入、push・release・削除、投稿の論文の主張に関わる変更、

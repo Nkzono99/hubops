@@ -87,7 +87,7 @@ slides/
   script で描いた図（計算結果の可視化、手で配置した模式図）には付けない。計算結果でない模式図は、図の中に「模式図」と書く。
 - **スライドに出さないもの。** 出どころの path、run id、確認日は `[source]` に書く。build はそれを表示しない。
   project・論文の中の file は、`projects/<name>/…` の link 経由ではなく実体の絶対 path で書く
-  （`./hub archive`・`defer` で link が `archive/` などへ動くため。`add` が写す `from`・`read` も絶対 path になる）。
+  （`./hub archive`・`defer`・`move` で link が動くため。`add` が写す `from`・`read` も絶対 path になる）。
 
 描き直す範囲: 主張がある新規の結果は、主張を示す図を描く。おさらいや分布図は、解析の図に label を重ねるのを
 基本にする。ただし、英語や細かい文字のままで読みにくいなど、描き直した方がだいぶ良くなるなら描き直してよい。
@@ -195,7 +195,7 @@ card の directory に `make_fig.py` と `data.csv` を置き、PNG を同じ場
   HTML 版はこの file を図の枠の大きさで置くので、中身は枠いっぱい（`width: 100%`、`height: 100%`）に描く。
   ページ送りのキーとホイールは、図が使わなければ（`preventDefault` しない、入力欄に focus が無い）deck に戻る。
   Esc か、マウスを図の外に出すと deck の操作に戻る。その枚が表示されるたびに `{deck: "shown"}` の message が届くので、
-  3D などはそれで描き直す。例はコマのスライダー（hub の `slides/_tools/html-demo/cards/offset-decay/make_slider.py`）。
+  3D などはそれで描き直す。書き方の見本を置いている hub では、その場所が hub の `slides/README.md` にある。
 - **図への書き込みは動画の上に重なる。** `marks` はどのコマでも正しい場所と名前だけにする。時刻や、動くものの名前は
   動画のコマの中に描く。
 - **PNG では静止画しか見えない。** 動画は最初・途中・最後のコマを開いて、文や label と食い違わないか確かめる。
