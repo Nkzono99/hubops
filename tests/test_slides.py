@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -74,6 +75,13 @@ elif args[0] == "compile":
 '''
 
 
+def unpacked(entry: dict, key: str) -> str:
+    """A text of the HTML deck, which is kept plain under `key` or gzipped under `key + "z"`."""
+    if key in entry:
+        return entry[key]
+    return gzip.decompress(base64.b64decode(entry[key + "z"])).decode("utf-8")
+
+
 def png(path: Path, width: int, height: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", width, height) + b"\0" * 16)
@@ -126,6 +134,7 @@ class SlidesTest(unittest.TestCase):
         self.assertTrue((self.card("20261127", "height").parent / "a.png").is_file())
         index = (self.hub / "slides/20261127/INDEX.md").read_text(encoding="utf-8")
         self.assertIn("- 表示名: 高さの研究", index)
+        self.assertIn("- 要点: \n", index)                 # the section's line on the page of what was done, to fill in
         self.assertIn("| `height` | 新規 |", index)
 
     def test_the_short_columns_of_a_board_row_are_left_as_a_draft(self) -> None:
@@ -206,11 +215,158 @@ class SlidesTest(unittest.TestCase):
                                   {"section": "A", "kind": "recap", "first": True, "card_title": "おさらい"},
                                   {"section": "b", "kind": "new", "first": False, "card_title": "続き"}])
         self.assertEqual(len(blocks), 1)
-        self.assertIn('"結果"', blocks[0])
-        self.assertNotIn("おさらい", blocks[0])
-        self.assertIn("size: 20.4pt", s.agenda_blocks([{"name": "a", "meta": {}}], [{"section": "a", "kind": "new", "first": True, "card_title": "x"}], 0.85)[0])
+        self.assertIn('"A"', blocks[0])
+        self.assertNotIn("結果", blocks[0])                 # by section: the cards are not listed
+        one = [{"section": "a", "kind": "new", "first": True, "card_title": "x"}]
+        self.assertIn("size: 20.4pt", s.agenda_blocks([{"name": "a", "meta": {}}], one, 0.85)[0])
+        point = s.agenda_blocks([{"name": "a", "meta": {"要点": "谷は **0.4%** 以内で合う"}}], one)[0]
+        self.assertIn('#key("0.4%");', point)               # the section's line for this time, under its name
+        self.assertIn("size: 18.0pt, fill: muted", point)
+        pages = [{"section": "A", "kind": "new", "first": True, "card_title": "結果"},
+                 {"section": "A", "kind": "recap", "first": True, "card_title": "おさらい"}]
+        by_card = s.agenda_blocks([{"name": "a", "meta": {"表示名": "A", "要点": "書いても出ない"}}], pages, by_card=True)[0]
+        self.assertIn('"結果"', by_card)                    # - 今回行ったこと: card keeps the list of cards
+        self.assertNotIn("おさらい", by_card)
+        self.assertNotIn("書いても出ない", by_card)
+        # a list by section that fits one column of the full width stays in one column
+        self.assertEqual(s.agenda_layout(tall([100.0, 100.0]), 2, one=220.0), (1.0, [[0, 1]], True))
+        self.assertEqual(s.agenda_layout(tall([100.0, 100.0]), 2, one=room + 1), (1.0, [[0], [1]], True))
         page = s.front_typst({"題": "題"}, ["#A;", "#B;"], [[0], [1]])
         self.assertEqual(page.count(f"#block(width: {s.AGENDA_HALF:.1f}pt)"), 2)
+        self.assertEqual(s.front_typst({"題": "題"}, ["#A;", "#B;"], [[0, 1]]).count(f"#block(width: {s.AGENDA_W:.1f}pt)"), 1)
+
+    def test_a_figure_can_fill_the_slide(self) -> None:
+        s = self.slides
+        wide = {"figure": Path("x"), "px": (2000, 1000), "inset": None, "title": "題", "text": {"found": "一行"}, "marks": [],
+                "ai_image": False, "id": "a", "section": "節", "kind": "new", "stage": "", "stages": list(s.STAGES)}
+        heights = {880.0: 30.0, 240.0: 120.0, 280.0: 100.0, 320.0: 90.0}
+        usual = s.choose_layout(wide, heights)
+        full = s.choose_layout({**wide, "layout": "full"}, heights)
+        bleed = s.choose_layout({**wide, "layout": "bleed"}, heights)
+        area = lambda lay: lay["fig"][2] * lay["fig"][3]
+        self.assertEqual((full["mode"], bleed["mode"]), ("full", "bleed"))
+        self.assertGreater(area(full), 1.05 * area(usual))
+        self.assertGreater(area(bleed), area(full))
+        for lay in (full, bleed):                           # the line of text stays under the figure, on the page
+            x, y, w, h = lay["fig"]
+            self.assertGreaterEqual(x, s.FULL_MX - 0.1)
+            self.assertLessEqual(x + w, s.PAGE_W - s.FULL_MX + 0.1)
+            self.assertAlmostEqual(lay["text"][1], y + h + s.GAP)
+            self.assertLessEqual(lay["text"][1] + lay["text"][3], s.BOTTOM + 0.1)
+        self.assertEqual(s.choose_layout({**wide, "layout": "full"}, {})["fig"][3], s.FULL_BOTTOM - s.FULL_TOP)   # no text: the whole area
+        self.assertFalse(s.choose_layout({**wide, "layout": "full"}, {880.0: 900.0})["fits"])
+        root = Path("/")
+        self.assertIn("#title[", s.page_typst({**wide, "figure": Path("/x.png"), "layout": "full"}, full, 5, root))
+        self.assertNotIn("#title[", s.page_typst({**wide, "figure": Path("/x.png"), "layout": "bleed"}, bleed, 5, root))   # bleed has no title
+
+    def test_an_inset_sits_by_the_title_or_in_a_corner_and_leads_to_its_slide(self) -> None:
+        s = self.slides
+        small = self.hub / "small.png"
+        png(small, 400, 200)
+        page = {"inset": small, "inset_at": "title", "inset_h": None, "layout": ""}
+        fig = (40.0, 100.0, 800.0, 400.0)
+        x, y, w, h, on_figure = s.inset_box(page, fig)
+        self.assertEqual((w, h, on_figure), (144.0, 72.0, False))                 # beside the title: 72 pt high
+        self.assertEqual(s.title_width(page), s.PAGE_W - 2 * s.MX - 144.0 - s.GAP)
+        corner = {**page, "inset_at": "bottom-left"}
+        x, y, w, h, on_figure = s.inset_box(corner, fig)
+        self.assertEqual((w, h, on_figure), (220.0, 110.0, True))                 # in the figure: larger, and the title keeps its width
+        self.assertEqual((x, y + h), (46.0, 494.0))
+        self.assertEqual(s.title_width(corner), s.PAGE_W - 2 * s.MX)
+        self.assertEqual(s.inset_box({**corner, "inset_h": 400}, fig)[2:4], (320.0, 160.0))   # at most 40% of the width
+        self.assertEqual(s.inset_box({**corner, "inset_at": "top-right", "inset_h": 150}, fig)[:4], (534.0, 106.0, 300.0, 150.0))
+        self.assertTrue(s.inset_box({**page, "layout": "bleed"}, fig)[4])         # no title to sit beside
+        self.assertIsNone(s.inset_box({**page, "inset": None}, fig))
+
+        self.call(s.cmd_new, "20261127", "--title", "個別ミーティング")
+        self.call(s.cmd_add, "20261127", "whole", "--section", "alpha", "--title", "全体像", "--figure", str(self.alpha / "analysis/scan/out/a.png"))
+        self.call(s.cmd_add, "20261127", "metric", "--section", "alpha", "--title", "指標", "--figure", str(self.alpha / "analysis/scan/out/a.png"))
+        card = self.card("20261127", "metric")
+        text = card.read_text(encoding="utf-8")
+        card.write_text(text.replace('file = "a.png"', 'file = "a.png"\ninset = "cards/whole/a.png"'), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 0, out)
+        deck = self.hub / "slides/20261127/out"
+        source = (deck / "deck.typ").read_text(encoding="utf-8")
+        self.assertIn("#metadata(4) <p4>", source)
+        self.assertIn("#link(<p4>, image(", source)            # the slide that shows the same file
+        data = json.loads((deck / "deck.html").read_text(encoding="utf-8").split('type="application/json">', 1)[1].split("</script>", 1)[0])
+        (link,) = data["pages"][4]["links"]
+        self.assertEqual(link["to"], 3)
+        self.assertAlmostEqual(link["box"][3], 100 * 72 / 540, places=2)
+        check = json.loads((deck / "check.json").read_text(encoding="utf-8"))
+        self.assertEqual([r.get("inset_to") for r in check["slides"]], [None, None, 4])
+        card.write_text(card.read_text(encoding="utf-8").replace('inset = "cards/whole/a.png"',
+                        'inset = "cards/whole/a.png"\ninset_at = "top-left"\ninset_to = "nowhere"'), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 1)
+        self.assertIn("inset_to の枚が無い", out)
+        card.write_text(card.read_text(encoding="utf-8").replace('inset_to = "nowhere"', 'inset_to = "whole"\nlayout = "wide"'), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 1)
+        self.assertIn("layout は full か bleed", out)
+        self.assertIn("#link(<p4>, box(fill: white", (deck / "deck.typ").read_text(encoding="utf-8"))   # in the corner, on a plate
+
+    def test_a_slide_with_a_stage_shows_its_place_in_the_section(self) -> None:
+        s = self.slides
+        page = {"section": "高さの研究", "kind": "recap", "stage": "全体像", "stages": list(s.STAGES)}
+        trail = s.trail_typst(page)
+        self.assertIn('#text(fill: rgb("#111111"), weight: "medium", "全体像")', trail)
+        self.assertIn('#text(fill: faint, "指標")', trail)
+        self.assertIn("#place(bottom + right", trail)       # beside the page number
+        self.assertNotIn("高さの研究", trail)                # the steps only
+        self.assertEqual(s.trail_typst({**page, "stage": ""}), "")
+
+        self.call(s.cmd_new, "20261127", "--title", "個別ミーティング")
+        self.call(s.cmd_add, "20261127", "whole", "--section", "alpha", "--title", "全体像", "--figure", str(self.alpha / "analysis/scan/out/a.png"))
+        deck = self.hub / "slides/20261127"
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("測る場所", (deck / "out/deck.typ").read_text(encoding="utf-8"))   # no stage in the card: nothing shown
+        index = deck / "INDEX.md"
+        index.write_text(index.read_text(encoding="utf-8").replace("## alpha\n", "## alpha\n- 段階: 配置, 結果\n"), encoding="utf-8")
+        card = self.card("20261127", "whole")
+        card.write_text('stage = "結果"\n' + card.read_text(encoding="utf-8"), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 0, out)
+        shown = '#text(fill: faint, "配置")#text(fill: faint, " › ")#text(fill: rgb("#111111"), weight: "medium", "結果")'
+        self.assertIn(shown, (deck / "out/deck.typ").read_text(encoding="utf-8"))
+        self.assertEqual(json.loads((deck / "out/check.json").read_text(encoding="utf-8"))["slides"][-1]["stage"], "結果")
+        index.write_text(index.read_text(encoding="utf-8").replace("- 節の表紙: あり", "- 節の表紙: あり\n- 現在地: なし"), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(shown, (deck / "out/deck.typ").read_text(encoding="utf-8"))        # the deck turns it off
+        index.write_text(index.read_text(encoding="utf-8").replace("- 現在地: なし", "- 現在地: 左下"), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 1)
+        self.assertIn("「現在地」は 右下 か なし（左下）", out)
+        index.write_text(index.read_text(encoding="utf-8").replace("- 現在地: 左下\n", ""), encoding="utf-8")
+        card.write_text(card.read_text(encoding="utf-8").replace('stage = "結果"', 'stage = "指標"'), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 1)
+        self.assertIn("stage「指標」がこの節の段階（配置、結果）に無い", out)
+
+    def test_the_html_deck_keeps_long_text_gzipped_and_a_heavy_still_as_png(self) -> None:
+        s = self.slides
+        long = "<svg>" + "<path d='M0 0L1 1'/>" * 400 + "</svg>"
+        entry = s.packed("svg", long)
+        self.assertEqual(list(entry), ["svgz"])
+        self.assertLess(len(entry["svgz"]), len(long) / 5)
+        self.assertEqual(unpacked(entry, "svg"), long)
+        self.assertEqual(s.packed("svg", long), entry)                         # the same bytes every build
+        self.assertEqual(s.packed("svg", "<svg/>"), {"svg": "<svg/>"})         # nothing to gain
+        image = self.hub / "p.png"
+        image.write_bytes(b"\x89PNG" + b"\0" * 60)
+        self.assertEqual(s.still_entry(long, image), {"stillPng": base64.b64encode(image.read_bytes()).decode()})
+        image.write_bytes(bytes(range(256)) * 40)
+        self.assertEqual(s.still_entry(long, image), s.packed("still", long))   # the PNG is larger: keep the SVG
+        self.assertEqual(s.still_entry(long, None), s.packed("still", long))
+        page = s.deck_html("題", [long, "<svg/>"], {2: {"stillPng": "AAAA"}}, {2: {"kind": "frame", "html": "<body>" + "x" * 2000 + "</body>", "box": [0, 0, 1, 1]}},
+                           [{"name": "節", "pages": [0, 1]}], {1: [{"box": [1, 2, 3, 4], "to": 1}]})
+        data = json.loads(page.split('type="application/json">', 1)[1].split("</script>", 1)[0])
+        self.assertEqual([sorted(d) for d in data["pages"]], [["links", "svgz"], ["media", "stillPng", "svg"]])
+        self.assertEqual(unpacked(data["pages"][1]["media"], "html"), "<body>" + "x" * 2000 + "</body>")
+        self.assertIn("DecompressionStream", page)                              # the viewer inflates them
 
     def test_text_reaches_typst_as_literals_and_marks_as_placed_shapes(self) -> None:
         s = self.slides
@@ -240,6 +396,8 @@ class SlidesTest(unittest.TestCase):
         self.assertIn("文に数値が3個", "".join(check["slides"][1]["notes"]))
         source = (deck / "out/deck.typ").read_text(encoding="utf-8")
         self.assertIn("今回行ったこと", source)
+        self.assertIn("「今回行ったこと」に要点の無い節: 高さの研究", out)
+        self.assertEqual(check["agenda"], {"by": "section", "columns": 1, "no_point": ["高さの研究"]})
         self.assertIn("/20261127/cards/height/a.png", source)
         self.assertNotIn("scan/README.md", source)       # the source of a card is not shown
         self.assertNotIn("生成AI画像", source)
@@ -337,7 +495,8 @@ class SlidesTest(unittest.TestCase):
         self.assertIn('id="side"', page)                       # the slide list on the left (S)
         data = json.loads(page.split('type="application/json">', 1)[1].split("</script>", 1)[0])
         self.assertEqual(len(data["pages"]), 4)
-        self.assertEqual([("media" in d, "still" in d) for d in data["pages"]], [(False, False)] * 3 + [(True, True)])
+        kept = lambda d: any(k in d for k in ("still", "stillz", "stillPng"))    # the page as the PDF shows it, for the overview
+        self.assertEqual([("media" in d, kept(d)) for d in data["pages"]], [(False, False)] * 3 + [(True, True)])
         self.assertEqual(data["sections"], [{"name": "表紙と今回行ったこと", "pages": [0, 1]}, {"name": "高さの研究", "pages": [2, 3]}])
         movie = data["pages"][3]["media"]
         self.assertEqual((movie["kind"], movie["mime"], movie["loop"], base64.b64decode(movie["data"])), ("image", "image/gif", True, gif))
@@ -378,7 +537,7 @@ class SlidesTest(unittest.TestCase):
         data = json.loads(source.split('type="application/json">', 1)[1].split("</script>", 1)[0])   # a "</script>" in the figure stays escaped
         self.assertNotIn("<!-- 閉じない注釈", source)          # an open comment in the data would swallow the viewer
         frame = data["pages"][3]["media"]
-        self.assertEqual((frame["kind"], frame["html"]), ("frame", page))
+        self.assertEqual((frame["kind"], unpacked(frame, "html")), ("frame", page))
         self.assertIn("#page(fill: none)[", (deck / "deck-html.typ").read_text(encoding="utf-8"))
 
         card.write_text(card.read_text(encoding="utf-8").replace('interactive = "viewer.html"', 'interactive = "viewer.html"\nmovie = "growth.gif"'), encoding="utf-8")
@@ -432,7 +591,7 @@ class SlidesTest(unittest.TestCase):
         data = json.loads(page.split('type="application/json">', 1)[1].split("</script>", 1)[0])
         media = data["pages"][3]["media"]
         self.assertEqual((media["kind"], media["preload"]), ("frame", True))
-        self.assertIn("45°", media["html"])
+        self.assertIn("45°", unpacked(media, "html"))
         (one / "work/latest/mesh_potential.csv").write_text("elem_idx,potential_V\n" + "".join(f"{i + 1},1.0\n" for i in range(6)))
         code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
         self.assertEqual(code, 0, out)
@@ -456,10 +615,10 @@ class SlidesTest(unittest.TestCase):
         self.assertIn("/20261127/cards/sweep/frames/f-a1.png", source)          # the first frame by default
         page = (self.hub / "slides/20261127/out/deck.html").read_text(encoding="utf-8")
         data = json.loads(page.split('type="application/json">', 1)[1].split("</script>", 1)[0])
-        grid = json.loads(data["pages"][3]["media"]["html"].split("const D = ", 1)[1].split(";\n", 1)[0])
+        grid = json.loads(unpacked(data["pages"][3]["media"], "html").split("const D = ", 1)[1].split(";\n", 1)[0])
         self.assertEqual([p["values"] for p in grid["params"]], [["1", "2"], ["x", "y"]])
         self.assertEqual((len(grid["frames"]), grid["start"]), (3, [1, 0]))
-        flat = json.loads(data["pages"][4]["media"]["html"].split("const D = ", 1)[1].split(";\n", 1)[0])
+        flat = json.loads(unpacked(data["pages"][4]["media"], "html").split("const D = ", 1)[1].split(";\n", 1)[0])
         self.assertEqual((flat["params"][0]["values"], flat["fps"]), (["f-a1", "f-a2", "f-b1"], 2.0))
 
     def test_an_svg_figure_is_sized_by_its_view_box(self) -> None:

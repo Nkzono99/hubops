@@ -31,6 +31,7 @@ def check(artifact: Path, uv: str, base: Path) -> dict:
     assert (workspace / ".hub/runtime/lib/codes.py").is_file()
     assert (workspace / ".hub/runtime/lib/slides_viewer.html").is_file()
     assert (workspace / ".hub/runtime/lib/slide_views/mesh3d.html").is_file()
+    assert (workspace / ".hub/runtime/lib/slidestyle/slidefig.py").is_file()
     assert (workspace / ".hub/runtime/templates/auto_review.md").is_file()
     assert (workspace / ".hub/runtime/templates/auto_directions.md").is_file()
     assert (workspace / ".hub/member_section_obsops.md").is_file()
