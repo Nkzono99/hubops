@@ -141,7 +141,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 結果 1 つを card（`card.toml` と図または CSV 表）にして project ごとの節に足し、Typst で PDF と 1 枚ごとの PNG にします。同じ枚は 1 file の HTML 版（`out/deck.html`）にもなり、`movie` を書いた図は動画が流れ、`interactive` を書いた図は触れる HTML になります（PDF には静止画）。HTML 版はホイールでも送れ、↓ か G で節ごとの一覧、S で左にスライドの一覧（サイドバー）を出せます。図は PNG・JPEG・SVG を使えます。BEACH の run の 3D の表面（`[figures.mesh3d]`）と、画像をスライダーで切り替える図（`[figures.frames]`）は、card にデータを書けば build が作ります。発表後は archive し、次の deck は前回からの差分だけで作ります。画像生成 AI による図には `ai_image` で印を付けられます。
 
-2 枚目の「今回行ったこと」は節ごとの 1 行です（`INDEX.md` の節に `- 要点: …`。card のタイトルを並べる以前の形は deck の先頭に `- 今回行ったこと: card`）。図を頁いっぱいに見せる枚は card に `layout = "full"`（題も外すなら `"bleed"`）、測った場所の小さな図は `inset`（題の右。`inset_at` で図の隅）で、切り出し元の枚へのリンクになります。deck の先頭に `- 現在地: 左下` と書くと、card の `stage` に従って節の中の位置が各枚の下に出ます（試行中）。slide 用の図を matplotlib で描くときの書式（枠に合う大きさ、本文と同じ大きさの文字、色）は `lib/slidestyle/slidefig.py` にまとめてあり、card の `make_fig.py` から `.hub/runtime/lib/slidestyle` を path に足して `import slidefig` します。
+2 枚目の「今回行ったこと」は節ごとの 1 行です（`INDEX.md` の節に `- 要点: …`。card のタイトルを並べる以前の形は deck の先頭に `- 今回行ったこと: card`）。図を頁いっぱいに見せる枚は card に `layout = "full"`（題も外すなら `"bleed"`）、測った場所の小さな図は `inset`（題の右。`inset_at` で図の隅）で、切り出し元の枚へのリンクになります。card に `stage = "全体像"` のように書くと、節の中の位置（設定 › 全体像 › 測る場所 › 指標）がページ番号の左に出ます（deck の先頭の `- 現在地: なし` で出さない）。slide 用の図を matplotlib で描くときの書式（枠に合う大きさ、本文と同じ大きさの文字、色）は `lib/slidestyle/slidefig.py` にまとめてあり、card の `make_fig.py` から `.hub/runtime/lib/slidestyle` を path に足して `import slidefig` します。
 
 - 書式: [lib/slides.py](../lib/slides.py) の冒頭
 - 作り方: [skills/hub-slides/SKILL.md](../skills/hub-slides/SKILL.md)

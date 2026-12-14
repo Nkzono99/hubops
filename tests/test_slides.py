@@ -307,34 +307,40 @@ class SlidesTest(unittest.TestCase):
         self.assertIn("layout は full か bleed", out)
         self.assertIn("#link(<p4>, box(fill: white", (deck / "deck.typ").read_text(encoding="utf-8"))   # in the corner, on a plate
 
-    def test_the_place_in_the_section_is_shown_when_the_deck_asks(self) -> None:
+    def test_a_slide_with_a_stage_shows_its_place_in_the_section(self) -> None:
         s = self.slides
         page = {"section": "高さの研究", "kind": "recap", "stage": "全体像", "stages": list(s.STAGES)}
-        self.assertEqual(s.trail_typst(page, ""), "")
-        left, right = s.trail_typst(page, "left"), s.trail_typst(page, "right")
-        self.assertIn('#text(fill: rgb("#111111"), weight: "medium", "全体像")', left)
-        self.assertIn('#text(fill: faint, "指標")', left)
-        self.assertIn('"高さの研究"', left)
-        self.assertIn('"おさらい"', left)
-        self.assertNotIn("高さの研究", right)                # beside the page number: the steps only
-        self.assertEqual(s.trail_typst({**page, "stage": ""}, "right"), "")
-        self.assertNotIn("全体像", s.trail_typst({**page, "stage": ""}, "left"))
+        trail = s.trail_typst(page)
+        self.assertIn('#text(fill: rgb("#111111"), weight: "medium", "全体像")', trail)
+        self.assertIn('#text(fill: faint, "指標")', trail)
+        self.assertIn("#place(bottom + right", trail)       # beside the page number
+        self.assertNotIn("高さの研究", trail)                # the steps only
+        self.assertEqual(s.trail_typst({**page, "stage": ""}), "")
 
         self.call(s.cmd_new, "20261127", "--title", "個別ミーティング")
         self.call(s.cmd_add, "20261127", "whole", "--section", "alpha", "--title", "全体像", "--figure", str(self.alpha / "analysis/scan/out/a.png"))
         deck = self.hub / "slides/20261127"
         code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
         self.assertEqual(code, 0, out)
-        self.assertNotIn("測る場所", (deck / "out/deck.typ").read_text(encoding="utf-8"))   # off unless asked
+        self.assertNotIn("測る場所", (deck / "out/deck.typ").read_text(encoding="utf-8"))   # no stage in the card: nothing shown
         index = deck / "INDEX.md"
-        index.write_text(index.read_text(encoding="utf-8").replace("## alpha\n", "## alpha\n- 段階: 配置, 結果\n").replace("- 節の表紙: あり", "- 節の表紙: あり\n- 現在地: 左下"), encoding="utf-8")
+        index.write_text(index.read_text(encoding="utf-8").replace("## alpha\n", "## alpha\n- 段階: 配置, 結果\n"), encoding="utf-8")
         card = self.card("20261127", "whole")
         card.write_text('stage = "結果"\n' + card.read_text(encoding="utf-8"), encoding="utf-8")
         code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
         self.assertEqual(code, 0, out)
-        source = (deck / "out/deck.typ").read_text(encoding="utf-8")
-        self.assertIn('#text(fill: faint, "配置")#text(fill: faint, " › ")#text(fill: rgb("#111111"), weight: "medium", "結果")', source)
+        shown = '#text(fill: faint, "配置")#text(fill: faint, " › ")#text(fill: rgb("#111111"), weight: "medium", "結果")'
+        self.assertIn(shown, (deck / "out/deck.typ").read_text(encoding="utf-8"))
         self.assertEqual(json.loads((deck / "out/check.json").read_text(encoding="utf-8"))["slides"][-1]["stage"], "結果")
+        index.write_text(index.read_text(encoding="utf-8").replace("- 節の表紙: あり", "- 節の表紙: あり\n- 現在地: なし"), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(shown, (deck / "out/deck.typ").read_text(encoding="utf-8"))        # the deck turns it off
+        index.write_text(index.read_text(encoding="utf-8").replace("- 現在地: なし", "- 現在地: 左下"), encoding="utf-8")
+        code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
+        self.assertEqual(code, 1)
+        self.assertIn("「現在地」は 右下 か なし（左下）", out)
+        index.write_text(index.read_text(encoding="utf-8").replace("- 現在地: 左下\n", ""), encoding="utf-8")
         card.write_text(card.read_text(encoding="utf-8").replace('stage = "結果"', 'stage = "指標"'), encoding="utf-8")
         code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
         self.assertEqual(code, 1)

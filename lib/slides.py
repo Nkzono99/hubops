@@ -31,10 +31,10 @@ the point of its slide can take the page: ``layout = "full"`` gives it the width
 under the title and keeps one line of text under it, ``layout = "bleed"`` also drops the title.
 A small figure that says where a value was measured (``inset``) sits beside the title, or, larger,
 in a corner of the figure (``inset_at``, ``inset_h``); it links to the slide it was cut from
-(the slide that shows the same file, or ``inset_to``), in the PDF and in the HTML deck. A deck
-that says ``- 現在地: 左下`` (or 右下) shows at the foot of each slide where it is in its section:
-the steps of the section (設定, 全体像, 測る場所, 指標, or the section's own ``- 段階:``) with the
-card's ``stage`` dark. Figures drawn for a slide share one style, lib/slidestyle/slidefig.py
+(the slide that shows the same file, or ``inset_to``), in the PDF and in the HTML deck. A slide
+whose card gives a ``stage`` shows beside its page number where it is in its section: the steps
+of the section (設定, 全体像, 測る場所, 指標, or the section's own ``- 段階:``) with that stage
+dark (``- 現在地: なし`` in the deck's head turns it off). Figures drawn for a slide share one style, lib/slidestyle/slidefig.py
 (sizes that match these layouts, type as large as the slide's, colours). A slide can show
 a table instead of a figure (``table = "x.csv"``), set in the largest type that fits. A figure
 made, even in part, by an image-generation model carries ``ai_image = "tool"`` in its card and
@@ -106,7 +106,7 @@ INSET_CORNERS = ("top-right", "bottom-right", "top-left", "bottom-left")
 LAYOUTS = ("", "full", "bleed")
 FULL_MX, FULL_TOP, FULL_BOTTOM, BLEED_TOP = 20.0, 66.0, BOTTOM, 12.0
 STAGES = ("設定", "全体像", "測る場所", "指標")   # the order of a section (the skill); a section may name its own
-TRAILS = {"なし": "", "無し": "", "右下": "right", "左下": "left"}
+TRAILS = {"右下": True, "あり": True, "なし": False, "無し": False}   # - 現在地: in the deck's head
 TABLE_SMALL = 12               # a table set this small is noted
 TEXT_WARN = 80                 # characters of look + found + open on one slide
 NUMBER_WARN = 2                # numbers in that text; more than this belongs in the figure
@@ -584,26 +584,20 @@ def mark_typst(m: dict, fw: float, fh: float) -> str:
             f"stroke: (paint: {color}, thickness: 2pt, dash: \"dashed\")))")
 
 
-def trail_typst(page: dict, where: str) -> str:
-    """Where the slide is in its section, in small type at the foot: the steps of the section with this
-    slide's `stage` dark (``right``: beside the page number; ``left``: after the section's name, with a
-    mark on a recap slide). Nothing when the deck does not ask for it (- 現在地: 右下 | 左下)."""
-    if not where:
+def trail_typst(page: dict) -> str:
+    """Where the slide is in its section, in small type beside the page number: the steps of the
+    section with this slide's `stage` dark. Nothing for a slide whose card gives no stage.
+    (2026-12-15 user: at the lower right. A fuller form at the lower left, with the section's name
+    and a mark on recap slides, was tried beside it and dropped.)"""
+    if not page.get("stage"):
         return ""
-    steps = ""
-    if page.get("stage"):
-        steps = '#text(fill: faint, " › ")'.join(
-            f'#text(fill: rgb("#111111"), weight: "medium", {lit(st)})' if st == page["stage"] else f"#text(fill: faint, {lit(st)})"
-            for st in page["stages"])
-    if where == "right":
-        return f"#place(bottom + right, dx: -{MX + 34}pt, dy: -10pt, text(size: 11pt)[{steps}])" if steps else ""
-    parts = [f"#text(fill: muted, {lit(page['section'])})"] + ([steps] if steps else [])
-    if page.get("kind") == "recap":
-        parts.append(f'#box(stroke: 0.6pt + faint, inset: (x: 4pt, y: 1.5pt), outset: (y: 1.5pt), radius: 2pt, text(fill: muted, size: 9.5pt, {lit(KINDS["recap"])}))')
-    return f"#place(bottom + left, dx: {MX}pt, dy: -10pt, text(size: 11pt)[{'#h(12pt)'.join(parts)}])"
+    steps = '#text(fill: faint, " › ")'.join(
+        f'#text(fill: rgb("#111111"), weight: "medium", {lit(st)})' if st == page["stage"] else f"#text(fill: faint, {lit(st)})"
+        for st in page["stages"])
+    return f"#place(bottom + right, dx: -{MX + 34}pt, dy: -10pt, text(size: 11pt)[{steps}])"
 
 
-def page_typst(page: dict, lay: dict, number: int, root: Path, hole: bool = False, trail: str = "") -> str:
+def page_typst(page: dict, lay: dict, number: int, root: Path, hole: bool = False, trail: bool = False) -> str:
     """One slide. ``hole`` leaves the figure out and the page transparent, for the HTML deck to
     play the movie beneath (the marks stay on top). The page carries the label ``<pN>``, which an
     inset of another slide links to (`inset_to`)."""
@@ -641,7 +635,7 @@ def page_typst(page: dict, lay: dict, number: int, root: Path, hole: bool = Fals
         x, y, tw, _ = lay["text"]
         out.append(f"#at({x:.1f}, {y:.1f})[#block(width: {tw:.1f}pt)[\n{text_block(page['text'])}]]")
     if trail:
-        out.append(trail_typst(page, trail))
+        out.append(trail_typst(page))
     out.append(f"#place(bottom + right, dx: -{MX}pt, dy: -10pt, text(size: 11pt, fill: muted, {lit(str(number))}))")
     out.append("]")
     return "\n".join([x for x in out if x])
@@ -933,10 +927,10 @@ def cmd_build(argv: list[str]) -> int:
     body, report = [head, front_typst(meta, agendas[scale], columns, scale, agenda_gap)], []
     html_body, media, links = list(body), {}, {}   # the HTML deck differs only on the pages with a movie or an interactive figure
     covers = meta.get("節の表紙", "あり").strip() not in ("なし", "無し", "no", "off")
-    asked = meta.get("現在地", "なし").strip()
+    asked = meta.get("現在地", "右下").strip()
     if asked not in TRAILS:
-        problems.append(f"INDEX.md の「現在地」は {'・'.join(TRAILS)}（{asked}）")
-    trail = TRAILS.get(asked, "")
+        problems.append(f"INDEX.md の「現在地」は 右下 か なし（{asked}）")
+    trail = TRAILS.get(asked, True)
     n, opened = 2, None
     for p in pages:      # the page numbers first: an inset may lead to a later slide
         n += 2 if covers and p["section"] != opened else 1
@@ -1244,7 +1238,7 @@ def cmd_add(argv: list[str]) -> int:
         blocks.append(f"[[figures]]\nfile = {toml_str(name)}\nfrom = {toml_str(origin)}        # 元の図（実体の path）\n"
                       f"sha256 = {toml_str(sha256(path))}\n"
                       '# layout = "full"          # 図を頁いっぱいに見せる枚（文は 1 行まで）。"bleed" は題も出さない\n'
-                      '# stage = "全体像"          # 節の中の位置（設定・全体像・測る場所・指標）。deck が「現在地」を出すとき下に出る\n'
+                      '# stage = "全体像"          # 節の中の位置（設定・全体像・測る場所・指標）。ページ番号の左に小さく出る\n'
                       '# inset = "cards/x/inset.png"   # 測った場所などの小さな図。inset_at = "top-right" などで図の隅に大きく置ける\n'
                       '# ai_image = "道具の名前"   # 画像生成 AI で作った絵なら書く（スライドに印が出る）\n'
                       '# movie = "x.webp"         # HTML 版で図の場所に流す動画（mp4・webm・gif・webp）。PDF には file の静止画が出る\n'
