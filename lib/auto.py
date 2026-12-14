@@ -75,6 +75,9 @@ STALE = max(12 * POLL, 120.0)  # a heartbeat older than this (seconds) means the
 # One tmux session per hub directory, so two hubs on one node do not replace each other's loop.
 TMUX_SESSION = "hub-auto-" + re.sub(r"[^A-Za-z0-9_-]", "-", HUB.name) + "-" + hashlib.sha1(str(HUB).encode()).hexdigest()[:4]
 CREATOR = "hub-auto"  # runo new --created-by of the runs auto may submit
+# obso run has no --created-by: an obsops run is auto's own when its why starts like this (the research
+# template has the agent write "[research T…] ..."); every other obsops run is a person's.
+OBSOPS_OWN = "[research"
 ACTIVE = {"submitted", "running"}
 LAYOUT_KEYS = ("processes", "threads", "cores", "nodes", "ntasks", "cpus_per_task")
 HOST = socket.gethostname()
@@ -120,6 +123,14 @@ MEMBER_NOTE = (
     "  if auto could misread a run's output, write the analysis steps (script, README, columns\n"
     "  to watch) in its `why` or a `runo note` instead. Claims, approved branches and holds are\n"
     "  in `{hub}/AGENTS.md` (自動運用)."
+)
+
+MEMBER_NOTE_OBSOPS = (
+    "- hub auto may visit this project on a schedule, in research mode only: its agent runs\n"
+    "  analyses with `obso run ... --slurm` within `{hub}/auto/config.toml` and appends\n"
+    "  `[research]` entries to `LOG.md`. Its runs are the ones whose `why` starts with\n"
+    "  `[research`; do not start the `why` of your own runs that way. Holds are in\n"
+    "  `{hub}/AGENTS.md` (自動運用)."
 )
 
 USAGE = """usage: ./hub auto COMMAND [args]
@@ -391,28 +402,48 @@ def runo(project: Path, *args: str, timeout: float = 600, env: dict | None = Non
     )
 
 
+def tool_of(project: Path) -> str:
+    """The member's command line tool: ``runo`` (runops) or ``obso`` (obsops, analysis only)."""
+    return member_tool(project) or "runo"
+
+
+def member_cmd(project: Path, *args: str, timeout: float = 600) -> subprocess.CompletedProcess:
+    """``runo`` or ``obso`` ARGS in the project, whichever it is worked with."""
+    return subprocess.run(
+        [tool_of(project), *args], cwd=project, capture_output=True, text=True, timeout=timeout,
+        env={**os.environ, "COLUMNS": "200"},
+    )
+
+
 def list_runs(project: Path) -> list[dict]:
-    """``runo list --all --brief --json``: every run in view (not archived, not scratch)."""
+    """Every run in view (not archived, not scratch): ``runo list --all --brief --json``, ``obso list --brief --json``."""
+    tool = tool_of(project)
+    args = ["list", "--all", "--brief", "--json"] if tool == "runo" else ["list", "--brief", "--json"]
     try:
-        res = runo(project, "list", "--all", "--brief", "--json")
+        res = member_cmd(project, *args)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise AutoError(f"runo list in {project}: {exc}") from None
+        raise AutoError(f"{tool} list in {project}: {exc}") from None
     if res.returncode != 0:
-        raise AutoError(f"runo list in {project} failed: {(res.stderr or res.stdout).strip()[-300:]}")
+        raise AutoError(f"{tool} list in {project} failed: {(res.stderr or res.stdout).strip()[-300:]}")
     try:
         data = json.loads(res.stdout)
     except ValueError:
-        raise AutoError(f"runo list in {project} printed no JSON") from None
+        raise AutoError(f"{tool} list in {project} printed no JSON") from None
     return data if isinstance(data, list) else []
 
 
 def manifest(project: Path, run_dir: str) -> dict:
+    """A run's manifest.toml. An obsops manifest gets the ``origin.created_by`` it lacks (see OBSOPS_OWN)."""
     if not run_dir:
         return {}
     try:
-        return tomllib.loads((project / run_dir / "manifest.toml").read_text(encoding="utf-8"))
+        data = tomllib.loads((project / run_dir / "manifest.toml").read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
         return {}
+    if "origin" not in data and member_tool(project) == "obso":
+        why = str(data.get("run", {}).get("why", "") or "").lstrip()
+        data["origin"] = {"created_by": CREATOR if why.startswith(OBSOPS_OWN) else ""}
+    return data
 
 
 def clean_env() -> dict:
@@ -503,10 +534,11 @@ def outcome(event: dict, cache: dict, found: dict[str, Path]) -> tuple[float, bo
     """Core-hours one submission counts for now, and whether its job still waits or runs.
 
     A finished job counts what it used; a waiting or running one, or one whose run is gone,
-    counts cores × walltime.
+    counts cores × walltime. An analysis job counts cores × walltime, except the job of an obsops
+    run (the shim records its ``run_dir``), whose manifest says when it started and ended.
     """
     cost = float(event.get("reserved_core_h", 0) or 0)
-    if event.get("kind") == "analysis" or not event.get("run_dir"):
+    if not event.get("run_dir"):
         return cost, False
     key = (event.get("project", ""), event["run_dir"])
     if key not in cache:
@@ -1416,11 +1448,15 @@ def research_usage(config: dict, rs: dict, events: list[dict] | None = None, tic
            "active_cores": 0, "kinds": Counter(), "kind_core_h": defaultdict(float)}
     cache: dict = {}
     found = members()
+    # An obsops project has no simulation runs: its analysis jobs are what the research spends.
+    analysis = rs["name"] in found and member_tool(found[rs["name"]]) == "obso"
     for event in events:
-        if event.get("event") != "submit" or event.get("project") != rs["name"] or event.get("kind") == "analysis":
+        if event.get("event") != "submit" or event.get("project") != rs["name"]:
+            continue
+        if event.get("kind") == "analysis" and not analysis:
             continue
         cost, running = outcome(event, cache, found)
-        own = event.get("kind") in AUTONOMOUS_KINDS
+        own = event.get("kind") in AUTONOMOUS_KINDS or event.get("kind") == "analysis"
         if running:
             out["active_cores"] += int(event.get("cores", 0) or 0)
         if tick and own and event.get("tick") == tick:
@@ -1702,6 +1738,8 @@ def review_open(path: Path | None) -> list[str]:
 
 def early_runs(rs: dict, project: Path, runs: list[dict], state: dict, at: datetime) -> list[dict]:
     """Auto's running runs that started early_check_min ago and have not moved yet (checked once per job)."""
+    if member_tool(project) == "obso":
+        return []  # an analysis job records no progress to watch
     seen = state.get("early", {}) if isinstance(state.get("early"), dict) else {}
     found = []
     for run in runs:
@@ -2361,6 +2399,46 @@ def analysis_problems(config: dict, request: dict) -> list[str]:
     return problems
 
 
+def obsops_run_dir(name: str, script: str) -> str:
+    """The run directory (relative to the project) of an obsops run's job script ``<run>/log/job.sh``; "" otherwise."""
+    path = members().get(name) if name and script else None
+    if path is None or member_tool(path) != "obso":
+        return ""
+    job = Path(script) if Path(script).is_absolute() else Path.cwd() / script
+    run = job.resolve().parent.parent
+    if job.parent.name != "log" or not (run / "manifest.toml").is_file():
+        return ""
+    try:
+        return str(run.relative_to(path.resolve()))
+    except ValueError:
+        return ""
+
+
+def research_analysis_problems(config: dict, name: str, core_h: float) -> list[str]:
+    """An obsops research project's analysis job against its research budget, term and hold.
+
+    Its analysis jobs are all the research submits (research_usage counts them), so the autonomous
+    week and term limits and a submits-only hold apply to them as the gate applies them to runs.
+    """
+    path = members().get(name) if name else None
+    if path is None or member_tool(path) != "obso":
+        return []
+    rs, bad = research_or_note(config, name)
+    if rs is None:
+        return [bad] if bad else []
+    problems = []
+    if held(name, submits=True):
+        problems.append(held(name, submits=True))
+    phase = research_phase(rs, research_state(name))
+    if phase in ("ending", "ended"):
+        problems.append("the research term is over (or its end was declared): no more jobs")
+    left = autonomous_left(rs, research_usage(config, rs))
+    if core_h > left:
+        problems.append(f"{core_h:.1f} core-h is over what the research has left ({max(left, 0):.1f} core-h: "
+                        f"autonomy {rs['autonomy']:g} of week {rs['week_core_h']:g} and term {rs['term_core_h']:g})")
+    return problems
+
+
 def find_real(tool: str) -> str:
     shims = (AUTO / "bin").resolve()
     for entry in os.environ.get("PATH", "").split(os.pathsep):
@@ -2396,21 +2474,26 @@ def shim(tool: str, args: list[str]) -> int:
     if not os.environ.get("HUB_AUTO_TICK") or INFO_FLAGS & set(args):
         os.execve(real, [real, *args], env)
     request = job_request(tool, args)
-    problems = analysis_problems(load_config(), request)
+    config = load_config()
+    hours = 1.0 if request["hours"] is None else request["hours"]
+    problems = analysis_problems(config, request)
+    problems += research_analysis_problems(config, os.environ.get("HUB_AUTO_PROJECT", ""), request["cores"] * hours)
     if problems:
-        limits = load_config()["analysis"]
+        limits = config["analysis"]
         print(f"hub auto refused this {tool}:\n  - " + "\n  - ".join(problems) +
               f"\n  Inside a tick, agents may submit analysis jobs only ({', '.join(limits['partitions'])}, "
               f"<= {limits['max_cores']} cores, <= {limits['max_hours']:g} h). Simulation runs go through "
               "`hub auto submit`; anything else, `hub auto propose`.", file=sys.stderr)
         return 1
-    hours = 1.0 if request["hours"] is None else request["hours"]
     event = {
         "tick": os.environ.get("HUB_AUTO_TICK", ""), "project": os.environ.get("HUB_AUTO_PROJECT", ""),
         "kind": "analysis", "tool": tool, "partition": request["partition"], "cores": request["cores"],
         "walltime_h": hours, "reserved_core_h": round(request["cores"] * hours, 1),
         "script": request["script"] or request["wrap"][:200], "cwd": os.getcwd(),
     }
+    run_dir = obsops_run_dir(event["project"], request["script"])
+    if run_dir:
+        event["run_dir"] = run_dir  # what the job used is read from this run's manifest (outcome)
     if tool == "tssrun":
         ledger_add(event="submit", **event)
         os.execve(real, [real, *args], env)
@@ -2439,8 +2522,9 @@ def worklist(config: dict, name: str, project: Path, runs: list[dict], events: l
     """What a tick hands to the agent of one project.
 
     In a research-mode project (RESEARCH, its settings) the agent writes the runs up, its own and
-    people's, so they go to it as soon as they finish (a person keeps one with a claim); the work
-    also lists why the agent wakes and what people added.
+    people's, so they go to it as soon as they finish (a person keeps one with a claim); runs that finished
+    before the term started do not (a project that enters research mode with a history of runs does not
+    hand its old, unrecorded runs to the agent). The work also lists why the agent wakes and what people added.
     """
     settings = project_settings(config, name) or {"analyze": False}
     limits = config["auto"]
@@ -2463,6 +2547,8 @@ def worklist(config: dict, name: str, project: Path, runs: list[dict], events: l
         data = manifest(project, run.get("run_dir", ""))
         last = (data.get("job", {}).get("attempts") or [{}])[-1]
         ended = parse_time(last.get("finished_at", ""))
+        if research is not None and ended is not None and ended < research["start_at"]:
+            continue  # before the term: what came of it is in the charter's starting point, not the agent's to write up
         why = ""
         if ended is not None and now() - ended < quiet:
             why = ("quiet", f"finished {ago(ended)} ago (quiet_hours {limits['quiet_hours']})")
@@ -2660,8 +2746,34 @@ def build_prompt(config: dict, work: dict, tick: str) -> str:
     if work.get("research") is not None:
         rs = research_settings(config, work["project"])
         mapping.update(research_mapping(config, rs, work, tick))
-        return Template((TEMPLATES / "auto_research.md").read_text(encoding="utf-8")).safe_substitute(mapping)
+        tool = tool_of(Path(work["dir"]))
+        mapping.update({k: v.replace("$tick", tick) for k, v in TOOL_WORDS[tool].items()})
+        text = tool_blocks((TEMPLATES / "auto_research.md").read_text(encoding="utf-8"), tool)
+        return Template(text).safe_substitute(mapping)
     return Template((TEMPLATES / "auto_tick.md").read_text(encoding="utf-8")).safe_substitute(mapping)
+
+
+TOOL_BLOCK = re.compile(r"(?ms)^<!-- tool:(\w+) -->\n(.*?)^<!-- /tool -->\n")
+
+# The research template's words that differ between a runops project and an obsops one (analysis jobs only).
+TOOL_WORDS = {
+    "runo": {
+        "tool_name": "runops", "context_cmd": "runo context",
+        "run_writes": "`runo new` で作る run、自分の run と仕事の一覧の run への `runo note RUN \"...\" --by hub-auto`",
+        "stop_own": "`cancel-own` で止めるか、",
+    },
+    "obso": {
+        "tool_name": "obsops", "context_cmd": "obso context",
+        "run_writes": "`obso run`・`obso rerun` で作る run（`--why` は `[research $tick]` で始める。hub auto はこの頭で自分の run と"
+                      "人の run を見分ける）、自分の run と仕事の一覧の run への `obso note RUN \"...\" --by hub-auto`",
+        "stop_own": "",
+    },
+}
+
+
+def tool_blocks(text: str, tool: str) -> str:
+    """Keep the ``<!-- tool:TOOL -->`` … ``<!-- /tool -->`` blocks of TOOL (without the markers), drop the others."""
+    return TOOL_BLOCK.sub(lambda m: m.group(2) if m.group(1) == tool else "", text)
 
 
 TRIGGER_WORDS = {
@@ -2771,9 +2883,10 @@ def review_runs_table(project: Path, runs: list[dict], base: str, limit: int = 6
             continue
         who = "auto" if own else "基準" if run.get("id") == base else "人"
         res = run.get("resources") or {}
+        size = (f"{res.get('processes', '?')}×{res.get('cores', '?')}、{res.get('walltime') or run.get('walltime', '')}"
+                if "topic" not in run else f"解析 {run.get('scope', '')}")  # an obsops run: an analysis job
         why = " ".join(str(data.get("run", {}).get("why", "") or "").split()).replace("|", "/")
-        rows.append(f"| {run.get('id')} | {who} | {run.get('status', '')} | {run.get('run_dir', '')} | "
-                    f"{res.get('processes', '?')}×{res.get('cores', '?')}、{res.get('walltime') or run.get('walltime', '')} | "
+        rows.append(f"| {run.get('id')} | {who} | {run.get('status', '')} | {run.get('run_dir', '')} | {size} | "
                     f"{run.get('parent_run') or '-'} | {why[:200]}{'…' if len(why) > 200 else ''} |")
         if len(rows) - 2 >= limit:
             break
@@ -3459,25 +3572,29 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
             on_hold.append(name)  # in the tick's summary line; not a note that makes a report every tick
             continue
         beat(state="sync", project=name, tick=tick)
+        tool = tool_of(path)
+        research, bad = research_or_note(config, name)
+        if bad:
+            notes.append(f"{name}: {bad}; skipped until the table is fixed")
+            continue
+        if tool == "obso" and research is None:
+            notes.append(f"{name}: an obsops project; hub auto works on it in research mode only; skipped")
+            continue
         if sync:
             try:
-                res = runo(path, "sync", timeout=900)
+                res = member_cmd(path, "sync", timeout=900)
                 if res.returncode != 0:
                     sync_failed += 1
-                    notes.append(f"{name}: runo sync failed (exit {res.returncode}): {res.stderr.strip()[-200:]}")
+                    notes.append(f"{name}: {tool} sync failed (exit {res.returncode}): {res.stderr.strip()[-200:]}")
                 else:
                     synced += 1
             except (OSError, subprocess.TimeoutExpired) as exc:
                 sync_failed += 1
-                notes.append(f"{name}: runo sync: {exc}")
+                notes.append(f"{name}: {tool} sync: {exc}")
         try:
             runs = list_runs(path)
         except AutoError as exc:
             notes.append(f"{name}: {exc}")
-            continue
-        research, bad = research_or_note(config, name)
-        if bad:
-            notes.append(f"{name}: {bad}; skipped until the table is fixed")
             continue
         if not dry_run:
             notes += reconcile(name, runs, events)
@@ -4309,11 +4426,11 @@ def cmd_tick(args) -> int:
     return 0
 
 
-def add_member_note(path: Path) -> bool:
+def add_member_note(path: Path, tool: str = "runo") -> bool:
     """Put the hub auto note into the member's ``## runops hub`` section, or bring an older one up to date."""
     agents = path / "AGENTS.md"
     text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
-    note = MEMBER_NOTE.format(hub=HUB)
+    note = (MEMBER_NOTE_OBSOPS if tool == "obso" else MEMBER_NOTE).format(hub=HUB)
     lines = text.splitlines()
     # Look for the note itself: the hub section mentions hub auto in other rules too.
     first = next((i for i, line in enumerate(lines) if line.startswith(MEMBER_NOTE_MARK)), None)
@@ -4341,10 +4458,19 @@ def add_member_note(path: Path) -> bool:
 
 def cmd_enable(args) -> int:
     path = member(args.name)
-    if member_tool(path) != "runo":
-        raise AutoError(f"{args.name} is not a runops project; hub auto analyses and submits simulation runs only")
+    tool = member_tool(path)
+    if tool not in ("runo", "obso"):
+        raise AutoError(f"{args.name} is neither a runops nor an obsops project")
     table = {"analyze": not args.no_analyze, "continue": not args.no_continue, "derive": not args.no_derive}
     mode = (load_config()["projects"].get(args.name) or {}).get("mode")
+    if tool == "obso":
+        # An obsops project has analysis jobs only: no runs to continue or derive, and no safety net
+        # (the tick prompt is written for runops). Its research agent runs `obso run ... --slurm`.
+        if mode != "research":
+            raise AutoError(f"{args.name} is an obsops project: hub auto works on it in research mode only. Write "
+                            f"[projects.{args.name}] mode = \"research\" and a [research.{args.name}] table in "
+                            f"{AUTO / 'config.toml'} first (./hub auto research init {args.name} makes the charter)")
+        table = {"analyze": True, "continue": False, "derive": False}
     if mode:
         table = {"mode": mode, **table}  # enable again keeps a research project in research mode
     table["branch"] = not args.no_branch and (table["continue"] or table["derive"])
@@ -4353,7 +4479,7 @@ def cmd_enable(args) -> int:
     set_project_table(args.name, table)
     print(f"enabled {args.name}: " + ", ".join(f"{k}={'on' if v else 'off'}" if isinstance(v, bool) else f"{k}={v}"
                                                for k, v in table.items()))
-    if add_member_note(path):
+    if add_member_note(path, tool):
         print(f"added the hub auto note to {path / 'AGENTS.md'} (## runops hub)")
     if mode == "research" and add_research_note(path, args.name):
         print(f"brought the research-mode note of {path / 'AGENTS.md'} up to date")
@@ -4606,11 +4732,14 @@ def claimed_in_worklists(since: datetime) -> dict[tuple[str, str], str]:
 
 def who_wrote_up(config: dict, since: datetime, cut: datetime, handed: set[tuple[str, str]],
                  claimed: set[tuple[str, str]]) -> list[dict]:
-    """For each runops member: the runs that finished between SINCE and CUT, by who wrote them up."""
+    """For each runops member and each obsops member in research mode: the runs that finished between SINCE
+    and CUT, by who wrote them up."""
     rows = []
     for name, path in sorted(members().items()):
-        if name in shelved_projects(HUB) or member_tool(path) != "runo":  # auto works on runops projects only
+        if name in shelved_projects(HUB) or not member_tool(path):
             continue
+        if member_tool(path) == "obso" and research_or_note(config, name)[0] is None:
+            continue  # auto works on an obsops project in research mode only
         try:
             runs = list_runs(path)
         except AutoError as exc:
@@ -4745,8 +4874,15 @@ def cmd_usage(args) -> int:
 
 # ---------------------------------------------------------------- commands for the agent
 
+def no_runs_for_obsops(name: str, path: Path, what: str) -> None:
+    if member_tool(path) == "obso":
+        raise AutoError(f"{name} is an obsops project: {what}. Its analyses run with `obso run ... --slurm` "
+                        "within the analysis-job limits, which also count against the research budget")
+
+
 def cmd_submit(args) -> int:
     name, path = here(args.project)
+    no_runs_for_obsops(name, path, "there are no simulation runs to submit")
     tick = os.environ.get("HUB_AUTO_TICK", "")
     if not tick and not args.check:
         raise AutoError("hub auto submit is the door for the tick's agent; people submit with runo submit "
@@ -4779,6 +4915,7 @@ def cmd_propose(args) -> int:
     name, path = here(args.project)
     cost = args.core_h
     if args.run:
+        no_runs_for_obsops(name, path, "a proposal carries no runs; give --core-h with an estimate")
         by_id = {r["id"]: r for r in list_runs(path)}
         total = 0.0
         for rid in args.run:
@@ -4904,11 +5041,28 @@ RESEARCH_NOTE = (
 )
 
 
+RESEARCH_NOTE_OBSOPS = (
+    "- This project runs in hub auto's research mode: auto's agent leads the work within\n"
+    "  `research/CHARTER.md` and `[research.{name}]` in `{hub}/auto/config.toml`. Its analysis\n"
+    "  jobs (`obso run ... --slurm`, the hub's analysis-job limits, counted against that table's\n"
+    "  budget) are approved in advance by the charter and that table; its runs are the ones whose\n"
+    "  `why` starts with `[research`. People add analyses here as in any project (`obso run`, the\n"
+    "  hub's usual rules; they do not count against the research budget): say in `why` what the\n"
+    "  run answers (not starting with `[research`), and record results in `LOG.md` under a dated\n"
+    "  heading without `[research]`. The agent reads people's new runs and LOG entries at its\n"
+    "  next tick and folds them into its plan, `research/RESULTS.md` and the board. It writes up\n"
+    "  people's finished runs as it does its own but never reruns them. `research/PLAN.md` and\n"
+    "  `RESULTS.md` are the agent's: ask through `research/INBOX.md` (`./hub auto tell {name}\n"
+    "  \"...\"` in the hub), and hold (`./hub auto hold {name} --why ...`) only to stop the agent.\n"
+    "  Nobody but the person edits the charter."
+)
+
+
 def add_research_note(path: Path, name: str) -> bool:
     """Put the research-mode note into the member's ``## runops hub`` section, or bring an older one up to date."""
     agents = path / "AGENTS.md"
     text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
-    note = RESEARCH_NOTE.format(hub=HUB, name=name)
+    note = (RESEARCH_NOTE_OBSOPS if member_tool(path) == "obso" else RESEARCH_NOTE).format(hub=HUB, name=name)
     lines = text.splitlines()
     first = next((i for i, line in enumerate(lines) if line.startswith(RESEARCH_NOTE_MARK)), None)
     if first is not None:
@@ -5210,6 +5364,7 @@ def cmd_tell(args) -> int:
 
 def cmd_cancel_own(args) -> int:
     name, path = here(args.project)
+    no_runs_for_obsops(name, path, "obso has no cancel, and an analysis job ends within the analysis-job limits")
     config = load_config()
     rs = research_settings(config, name)
     if rs is None:

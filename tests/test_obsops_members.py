@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -122,22 +125,135 @@ class ObsopsMemberTest(unittest.TestCase):
             chosen, notes = relink.choose(relink.members())
         self.assertEqual((chosen, notes, out.getvalue()), ({}, [], ""))
 
-    def test_hub_auto_cannot_be_enabled_for_obsops(self) -> None:
-        member(self.hub, "obs", "obsops.toml")
-        auto = load("auto", self.hub)
-        args = SimpleNamespace(name="obs", no_analyze=False, no_continue=False, no_derive=False, no_branch=False,
+    def enable_args(self, name: str = "obs") -> SimpleNamespace:
+        return SimpleNamespace(name=name, no_analyze=False, no_continue=False, no_derive=False, no_branch=False,
                                total=None)
-        with self.assertRaises(auto.AutoError):
-            auto.cmd_enable(args)
-        self.assertFalse((self.hub / "auto" / "config.toml").exists()
-                         and "obs" in (self.hub / "auto" / "config.toml").read_text(encoding="utf-8"))
 
-    def test_hub_auto_usage_counts_runops_members_only(self) -> None:
+    def research_obs(self, auto, **changes) -> None:
+        """obs in research mode: the project table and a [research.obs] table in auto/config.toml."""
+        auto.set_project_table("obs", {"mode": "research", "analyze": True, "continue": False, "derive": False})
+        today = auto.now().date()
+        table = {"start": (today - timedelta(days=2)).isoformat(), "end": (today + timedelta(days=20)).isoformat(),
+                 "partitions": ["gr10451a"], "autonomy": 1.0, "week_core_h": 10, "term_core_h": 40,
+                 "per_run_core_h": 5, "review_hours": 0, "directions_hours": 0, **changes}
+        body = "".join(f"{k} = {json.dumps(v)}\n" for k, v in table.items())
+        config = auto.AUTO / "config.toml"
+        config.write_text(config.read_text(encoding="utf-8").rstrip("\n") + "\n\n[research.obs]\n" + body,
+                          encoding="utf-8")
+
+    def obs_run(self, project: Path, rid: str, why: str, attempt: dict | None = None) -> str:
+        run_dir = project / "results" / "t" / rid
+        (run_dir / "log").mkdir(parents=True)
+        text = f'[run]\nid = "{rid}"\ntopic = "t"\nwhy = {json.dumps(why)}\nstatus = "completed"\n'
+        if attempt:
+            text += "[job]\nbackend = \"slurm\"\n[[job.attempts]]\n" + "".join(
+                f"{k} = {json.dumps(v)}\n" for k, v in attempt.items())
+        (run_dir / "manifest.toml").write_text(text, encoding="utf-8")
+        return f"results/t/{rid}"
+
+    def test_hub_auto_enables_an_obsops_project_in_research_mode_only(self) -> None:
+        project = member(self.hub, "obs", "obsops.toml")
+        auto = load("auto", self.hub)
+        with self.assertRaisesRegex(auto.AutoError, "research mode only"):
+            auto.cmd_enable(self.enable_args())
+        self.assertNotIn("obs", auto.load_config()["projects"])
+        self.research_obs(auto)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(auto.cmd_enable(self.enable_args()), 0)
+        table = auto.load_config()["projects"]["obs"]
+        self.assertEqual((table["mode"], table["continue"], table["derive"], table["branch"]),
+                         ("research", False, False, False))
+        agents = (project / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("obso run ... --slurm", agents)          # the notes speak of obso, not runo
+        self.assertNotIn("--created-by hub-auto", agents)
+        self.assertIn("This project runs in hub auto's research mode", agents)
+
+    def test_hub_auto_lists_obsops_runs_with_obso_and_owns_the_research_ones(self) -> None:
+        project = member(self.hub, "obs", "obsops.toml")
+        auto = load("auto", self.hub)
+        with patch.dict(os.environ, PATH=self.path):
+            runs = auto.list_runs(project)
+        self.assertEqual(runs[0]["argv"], "list --brief --json")  # obso list has no --all
+        mine = self.obs_run(project, "R20261203-0001", "[research T20261203-010101] Q1。予想: 正。判定: …")
+        theirs = self.obs_run(project, "R20261203-0002", "人が確かめたいこと")
+        self.assertEqual(auto.manifest(project, mine)["origin"]["created_by"], auto.CREATOR)
+        self.assertEqual(auto.manifest(project, theirs)["origin"]["created_by"], "")
+        self.assertEqual(auto.early_runs({}, project, [{"id": "R20261203-0001", "status": "running",
+                                                        "run_dir": mine}], {}, auto.now()), [])
+
+    def test_runs_that_finished_before_the_term_are_not_handed_to_the_research_agent(self) -> None:
+        project = member(self.hub, "obs", "obsops.toml")
+        auto = load("auto", self.hub)
+        self.research_obs(auto)
+        config = auto.load_config()
+        rs = auto.research_settings(config, "obs")
+        old = (rs["start_at"] - timedelta(days=1)).isoformat(timespec="seconds")
+        new = (auto.now() - timedelta(hours=1)).isoformat(timespec="seconds")
+        (project / "LOG.md").write_text("# Log\n\n## 2026-01-01 始め\n", encoding="utf-8")
+        runs = [{"id": rid, "status": "completed", "run_dir": self.obs_run(project, rid, "人", {"finished_at": at})}
+                for rid, at in (("R20261201-0001", old), ("R20261203-0009", new))]
+        work = auto.worklist(config, "obs", project, runs, [], "T", research=rs)
+        self.assertEqual([r["id"] for r in work["runs"]], ["R20261203-0009"])
+
+    def test_the_research_prompt_keeps_the_blocks_of_the_project_tool(self) -> None:
+        auto = load("auto", self.hub)
+        text = (auto.TEMPLATES / "auto_research.md").read_text(encoding="utf-8")
+        for tool, has, lacks in (("runo", "runo new", "obso run analysis/"), ("obso", "obso run analysis/", "runo new")):
+            body = auto.tool_blocks(text, tool)
+            self.assertIn(has, body)
+            self.assertNotIn(lacks, body)
+            self.assertNotIn("<!-- tool:", body)
+            self.assertNotIn("<!-- /tool -->", body)
+            words = set(re.findall(r"\$(\w+)", body))
+            self.assertTrue({w for w in auto.TOOL_WORDS[tool]} <= words | {"tick"})
+        self.assertEqual(set(auto.TOOL_WORDS["runo"]), set(auto.TOOL_WORDS["obso"]))
+        self.assertEqual(auto.tool_blocks("a\n<!-- tool:runo -->\nb\n<!-- /tool -->\n<!-- tool:obso -->\nc\n"
+                                          "<!-- /tool -->\nd\n", "obso"), "a\nc\nd\n")
+
+    def test_an_obsops_research_spends_its_analysis_jobs_and_the_shim_stops_at_the_budget(self) -> None:
+        project = member(self.hub, "obs", "obsops.toml")
+        auto = load("auto", self.hub)
+        self.research_obs(auto)
+        config = auto.load_config()
+        rs = auto.research_settings(config, "obs")
+        start = (auto.now() - timedelta(hours=2)).isoformat(timespec="seconds")
+        end = (auto.now() - timedelta(hours=1, minutes=30)).isoformat(timespec="seconds")
+        run_dir = self.obs_run(project, "R20261203-0003", "[research T] Q1",
+                               {"job_id": "11", "started_at": start, "finished_at": end})
+        # the job script of an obsops run tells the shim which run it is
+        with patch.object(auto.Path, "cwd", return_value=project):
+            self.assertEqual(auto.obsops_run_dir("obs", f"{run_dir}/log/job.sh"), run_dir)
+        self.assertEqual(auto.obsops_run_dir("obs", "elsewhere/job.sh"), "")
+        auto.ledger_add(event="submit", project="obs", kind="analysis", cores=4, reserved_core_h=2.7,
+                        job_id="11", run_dir=run_dir)                       # ran half an hour: 2 core-h
+        auto.ledger_add(event="submit", project="obs", kind="analysis", cores=4, reserved_core_h=2.7)
+        spent = auto.research_usage(config, rs)
+        self.assertAlmostEqual(spent["week_auto"], 4.7, places=1)
+        self.assertEqual(auto.research_analysis_problems(config, "obs", 2.7), [])
+        refused = auto.research_analysis_problems(config, "obs", 5.4)
+        self.assertTrue(refused and "left" in refused[0], refused)
+        auto.write_json(auto.AUTO / "holds.json", {"obs": {"scope": "submits", "why": "見直し"}})
+        self.assertTrue(any("submissions on hold" in p for p in auto.research_analysis_problems(config, "obs", 0.1)))
+        self.assertEqual(auto.research_analysis_problems(config, "elsewhere", 100), [])
+
+    def test_hub_auto_usage_counts_obsops_members_in_research_mode_only(self) -> None:
         member(self.hub, "obs", "obsops.toml")
         auto = load("auto", self.hub)
-        with patch.object(auto, "list_runs", side_effect=AssertionError("runo list in an obsops project")):
-            rows = auto.who_wrote_up({}, auto.now(), auto.now(), set(), set())
+        with patch.object(auto, "list_runs", side_effect=AssertionError("listed an obsops project outside research")):
+            rows = auto.who_wrote_up({"projects": {}}, auto.now(), auto.now(), set(), set())
         self.assertEqual(rows, [])
+        self.research_obs(auto)
+        with patch.object(auto, "list_runs", return_value=[]) as listed:
+            rows = auto.who_wrote_up(auto.load_config(), auto.now(), auto.now(), set(), set())
+        listed.assert_called_once()
+        self.assertEqual([r["project"] for r in rows], ["obs"])
+
+    def test_simulation_commands_refuse_an_obsops_project(self) -> None:
+        member(self.hub, "obs", "obsops.toml")
+        auto = load("auto", self.hub)
+        with self.assertRaisesRegex(auto.AutoError, "obsops project"):
+            auto.no_runs_for_obsops("obs", self.hub / "projects/obs", "there are no simulation runs to submit")
+        auto.no_runs_for_obsops("sim", self.hub.parent, "nothing")  # not an obsops project: no error
 
     def test_shelf_finds_and_lists_active_runs_with_obso(self) -> None:
         member(self.hub, "obs", "obsops.toml")

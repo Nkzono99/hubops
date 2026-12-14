@@ -188,7 +188,8 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 完了した run のうち誰も記録していないものの解析と、明らかに必要な追加計算（継続・小さい派生）、人が承認した分岐の投入を、
 決まった間隔で agent に任せます。対話の session が先に記録した run には手を出さない、取りこぼしを拾う役です。
-対象は runops project だけで、obsops project は `./hub auto enable` できません。
+安全網の対象は runops project だけです。obsops project（解析だけ）は研究モードでだけ有効にでき、研究モードの表が無いと
+`./hub auto enable` は断ります（下の「研究モード」の obsops project）。
 
 1 回分（tick）の流れ:
 
@@ -269,6 +270,12 @@ at = "06:00"
   前の prompt に出していないもの。最終報告の後は起こさない）、結び付けた論文の BRIEF の変更。
   期間の終わり方は下の「期間の段と終わり方」。1 日の agent の時間が `agent_minutes_per_day` に達したら、翌日まで起こしません。
   状態は `auto/research/NAME.json` にあります。指示は `templates/auto_research.md` です。
+- **obsops project**（`obsops.toml`、観測データの解析）: 研究モードでだけ扱います。tick は `obso sync` と
+  `obso list --brief --json` で run を見て、agent は `obso run ... --slurm` で解析 job を投入します（`[analysis]` の上限。
+  `hub auto submit`・`propose --run`・`cancel-own` は断る）。`obso run` に作成者の記録が無いので、`why` が `[research` で始まる run を
+  auto の run、ほかを人の run とみなします。解析 job は研究の週・期間の枠に数え（終わった job は run の manifest の開始と終了から、
+  ほかは cores × walltime）、自律の枠・期間の終わり・投入の hold に当たると shim が拒否します。指示は `templates/auto_research.md` の
+  `<!-- tool:obso -->` の区間が runops の区間の代わりに入ります。早期点検はしません（進捗の記録が無い）。
 - **tick の間に起こす（`wake_min`）**: `[research.NAME]` に `wake_min = 5` と書くと、ループは tick を待つ間、その分数ごとに `squeue` を見て、
   auto が投入したその project の job が queue から抜けていたら、その project だけの tick をすぐに回します（`loop.log` に `wake: NAME: RUN (job N) left the queue`、
   台帳に `wake`）。全体の tick の予定は動かしません。同じ job で起こすのは 3 回までで、`squeue` が答えないときは起こさず、次の全体の tick に任せます。
