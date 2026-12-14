@@ -86,7 +86,8 @@ class InstructionsTest(unittest.TestCase):
     def test_the_templates_stay_within_their_budget(self) -> None:
         # What every hub session and every member session carries; raise a limit only with a reason
         # (docs/development.md, 指示に何を書くか).
-        for name, limit in (("AGENTS.md", 12000), ("member_section.md", 1500), ("member_section_obsops.md", 2000)):
+        # AGENTS.md 12000 -> 12400: the rule on working while a job or CI runs (changes the default of only polling).
+        for name, limit in (("AGENTS.md", 12400), ("member_section.md", 1500), ("member_section_obsops.md", 2000)):
             self.assertLessEqual(len((REPO / "templates" / name).read_bytes()), limit, name)
 
 
