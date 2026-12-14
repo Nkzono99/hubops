@@ -37,6 +37,19 @@ hub auto の研究モードでは、指定した project で、auto の agent �
    ほかの key は agent が決めます。
 5. **有効にする。** `./hub auto enable NAME` の後、ループが動いていなければ `./hub auto start`。
 
+## obsops project（解析だけの研究）
+
+観測データの解析（obsops、`obso`）の project も研究モードにできます（研究モードでだけ。安全網の auto は runops 向けです）。
+シミュレーションの run は無く、agent は `obso run ... --slurm` で解析 job を投入し、hub auto はそれを研究の枠に数えます。
+
+- **枠**: `[analysis]` の 1 本の上限（partition、コア、時間）に加え、研究の週・期間の枠と `autonomy` が解析 job に効きます。
+  終わった job は run の manifest の開始と終了から、走っている job は cores × walltime で数えます。`per_run_core_h` と
+  `partitions` は必須の key なので、解析の上限に合わせて書きます。`smoke_core_h` と `[research.NAME.fixed]` は使いません。
+- **auto の run と人の run**: `obso run` には作成者の記録が無いので、`why` が `[research` で始まる run を auto の run とみなします。
+  人が足す run の `why` はそう始めないでください。
+- **charter**: 必須の節に、新しいデータ製品を作る処理（全期間の fit など）とデータの取得を agent が決めないこと、
+  投稿の論文に関わる解析の扱いを書きます。人に回す計算は `hub auto propose --core-h` で提案に積まれます。
+
 ## 論文と結び付ける
 
 研究には、試行錯誤と、結果を論文にまとめる過程があります。研究の agent が書く LOG・PLAN・週報は試行の記録で、

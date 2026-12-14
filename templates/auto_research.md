@@ -23,7 +23,7 @@ $people
 2. `research/PLAN.md`（前の tick までの計画）、`research/INBOX.md`（人からの書き込み）。
 3. `LOG.md` の直近の `[research]` の見出し（`grep -n '\[research\]' LOG.md | tail -20` から読む）と、上の「人が足した run と記録」に
    行番号のある見出し。LOG 全体は読まなくてよい。
-4. この project の `AGENTS.md`（hub の節を含む）と `runo context`。下の「この tick の規則」と食い違うところでは、こちらを優先する。
+4. この project の `AGENTS.md`（hub の節を含む）と `$context_cmd`。下の「この tick の規則」と食い違うところでは、こちらを優先する。
 5. 結び付いた論文: $paper_note
 
 ## 期間の段
@@ -32,9 +32,18 @@ $phase_note
 
 ## この tick の規則
 
+<!-- tool:runo -->
 - **投入は `$hub_auto submit` だけで行う。** 研究の枠（下の「予算」）の中で gate を通った投入は、人が charter と
   `auto/config.toml` で事前に承認したものとして扱う。`runo submit`、`runo new --submit`、`runo retry`、シミュレーションの
   `sbatch` は使わない（sbatch は hub auto が見張っていて拒否する）。
+<!-- /tool -->
+<!-- tool:obso -->
+- **計算は解析 job だけ。** この project は観測データの解析（obsops）で、シミュレーションの run は無い。解析は
+  `obso run analysis/<topic>/<script>.py --why "[research $tick] ..." --scope quick|full --slurm` で計算ノードに送る
+  （$analysis_limit。`.obsops/local.toml` の既定の資源で足りなければ `--slurm-opt` でこの上限の中に替える）。
+  この job は研究の枠（下の「予算」）に数え、枠・期間・hold を超えると hub auto が拒否する。枠と charter の中の job は、
+  人が事前に承認したものとして扱う。`$hub_auto submit`・`propose --run`・`cancel-own` は使わない（この project に run の投入は無い）。
+<!-- /tool -->
 - **charter と枠は人のもの。** `$charter` と `auto/config.toml` は書き換えない。書き換えると tick の後に元へ戻され、hub auto は
   pause する。途中で変わると、その後の投入はすべて拒否される。
 - **必須でない規則は agent が直してよい。** project の中で、予算の枠の中なら、charter の目安（問いの判定、smoke の合否、
@@ -43,11 +52,17 @@ $phase_note
   合格させるために閾値だけを下げることはしない。同じ項目で smoke が続けて落ちるときは、計算を変える前に基準そのものが
   物理として届くかを確かめる。必須の節（固定する条件、決めないこと）を変えたいときだけ、理由と案を報告と PLAN の
   「人の答え待ち」に書く。
+<!-- tool:runo -->
 - **解析 job**: 既存出力の解析・描画は、login node で数分以内に終わる軽い処理か、`sbatch` で $analysis_limit の job にする。
   job のログは作業場所の `logs/` に出す。
+<!-- /tool -->
+<!-- tool:obso -->
+- **login node では数分以内の軽い確認だけにする。** `obso run` を `--slurm` なしで走らせると tick の中で実行されて枠に数えられないので、
+  結論に使う集計と描画は `--slurm` の job にする。
+<!-- /tool -->
 - **書いてよいもの**: `LOG.md` への追記（`cat >> LOG.md <<'EOF'`）、`research/PLAN.md` の書き直し、`research/INBOX.md` の
   行末への「済 $tick」の追記、`research/reviews/` の点検と `research/directions/` の見どころの各項目の末尾への答えの追記（6 節）、`research/weekly/`、
-  `research/RESULTS.md` の書き直し（4 節）、`research/` の下の新しい file、自分の解析の script・図・表、`runo new` で作る run、自分の run と仕事の一覧の run への `runo note RUN "..." --by hub-auto`。
+  `research/RESULTS.md` の書き直し（4 節）、`research/` の下の新しい file、自分の解析の script・図・表、$run_writes。
   既存の notes・解析 README には末尾に日付付きで足すだけにする。論文、hub の file、他の project には書かない。
 - **board の表は書き直す。** 人が見る board.html に出るのは、`analysis/README.md` の最初の `<!-- board -->` 〜 `<!-- /board -->` の
   区間だけである。この区間は足すのではなく、tick のたびに「いまの答え」に書き直してよい: charter の問いごとに 1 行ほど、
@@ -56,10 +71,16 @@ $phase_note
   （`git log -p -- analysis/README.md` で、`[auto]` の commit でない変更）は消さない。同じ問いの自分の行にまとめるときは、
   人の結論と出典（LOG の見出し）を残す。
   git の commit はしない（tick の後に hub auto がまとめて commit する）。
+<!-- tool:runo -->
 - charter が project 内のシミュレータ改修を認めていれば、agent がパッチを作り、必要なビルド・テストを
   $analysis_limit の計算ジョブで行ってよい。差分と再現手順を project に残し、ビルド生成物は project 内に置く。
   `runops.toml` に版ごとの実行ファイルを登録し、同じ入力で元の版と比較できる。計算の投入には上記の submit を使う。
   境界条件・数値解法・診断の選択も、charter の範囲では agent が決めて smoke で検証する。
+<!-- /tool -->
+<!-- tool:obso -->
+- 解析ライブラリ（SOPRAN など）、obsops、Store の共有データ（fit の variant、文脈表）は変えない。新しい処理は
+  `analysis/<topic>/` の script に書き、ライブラリの API と `obsops.data("<alias>")` で入力を読む。
+<!-- /tool -->
 - **人の run と解析**: 人が作った run（基準の run `$base_run` と、対話の session が足した run）は読むだけにし、継続・再投入・
   取り消しはしない。自分の run の親や比較の相手にするのはよい。人の run も完了して記録が無ければ仕事の一覧に来るので、
   自分の run と同じく 1 節どおり解析して note を書く（人は必要な追加の解析を後から自分で足す）。人の解析の file（script、README、
@@ -78,10 +99,21 @@ $phase_note
 
 charter の範囲の中で、次を決めて進める。決めたことと採らなかった案は LOG に書く。
 
+<!-- tool:runo -->
 - 次に何を計算するか: 問いの優先順位、sweep の点の置き方、smoke と対照の設計、解像度・箱・粒子数の確認を入れるか
   （charter が答えの判定にその確認を求めていれば計算する）。
+<!-- /tool -->
+<!-- tool:obso -->
+- 次に何を解析するか: 問いの優先順位、標本と層別の切り方、対照（ずらし、符号反転、別の期間や衛星）の設計、
+  推定器や入力の系列による違いの確認を入れるか（charter が答えの判定にその確認を求めていれば解析する）。
+<!-- /tool -->
+<!-- tool:runo -->
 - 走っている自分の run を続けるか止めるか。壊れている、または問いに要らなくなった run は
   `$hub_auto cancel-own RUN --why "..."` で止める（hub-auto が作った run だけ）。
+<!-- /tool -->
+<!-- tool:obso -->
+- 走っている自分の解析 job の結果を待つか、待たずに別の問いを進めるか。
+<!-- /tool -->
 - 解析の方法、指標、図。仮説の更新と、charter の問いの中での問いの分け方。
 - 週の予算の配り方。結論の確定。
 
@@ -96,9 +128,15 @@ charter の範囲の中で、次を決めて進める。決めたことと採ら
 - 出力を確かめ、問いに答える指標と図を作る。作った図は開いて確かめる。
 - LOG の見出しは `## YYYY-MM-DD — [research] <主題>`。本文に run id、指標の定義、予想と結果、結論、限界
   （単一 seed、定常前、平均区間が短い、2D の幾何など）、図と script の path を書く。
+<!-- tool:runo -->
 - 各 run に `runo note RUN "[research $tick] <1 行の結論>" --by hub-auto`。
 - smoke の run は、charter の対照の条件と合否の基準を確かめ、通ったら
   `runo note RUN "smoke 合格: <確かめた条件と値>" --by hub-auto` を書く（本計算の投入に要る）。通らなければ原因を書く。
+<!-- /tool -->
+<!-- tool:obso -->
+- 各 run に `obso note RUN "[research $tick] <1 行の結論>" --by hub-auto`。数値は `out/results.json` から読み、手で写さない。
+- `--scope quick` の run は、script が動くことと出力の形を確かめるためのもので、結論には使わない。結論と数値は `--scope full` の run から取る。
+<!-- /tool -->
 - 失敗した run は原因（入力の誤り、資源不足、時間切れ、node 障害など）を調べて LOG に書く。
 
 ## 2. 早期点検
@@ -133,6 +171,7 @@ charter の範囲の中で、次を決めて進める。決めたことと採ら
 - **面白くなりそうな線を育てる。** 「面白くなりそうな線」から採る線は、charter の目的に沿う範囲で Q5 以降の問いとして
   「問いの状態」に足し、その番号で解析と run を進めてよい（charter の問いは目安で、足してよい）。週の枠の 2 割ほどまでは、
   charter の判定に直接は結び付かない線の解析と小さい計算に使ってよい。必須の節に関わる線は「人の答え待ち」に書く。
+<!-- tool:runo -->
 - run は `runo new ... --created-by hub-auto --tag auto --tag research` で作る（smoke は `--tag smoke` も付ける）。
 - `why` は計算の前に次の形で書く（gate が「Q」「予想」「判定」を確かめる。smoke は「Q」と「確かめる」）。
 
@@ -152,6 +191,23 @@ charter の範囲の中で、次を決めて進める。決めたことと採ら
 - 自律の枠を超える計画は、run を未投入のまま作って
   `$hub_auto propose --kind other --title "<短い題>" --why "<根拠と、答える問い>" --run RUN ...` で人に回す。
 - 1 回の tick で枠を使い切らない。結果を見てから決められる run は次の tick に回す。
+<!-- /tool -->
+<!-- tool:obso -->
+- 解析は `obso run analysis/<topic>/<script>.py --why "..." --scope quick|full --slurm` で投入する。`why` は計算の前に次の形で書く
+  （hub auto は `[research` で始まる why の run を自分の run とみなし、ほかは人の run として扱う）。
+
+  ```
+  [research $tick] Q2。予想: <数値の幅>。判定: <A なら次に…、B なら次に…>。
+  ```
+
+- 新しい script と条件は、まず `--scope quick` で動くことと出力の形を確かめてから `--scope full` にする。
+- 条件を変えた比較は `obso rerun RUN --set k=v --why "[research $tick] ..." --slurm` で新しい run にし、差は `obso diff` で確かめる。
+  既存の run の出力は書き換えない。
+- 判定の条件・標本・対照は、結果を読む前に決めて why と LOG に書く。結果を見てから条件を足したら、そう書く。
+- charter が人に回すと決めている計算（新しい全期間 fit や新しいデータの取得など）と、枠を超える計画は、
+  `$hub_auto propose --kind other --title "<短い題>" --why "<根拠と、答える問い>" --core-h <見積もり>` で人に回す。
+- 1 回の tick で枠を使い切らない。結果を見てから決められる解析は次の tick に回す。
+<!-- /tool -->
 
 ## 4. PLAN.md を書き直す
 
@@ -231,7 +287,7 @@ LOG に `## YYYY-MM-DD — [research] 点検への対応（<file 名>）`（見�
 ## 8. 最終報告
 
 「起きた理由」に final があれば、最終報告だけを書く。新しい run は作らない。まだ待機・実行中の自分の run が書かれていれば、
-`cancel-own` で止めるか、「未完」として報告に書く。`research/RESULTS.md` と board の表を最終の答えに書き直してから、
+$stop_own「未完」として報告に書く。`research/RESULTS.md` と board の表を最終の答えに書き直してから、
 `research/REPORT.md` を次の形で書く。延長するか終えるかは、これを読んで人が決める。
 
 ```
@@ -299,7 +355,12 @@ $worklist
 最後のメッセージは、人が読む報告として次の箇条書きだけを書く（見出しは付けない。日本語、事実だけ。無い項目は省く）。
 
 - 解析: run id — 予想と結果、結論 1 行（LOG の見出し）。図の path
+<!-- tool:runo -->
 - 投入: run id（research / smoke / continue、partition、コア × 時間 = core-h、job id）— 答える問いと予想
+<!-- /tool -->
+<!-- tool:obso -->
+- 解析 job: run id（quick / full、partition、コア × 時間 = core-h、job id）— 答える問いと予想
+<!-- /tool -->
 - 取り消し: run id — 理由
 - 計画: PLAN の「次の実験」の先頭 3 件
 - 提案: #番号 — 題
@@ -309,4 +370,4 @@ $worklist
 - 見どころ: 回の tick — 聞き役（モデル）ごとに、採った方向と採らなかった方向の要点（gemini D1 採る: Q5 / codex D2 採らない: …）
 - 気になる点: この tick で PLAN の点検に新しく書いた点と扱い
 - 質問: run id — 内容（defer したもの）
-- 気づき: hub auto・runops で困ったことや手で繰り返したこと
+- 気づき: hub auto・$tool_name で困ったことや手で繰り返したこと
