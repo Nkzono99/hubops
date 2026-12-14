@@ -47,6 +47,7 @@ packages = ["src/hubops"]
 "lib/slides_viewer.html" = "hubops/_runtime/lib/slides_viewer.html"
 "lib/slide_views.py" = "hubops/_runtime/lib/slide_views.py"
 "lib/slide_views" = "hubops/_runtime/lib/slide_views"
+"lib/slidestyle" = "hubops/_runtime/lib/slidestyle"
 "skills" = "hubops/_runtime/skills"
 "templates/AGENTS.md" = "hubops/_runtime/templates/AGENTS.md"
 "templates/vscode-settings.json" = "hubops/_runtime/templates/vscode-settings.json"
@@ -63,4 +64,4 @@ packages = ["src/hubops"]
 "LICENSE" = "hubops/_runtime/LICENSE"
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/hub", "/lib/*.py", "/lib/*.html", "/lib/slide_views", "/skills", "/templates", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]
+include = ["/src", "/hub", "/lib/*.py", "/lib/*.html", "/lib/slide_views", "/lib/slidestyle", "/skills", "/templates", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]

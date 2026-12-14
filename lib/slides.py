@@ -13,7 +13,10 @@ Layout, under ``<hub>/slides/``::
 
     <deck>/INDEX.md            the order: one ``## section`` per project, one table row per card.
                                Each section opens with a cover slide (its 表示名 and 説明) unless
-                               the deck says ``- 節の表紙: なし``
+                               the deck says ``- 節の表紙: なし``. The second slide lists the
+                               sections that have something new, each with its ``- 要点:`` (one
+                               line on this time's result); ``- 今回行ったこと: card`` in the
+                               deck's head lists the titles of the new cards instead
     <deck>/cards/<slug>/       card.toml and its figures (copies, so the deck keeps what was shown)
     <deck>/out/                deck_YYYYMMDD_hhhhh.{pdf,html}, png/NN.png, check.json
                                only the latest build; deck.pdf and deck.html link to it
@@ -23,7 +26,16 @@ Layout, under ``<hub>/slides/``::
 A card says what a slide shows; this file decides where things go. The figure gets the whole
 area under the title, and the text goes under a wide figure or beside a tall one, whichever
 leaves the figure larger. Names of panels and curves, and the values a claim rests on, belong
-on the figure (``marks``, or a figure drawn for the slide), not in the text. A slide can show
+on the figure (``marks``, or a figure drawn for the slide), not in the text. A figure that is
+the point of its slide can take the page: ``layout = "full"`` gives it the width of the page
+under the title and keeps one line of text under it, ``layout = "bleed"`` also drops the title.
+A small figure that says where a value was measured (``inset``) sits beside the title, or, larger,
+in a corner of the figure (``inset_at``, ``inset_h``); it links to the slide it was cut from
+(the slide that shows the same file, or ``inset_to``), in the PDF and in the HTML deck. A deck
+that says ``- 現在地: 左下`` (or 右下) shows at the foot of each slide where it is in its section:
+the steps of the section (設定, 全体像, 測る場所, 指標, or the section's own ``- 段階:``) with the
+card's ``stage`` dark. Figures drawn for a slide share one style, lib/slidestyle/slidefig.py
+(sizes that match these layouts, type as large as the slide's, colours). A slide can show
 a table instead of a figure (``table = "x.csv"``), set in the largest type that fits. A figure
 made, even in part, by an image-generation model carries ``ai_image = "tool"`` in its card and
 gets a fixed mark on the slide, so it is never taken for a plot of results. The source of a card
@@ -42,10 +54,13 @@ first shows the still and is swapped in once loaded; interactive figures stay lo
 visit, and those marked preload are loaded one by one while the browser is idle. An animated WebP
 (Pillow writes one) keeps full colour where a GIF has 256; MP4 needs ffmpeg to make. The pages there
 are Typst's SVG, so text stays sharp at any size; movies and figures are embedded in the file.
+Long text in that file (pages, interactive figures) is gzipped and inflated by the browser when
+its page is shown, and the still of a page with media is the PNG of the build where that is
+smaller than the SVG.
 
 ``build`` exits 1 when a check fails (text that does not fit, a title that is empty or longer
 than one line, a missing card or figure) and prints softer notes for text that is long or
-carries several numbers. Only the standard library is used; Typst >= 0.12 does the typesetting
+carries several numbers, a table set at 12 pt, or more than a line of text under a full figure. Only the standard library is used; Typst >= 0.12 does the typesetting
 (``--typst``, ``$HUB_TYPST``, PATH, or ~/.local/bin/typst).
 """
 from __future__ import annotations
@@ -53,6 +68,7 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+import gzip
 import hashlib
 import html
 import json
@@ -83,6 +99,15 @@ GAP = 14.0
 BODY_PT, SMALL_PT = 20, 12
 RIGHT_WIDTHS = (240.0, 280.0, 320.0)   # candidate widths of a text column beside the figure
 INSET_H, INSET_MAX_W = 72.0, 200.0
+INSET_CORNER_H = 110.0         # an inset in a corner of the figure, unless the card gives inset_h
+INSET_CORNERS = ("top-right", "bottom-right", "top-left", "bottom-left")
+# A figure shown large: `layout = "full"` keeps the title and fills the rest of the page,
+# `layout = "bleed"` drops the title too. Both take narrower margins than text does.
+LAYOUTS = ("", "full", "bleed")
+FULL_MX, FULL_TOP, FULL_BOTTOM, BLEED_TOP = 20.0, 66.0, BOTTOM, 12.0
+STAGES = ("設定", "全体像", "測る場所", "指標")   # the order of a section (the skill); a section may name its own
+TRAILS = {"なし": "", "無し": "", "右下": "right", "左下": "left"}
+TABLE_SMALL = 12               # a table set this small is noted
 TEXT_WARN = 80                 # characters of look + found + open on one slide
 NUMBER_WARN = 2                # numbers in that text; more than this belongs in the figure
 FIGURE_WARN = 0.60             # figure area with text, relative to the same figure alone on the slide
@@ -106,6 +131,7 @@ def preamble(font: str) -> str:
 #set par(leading: 0.55em, spacing: 0.8em, justify: false)
 #let accent = rgb("#E36C0A")
 #let muted = rgb("#6B6B6B")
+#let faint = rgb("#B4B4B4")
 #let at(x, y, body) = place(top + left, dx: x * 1pt, dy: y * 1pt, body)
 #let key(s) = text(fill: accent, weight: "bold", s)
 #let title(body) = text(size: {TITLE_PT}pt, weight: "light", body)
@@ -267,7 +293,22 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                     "marks": fig.get("marks", []), "figure": None, "inset": None, "ai_image": bool(fig.get("ai_image")),
                     "movie": None, "interactive": None, "preload": bool(fig.get("preload")),
                     "view": None,
+                    "layout": str(fig.get("layout", card.get("layout", "")) or ""),
+                    "stage": str(fig.get("stage", card.get("stage", "")) or ""),
+                    "stages": [x.strip() for x in re.split(r"[,、]", sec["meta"]["段階"]) if x.strip()] if sec["meta"].get("段階") else list(STAGES),
+                    "inset_at": str(fig.get("inset_at", "title")), "inset_h": fig.get("inset_h"), "inset_to": str(fig.get("inset_to", "")),
                 }
+                if page["layout"] not in LAYOUTS:
+                    problems.append(f"{page['id']}: layout は full か bleed（{page['layout']}）")
+                    page["layout"] = ""
+                if page["stage"] and page["stage"] not in page["stages"]:
+                    problems.append(f"{page['id']}: stage「{page['stage']}」がこの節の段階（{'、'.join(page['stages'])}）に無い")
+                if page["inset_at"] != "title" and page["inset_at"] not in INSET_CORNERS:
+                    problems.append(f"{page['id']}: inset_at は title か {'・'.join(INSET_CORNERS)}（{page['inset_at']}）")
+                    page["inset_at"] = "title"
+                if not isinstance(page["inset_h"], (int, float, type(None))) or (page["inset_h"] is not None and page["inset_h"] <= 0):
+                    problems.append(f"{page['id']}: inset_h は pt の数")
+                    page["inset_h"] = None
                 if fig.get("file"):
                     path = cdir / fig["file"]
                     if path.is_file():
@@ -392,10 +433,34 @@ def rel(path: Path, root: Path) -> str:
 
 
 def inset_width(page: dict) -> float:
-    if not page["inset"]:
+    """Width of an inset beside the title (0 when there is none, or when it sits in the figure)."""
+    if not page["inset"] or page.get("inset_at", "title") != "title" or page.get("layout") == "bleed":
         return 0.0
     w, h = image_size(page["inset"])
-    return min(INSET_MAX_W, INSET_H * w / h)
+    return min(INSET_MAX_W, min(INSET_H, page.get("inset_h") or INSET_H) * w / h)
+
+
+def inset_box(page: dict, fig: tuple[float, float, float, float] | None) -> tuple[float, float, float, float, bool] | None:
+    """Where the inset goes (x, y, w, h, whether it lies on the figure): right of the title, at most
+    INSET_H high, or in a corner of the figure (`inset_at`), `inset_h` high but no more than 45% of the
+    figure's height and 40% of its width."""
+    if not page["inset"]:
+        return None
+    w, h = image_size(page["inset"])
+    at = page.get("inset_at", "title")
+    if at == "title" and page.get("layout") == "bleed":
+        at = "top-right"          # no title to sit beside
+    if at == "title" or fig is None:
+        ih = min(INSET_H, page.get("inset_h") or INSET_H)
+        iw = min(INSET_MAX_W, ih * w / h)
+        return (PAGE_W - MX - iw, 12.0 + (INSET_H - ih) / 2, iw, ih, False)
+    x, y, fw, fh = fig
+    ih = min(page.get("inset_h") or INSET_CORNER_H, fh * 0.45)
+    iw = ih * w / h
+    if iw > fw * 0.4:
+        iw, ih = fw * 0.4, fw * 0.4 * h / w
+    pad = 6.0
+    return (x + pad if at.endswith("left") else x + fw - iw - pad, y + pad if at.startswith("top") else y + fh - ih - pad, iw, ih, True)
 
 
 def title_width(page: dict) -> float:
@@ -407,12 +472,29 @@ def contain(bw: float, bh: float, ar: float) -> tuple[float, float]:
     return (bw, bw / ar) if bw / ar <= bh else (bh * ar, bh)
 
 
+def full_area(layout: str) -> tuple[float, float, float, float]:
+    """The area (x, y, w, h) a figure may fill under `layout = "full"` or `"bleed"`."""
+    top = BLEED_TOP if layout == "bleed" else FULL_TOP
+    return (FULL_MX, top, PAGE_W - 2 * FULL_MX, FULL_BOTTOM - top)
+
+
 def choose_layout(page: dict, heights: dict[float, float]) -> dict:
     """Where figure and text go: the candidate that leaves the figure the largest area."""
     aw, ah = PAGE_W - 2 * MX, BOTTOM - TOP
     if not page["figure"]:
         return {"mode": "text", "text": (MX, TOP, aw, ah), "fits": heights.get(aw, 0) <= ah}
     ar = page["px"][0] / page["px"][1]
+    if page.get("layout"):   # the figure fills the page; a line of text, if any, stays under it
+        x0, y0, bw, bh = full_area(page["layout"])
+        th = heights.get(aw, 0.0)
+        room = bh - (th + GAP if th else 0.0)
+        fits = room > 80
+        fw, fh = contain(bw, room if fits else bh * 0.5, ar)
+        y = y0 + (room - fh) / 3 if fits else y0
+        lay = {"mode": page["layout"], "fig": (x0 + (bw - fw) / 2, y, fw, fh), "fits": fits}
+        if th:
+            lay["text"] = (MX, y + fh + GAP, aw, th)
+        return lay
     if not heights:
         fw, fh = contain(aw, ah, ar)
         return {"mode": "figure", "fig": (MX + (aw - fw) / 2, TOP + (ah - fh) / 2, fw, fh), "fits": True}
@@ -502,14 +584,43 @@ def mark_typst(m: dict, fw: float, fh: float) -> str:
             f"stroke: (paint: {color}, thickness: 2pt, dash: \"dashed\")))")
 
 
-def page_typst(page: dict, lay: dict, number: int, root: Path, hole: bool = False) -> str:
+def trail_typst(page: dict, where: str) -> str:
+    """Where the slide is in its section, in small type at the foot: the steps of the section with this
+    slide's `stage` dark (``right``: beside the page number; ``left``: after the section's name, with a
+    mark on a recap slide). Nothing when the deck does not ask for it (- 現在地: 右下 | 左下)."""
+    if not where:
+        return ""
+    steps = ""
+    if page.get("stage"):
+        steps = '#text(fill: faint, " › ")'.join(
+            f'#text(fill: rgb("#111111"), weight: "medium", {lit(st)})' if st == page["stage"] else f"#text(fill: faint, {lit(st)})"
+            for st in page["stages"])
+    if where == "right":
+        return f"#place(bottom + right, dx: -{MX + 34}pt, dy: -10pt, text(size: 11pt)[{steps}])" if steps else ""
+    parts = [f"#text(fill: muted, {lit(page['section'])})"] + ([steps] if steps else [])
+    if page.get("kind") == "recap":
+        parts.append(f'#box(stroke: 0.6pt + faint, inset: (x: 4pt, y: 1.5pt), outset: (y: 1.5pt), radius: 2pt, text(fill: muted, size: 9.5pt, {lit(KINDS["recap"])}))')
+    return f"#place(bottom + left, dx: {MX}pt, dy: -10pt, text(size: 11pt)[{'#h(12pt)'.join(parts)}])"
+
+
+def page_typst(page: dict, lay: dict, number: int, root: Path, hole: bool = False, trail: str = "") -> str:
     """One slide. ``hole`` leaves the figure out and the page transparent, for the HTML deck to
-    play the movie beneath (the marks stay on top)."""
-    out = ["#page(fill: none)[" if hole else "#page["]
-    out.append(f"#at({MX}, {TITLE_Y})[#block(width: {title_width(page):.1f}pt)[#title[{rich(page['title'])}]]]")
-    if page["inset"]:
-        iw = inset_width(page)
-        out.append(f"#at({PAGE_W - MX - iw:.1f}, 12)[#image({lit(rel(page['inset'], root))}, width: {iw:.1f}pt, height: {INSET_H}pt, fit: \"contain\")]")
+    play the movie beneath (the marks stay on top). The page carries the label ``<pN>``, which an
+    inset of another slide links to (`inset_to`)."""
+    out = ["#page(fill: none)[" if hole else "#page[", f"#metadata({number}) <p{number}>"]
+    if page.get("layout") != "bleed":
+        out.append(f"#at({MX}, {TITLE_Y})[#block(width: {title_width(page):.1f}pt)[#title[{rich(page['title'])}]]]")
+    inset = inset_box(page, lay.get("fig"))
+    def inset_typst() -> str:
+        ix, iy, iw, ih, on_figure = inset
+        body = f"image({lit(rel(page['inset'], root))}, width: {iw:.1f}pt, height: {ih:.1f}pt, fit: \"contain\")"
+        if on_figure:         # on a white plate with a thin rule, so it reads as a separate picture
+            body = f"box(fill: white, stroke: 0.7pt + muted, {body})"
+        if page.get("inset_page"):
+            body = f"link(<p{page['inset_page']}>, {body})"
+        return f"#at({ix:.1f}, {iy:.1f})[#{body}]"
+    if inset and not inset[4]:
+        out.append(inset_typst())
     if "fig" in lay:
         x, y, fw, fh = lay["fig"]
         try:
@@ -521,41 +632,57 @@ def page_typst(page: dict, lay: dict, number: int, root: Path, hole: bool = Fals
                       f"inset: (x: 6pt, y: 3pt), radius: 2pt, text(size: 11pt, fill: muted, {lit(AI_MARK)})))")
         still = "" if hole else f"#place(top + left, image({lit(rel(page['figure'], root))}, width: {fw:.1f}pt, height: {fh:.1f}pt, fit: \"stretch\"))"
         out.append(f"#at({x:.1f}, {y:.1f})[#box(width: {fw:.1f}pt, height: {fh:.1f}pt)[{still}{marks}]]")
+        if inset and inset[4]:
+            out.append(inset_typst())
     if "table" in lay:
         x, y, size = lay["table"]
         out.append(f"#at({x:.1f}, {y:.1f})[#block(width: {PAGE_W - 2 * MX - (x - MX):.1f}pt)[{table_typst(page['table'], size)}]]")
     if "text" in lay:
         x, y, tw, _ = lay["text"]
         out.append(f"#at({x:.1f}, {y:.1f})[#block(width: {tw:.1f}pt)[\n{text_block(page['text'])}]]")
+    if trail:
+        out.append(trail_typst(page, trail))
     out.append(f"#place(bottom + right, dx: -{MX}pt, dy: -10pt, text(size: 11pt, fill: muted, {lit(str(number))}))")
     out.append("]")
-    return "\n".join(out)
+    return "\n".join([x for x in out if x])
 
 
 AGENDA_Y = TOP + 12            # top of the list on the page "今回行ったこと"
 AGENDA_W = PAGE_W - 2 * MX - 20
 AGENDA_GAP, AGENDA_GUTTER = 10.0, 30.0
+AGENDA_SECTION_GAP = 18.0      # between sections when the list is by section
 AGENDA_HALF = (AGENDA_W - AGENDA_GUTTER) / 2
 AGENDA_SCALES = (1.0, 0.92, 0.85, 0.78)   # the list's type shrinks in these steps until two columns hold it
 
 
-def agenda_blocks(sections: list[dict], pages: list[dict], scale: float = 1.0) -> list[str]:
-    """What was done this time: one block per section, listing its new cards."""
+def agenda_blocks(sections: list[dict], pages: list[dict], scale: float = 1.0, by_card: bool = False) -> list[str]:
+    """What was done this time: one block per section that has something new. The block is the section's
+    name and, under it, its 要点 (one line on this time's result, written in INDEX.md). ``by_card`` lists
+    the titles of the section's new cards instead (the deck says ``- 今回行ったこと: card``).
+
+    By section since 2026-12-14: the list by card grew with every card, ran off the page, and cards
+    were merged only to make it fit."""
     blocks = []
     for sec in sections:
         name = sec["meta"].get("表示名", sec["name"])
         new = [p for p in pages if p["section"] == name and p["kind"] != "recap" and p["first"]]
-        if new:
+        if not new:
+            continue
+        if by_card:
             subs = ", ".join(f"[#text(size: {18 * scale:.1f}pt, {lit(p['card_title'])})]" for p in new)
             blocks.append(f"#list(marker: [•], spacing: {10 * scale:.1f}pt, [#text(size: {24 * scale:.1f}pt, {lit(name)}) "
                           f"#list(marker: [–], spacing: {8 * scale:.1f}pt, {subs})])")
+        else:
+            point = sec["meta"].get("要点", "").strip()
+            under = f"#block(above: {8 * scale:.1f}pt, text(size: {18 * scale:.1f}pt, fill: muted)[{rich(point)}])" if point else ""
+            blocks.append(f"#list(marker: [•], [#text(size: {24 * scale:.1f}pt, {lit(name)}){under}])")
     return blocks
 
 
-def agenda_column(blocks: list[str], members: list[int], scale: float = 1.0) -> str:
+def agenda_column(blocks: list[str], members: list[int], scale: float = 1.0, gap: float = AGENDA_GAP) -> str:
     """One column of the list, the same markup for the measure and for the page. The body size is set
     too, since the leading and the paragraph spacing are in em of it, not of the list's own text."""
-    body = f"\n#v({AGENDA_GAP * scale:.1f}pt)\n".join(blocks[k] for k in members)
+    body = f"\n#v({gap * scale:.1f}pt)\n".join(blocks[k] for k in members)
     return f"#set text(size: {BODY_PT * scale:.1f}pt)\n{body}" if scale != 1.0 and body else body
 
 
@@ -567,12 +694,16 @@ def agenda_splits(n: int) -> list[list[list[int]]]:
     return [[list(range(k)), list(range(k, n))] for k in range(1, n)]
 
 
-def agenda_layout(tall: dict[tuple[float, int, int], float], n: int) -> tuple[float, list[list[int]], bool]:
+def agenda_layout(tall: dict[tuple[float, int, int], float], n: int, one: float | None = None) -> tuple[float, list[list[int]], bool]:
     """The largest type in AGENDA_SCALES at which the list fits, the columns, and whether it fits.
     ``tall[(scale, a, b)]`` is the measured height of blocks a..b-1 set as one column: the columns are
     measured whole, since a sum of the blocks missed the paragraph spacing Typst puts between them
-    (2026-12-09: the last section ran off the page while the check said it fit)."""
+    (2026-12-09: the last section ran off the page while the check said it fit). ``one`` is the height
+    of the whole list in a single column of the full width, at full size: a list by section that fits
+    so stays in one column, read from top to bottom."""
     room = BOTTOM - AGENDA_Y
+    if one is not None and one <= room:
+        return (1.0, [list(range(n))], True)
     height = lambda scale, cols: max((tall[(scale, c[0], c[-1] + 1)] for c in cols if c), default=0.0)
     best = (AGENDA_SCALES[-1], [list(range(n))], False)
     for scale in AGENDA_SCALES:
@@ -583,7 +714,7 @@ def agenda_layout(tall: dict[tuple[float, int, int], float], n: int) -> tuple[fl
     return best
 
 
-def front_typst(meta: dict, blocks: list[str], columns: list[list[int]], scale: float = 1.0) -> str:
+def front_typst(meta: dict, blocks: list[str], columns: list[list[int]], scale: float = 1.0, gap: float = AGENDA_GAP) -> str:
     """The title page, and the page of what was done this time."""
     out = ["#page[#align(center + horizon)[",
            f"#text(size: 48pt, weight: \"light\", {lit(meta.get('題', '進捗報告'))})\\",
@@ -592,7 +723,7 @@ def front_typst(meta: dict, blocks: list[str], columns: list[list[int]], scale: 
     width = AGENDA_W if len(columns) == 1 else AGENDA_HALF
     for c, members in enumerate(columns):
         x = MX + 10 + c * (AGENDA_HALF + AGENDA_GUTTER)
-        body = agenda_column(blocks, members, scale)
+        body = agenda_column(blocks, members, scale, gap)
         out.append(f"#at({x:.1f}, {AGENDA_Y})[#block(width: {width:.1f}pt)[\n{body}\n]]")
     out.append("]")
     return "\n".join(out)
@@ -600,7 +731,7 @@ def front_typst(meta: dict, blocks: list[str], columns: list[list[int]], scale: 
 
 def section_typst(name: str, about: str, number: int) -> str:
     """The cover of a section: its name, and one line on what the project is about."""
-    out = ["#page[#align(center + horizon)[", f"#text(size: 44pt, weight: \"light\", {lit(name)})"]
+    out = [f"#page[#metadata({number}) <p{number}>", "#align(center + horizon)[", f"#text(size: 44pt, weight: \"light\", {lit(name)})"]
     if about:
         out.append(f"#v(4pt)#block(width: {PAGE_W - 200}pt)[#text(size: 20pt, fill: muted, {lit(about)})]")
     out.append("]")
@@ -637,18 +768,43 @@ def media_entry(page: dict, fig: tuple[float, float, float, float], notes: list[
             "data": base64.b64encode(path.read_bytes()).decode("ascii")}
 
 
-def deck_html(title: str, svgs: list[str], stills: dict[int, str], media: dict[int, dict], sections: list[dict]) -> str:
+def packed(key: str, text: str) -> dict:
+    """A text of the HTML deck under ``key``, or gzipped and in base64 under ``key + "z"`` when that is
+    shorter (the viewer inflates it when the page is shown). A page of text and plots is mostly glyph
+    outlines and shrinks to a third; a page that is mostly an embedded PNG gains nothing and stays plain."""
+    small = base64.b64encode(gzip.compress(text.encode("utf-8"), 6, mtime=0)).decode("ascii")
+    return {key + "z": small} if len(small) < len(text) else {key: text}
+
+
+def still_entry(svg: str, png: Path | None) -> dict:
+    """The still of a page with a movie or an interactive figure, as the HTML deck keeps it: the page as
+    SVG, or the PNG the build has rendered anyway when that is smaller (a 3D still is megabytes of
+    triangles as SVG; five of them were a third of a 110 MB deck)."""
+    entry = packed("still", svg)
+    if png and png.is_file():
+        raster = base64.b64encode(png.read_bytes()).decode("ascii")
+        if len(raster) < len(next(iter(entry.values()))):
+            return {"stillPng": raster}
+    return entry
+
+
+def deck_html(title: str, svgs: list[str], stills: dict[int, dict], media: dict[int, dict], sections: list[dict],
+              links: dict[int, list[dict]] | None = None) -> str:
     """One self-contained file: the viewer of slides_viewer.html with the pages as SVG text (decoded one
     at a time), the movies and interactive figures, and the sections for the overview and the slide list
-    on the left. A page with media also keeps its still, for those thumbnails. The data is JSON inside a
+    on the left. A page with media also keeps its still (still_entry), for those thumbnails; a page
+    whose inset leads to another slide has that box and target in ``links``. The data is JSON inside a
     script element, so nothing in it may close the element or open an HTML comment there."""
     pages = []
     for k, svg in enumerate(svgs, start=1):
-        page = {"svg": svg}
+        page = packed("svg", svg)
         if k in media:
-            page["media"] = media[k]
-            if k in stills:
-                page["still"] = stills[k]
+            page["media"] = dict(media[k])
+            if "html" in page["media"]:
+                page["media"].update(packed("html", page["media"].pop("html")))
+            page.update(stills.get(k, {}))
+        if links and k in links:
+            page["links"] = links[k]
         pages.append(page)
     data = (json.dumps({"pages": pages, "sections": sections}, ensure_ascii=False, separators=(",", ":"))
             .replace("</", "<\\/").replace("<!--", "\\u003c!--"))
@@ -730,13 +886,17 @@ def cmd_build(argv: list[str]) -> int:
     # Pass 1: measure every text block at every width it may get, and every title.
     aw = PAGE_W - 2 * MX
     probe = [head, f'#mq("ref", {aw}, title[あ])']
-    agendas = {scale: agenda_blocks(sections, pages, scale) for scale in AGENDA_SCALES}
+    by_card = meta.get("今回行ったこと", "節").strip().lower() in ("card", "cards", "カード")
+    agenda_gap = AGENDA_GAP if by_card else AGENDA_SECTION_GAP
+    agendas = {scale: agenda_blocks(sections, pages, scale, by_card) for scale in AGENDA_SCALES}
     n_agenda = len(agendas[1.0])
     spans = {(c[0], c[-1] + 1) for cols in agenda_splits(n_agenda) for c in cols if c}
     agenda_w = AGENDA_W if n_agenda < 2 else AGENDA_HALF
     for scale, blocks in agendas.items():
         for a, b in sorted(spans):
-            probe.append(f'#mq("agenda/{scale}/{a}-{b}", {agenda_w}, [\n{agenda_column(blocks, list(range(a, b)), scale)}])')
+            probe.append(f'#mq("agenda/{scale}/{a}-{b}", {agenda_w}, [\n{agenda_column(blocks, list(range(a, b)), scale, agenda_gap)}])')
+    if not by_card and n_agenda >= 2:   # the whole list in one column of the full width
+        probe.append(f'#mq("agenda/one", {AGENDA_W}, [\n{agenda_column(agendas[1.0], list(range(n_agenda)), 1.0, agenda_gap)}])')
     for p in pages:
         shown = rich(p["title"]) or '#"";'
         probe.append(f"#mq({lit(p['id'] + '/title')}, {title_width(p):.1f}, title[{shown}])")
@@ -762,35 +922,70 @@ def cmd_build(argv: list[str]) -> int:
 
     # Pass 2: place everything.
     scale, columns, fits = agenda_layout({(sc, a, b): heights[f"agenda/{sc}/{a}-{b}"][agenda_w]
-                                          for sc in AGENDA_SCALES for a, b in spans}, n_agenda)
+                                          for sc in AGENDA_SCALES for a, b in spans}, n_agenda,
+                                         heights.get("agenda/one", {}).get(AGENDA_W))
+    pointless = [] if by_card else [sec["meta"].get("表示名", sec["name"]) for sec in sections
+                                    if not sec["meta"].get("要点", "").strip()
+                                    and any(p["section"] == sec["meta"].get("表示名", sec["name"]) and p["kind"] != "recap" for p in pages)]
     if not fits:
-        problems.append(f"「今回行ったこと」が2列で文字を{scale:.0%}にしても収まらない。新規の card のタイトルを短くするか、節をまとめる")
-    body, report = [head, front_typst(meta, agendas[scale], columns, scale)], []
-    html_body, media = list(body), {}      # the HTML deck differs only on the pages with a movie or an interactive figure
+        problems.append(f"「今回行ったこと」が2列で文字を{scale:.0%}にしても収まらない。"
+                        + ("新規の card のタイトルを短くするか、節をまとめる" if by_card else "節の要点を短くする"))
+    body, report = [head, front_typst(meta, agendas[scale], columns, scale, agenda_gap)], []
+    html_body, media, links = list(body), {}, {}   # the HTML deck differs only on the pages with a movie or an interactive figure
     covers = meta.get("節の表紙", "あり").strip() not in ("なし", "無し", "no", "off")
+    asked = meta.get("現在地", "なし").strip()
+    if asked not in TRAILS:
+        problems.append(f"INDEX.md の「現在地」は {'・'.join(TRAILS)}（{asked}）")
+    trail = TRAILS.get(asked, "")
     n, opened = 2, None
+    for p in pages:      # the page numbers first: an inset may lead to a later slide
+        n += 2 if covers and p["section"] != opened else 1
+        opened = p["section"]
+        p["page"] = n
+    first_of: dict[str, int] = {}
+    shows: dict[Path, int] = {}
     for p in pages:
-        n += 1
+        first_of.setdefault(p["card"], p["page"])
+        if p["figure"]:
+            shows.setdefault(p["figure"].resolve(), p["page"])
+    by_id = {p["id"]: p["page"] for p in pages}
+    for p in pages:      # where an inset leads: the slide named by inset_to, else the slide that shows the same file
+        if not p["inset"]:
+            continue
+        target = by_id.get(p["inset_to"]) or first_of.get(p["inset_to"]) if p["inset_to"] else shows.get(p["inset"].resolve())
+        if p["inset_to"] and not target:
+            problems.append(f"{p['id']}: inset_to の枚が無い（{p['inset_to']}）。card の名前か「card#番号」")
+        p["inset_page"] = target if target != p["page"] else None
+    opened = None
+    for p in pages:
+        n = p["page"]
         if covers and p["section"] != opened:
-            body.append(section_typst(p["section"], p["about"], n))
+            body.append(section_typst(p["section"], p["about"], n - 1))
             html_body.append(body[-1])
-            report.append({"page": n, "id": f"（{p['section']}）", "section": p["section"], "kind": "section", "title": p["section"],
+            report.append({"page": n - 1, "id": f"（{p['section']}）", "section": p["section"], "kind": "section", "title": p["section"],
                            "layout": "section", "figure_share": None, "text_chars": 0, "notes": []})
-            n += 1
         opened = p["section"]
         if p.get("table"):
             lay = table_layout(heights.get(p["id"], {}).get(aw, 0.0), tables[p["id"]])
         else:
             lay = choose_layout(p, heights.get(p["id"], {}))
-        body.append(page_typst(p, lay, n, root))
+        body.append(page_typst(p, lay, n, root, trail=trail))
         said = "".join(p["text"].get(k, "") for k in ("look", "found", "open"))
         chars = plain_len(said)
         notes = []
         if (p["movie"] or p["interactive"]) and "fig" in lay:
             media[n] = media_entry(p, lay["fig"], notes)
-            html_body.append(page_typst(p, lay, n, root, hole=True))
+            html_body.append(page_typst(p, lay, n, root, hole=True, trail=trail))
         else:
             html_body.append(body[-1])
+        box = inset_box(p, lay.get("fig"))
+        if box and p.get("inset_page"):
+            links[n] = [{"box": [round(100 * box[0] / PAGE_W, 3), round(100 * box[1] / PAGE_H, 3),
+                                 round(100 * box[2] / PAGE_W, 3), round(100 * box[3] / PAGE_H, 3)], "to": p["inset_page"] - 1}]
+        if p.get("layout") and "text" in lay and heights[p["id"]][aw] > line * 1.6:
+            notes.append(f"layout = \"{p['layout']}\" の文が 1 行を超える。図を大きく見せる枚なので 1 行にするか、文を外す")
+        if lay["mode"] == "table" and lay["table"][2] <= TABLE_SMALL:
+            notes.append(f"表の字が {lay['table'][2]} pt。行か列を減らすか、表を分けると読みやすい")
         if not lay["fits"] and p.get("table"):
             problems.append(f"{p['id']}: 表が収まらない。行か列を減らすか、表を分ける")
         elif not lay["fits"]:
@@ -806,7 +1001,7 @@ def cmd_build(argv: list[str]) -> int:
         if "fig" in lay:
             fw, fh = lay["fig"][2:]
             share = fw * fh / (PAGE_W * PAGE_H)
-            alone = contain(aw, BOTTOM - TOP, p["px"][0] / p["px"][1])
+            alone = contain(*(full_area(p["layout"])[2:] if p.get("layout") else (aw, BOTTOM - TOP)), p["px"][0] / p["px"][1])
             if "text" in lay and fw * fh < FIGURE_WARN * alone[0] * alone[1]:
                 notes.append(f"図が文なしのときの{fw * fh / (alone[0] * alone[1]):.0%}（目安{FIGURE_WARN:.0%}以上）。文を減らすと図が大きくなる")
             if p["figure"].suffix.lower() != ".svg" and p["px"][0] < fw * 2 * 0.7:
@@ -816,7 +1011,8 @@ def cmd_build(argv: list[str]) -> int:
         notes += p.get("view_notes", [])
         report.append({"page": n, "id": p["id"], "section": p["section"], "kind": p["kind"], "title": p["title"],
                        "layout": lay["mode"], "figure_share": round(share, 3) if share else None,
-                       "text_chars": chars, "ai_image": p["ai_image"], "movie": p["movie"].name if n in media and p["movie"] else None,
+                       "text_chars": chars, "stage": p["stage"] or None, "table_pt": lay["table"][2] if lay["mode"] == "table" else None,
+                       "inset_to": p.get("inset_page"), "ai_image": p["ai_image"], "movie": p["movie"].name if n in media and p["movie"] else None,
                        "interactive": p["interactive"].name if n in media and p["interactive"] else None,
                        "generated": p["view"][0] if p["view"] else None, "notes": notes})
     (out / "deck.typ").write_text("\n".join(body) + "\n", encoding="utf-8")
@@ -840,25 +1036,29 @@ def cmd_build(argv: list[str]) -> int:
     stills = {}
     if media:   # the overview shows these pages as the PDF does
         full = svg_pages(out / "deck.typ")
-        stills = {k: full[k - 1] for k in media if k <= len(full)}
+        rendered = {int(f.stem): f for f in (out / "png").glob("*.png") if f.stem.isdigit()}
+        stills = {k: still_entry(full[k - 1], rendered.get(k)) for k in media if k <= len(full)}
     groups = [{"name": "表紙と今回行ったこと", "pages": [0, 1]}]
     for r in report:
         if len(groups) == 1 or groups[-1]["name"] != r["section"]:
             groups.append({"name": r["section"], "pages": []})
         groups[-1]["pages"].append(r["page"] - 1)
     title = "　".join(x for x in (meta.get("題", "進捗報告"), meta.get("日付", "")) if x)
-    pdf, page = write_deck(deck, meta, deck_html(title, svgs, stills, media, groups).encode("utf-8"), typst, common)
+    pdf, page = write_deck(deck, meta, deck_html(title, svgs, stills, media, groups, links).encode("utf-8"), typst, common)
     movies = sorted(k for k, m in media.items() if m["kind"] != "frame")
     frames = sorted(k for k, m in media.items() if m["kind"] == "frame")
     (out / "check.json").write_text(json.dumps({
         "built": datetime.now().astimezone().isoformat(timespec="seconds"), "typst": run(typst + ["--version"]).stdout.strip(),
         "files": {"pdf": pdf.name, "html": page.name},
         "font": font, "pages": made, "html": {"bytes": page.stat().st_size, "movies": movies, "interactive": frames},
-        "agenda_scale": scale, "problems": problems, "slides": report}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        "agenda_scale": scale, "agenda": {"by": "card" if by_card else "section", "columns": len(columns), "no_point": pointless},
+        "problems": problems, "slides": report}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     print(f"{deck.name}: {made} 枚 -> {pdf}")
     if scale < 1.0:
         print(f"  「今回行ったこと」は2列に収めるため文字を{scale:.0%}にした")
+    if pointless:
+        print(f"  「今回行ったこと」に要点の無い節: {'、'.join(pointless)}（INDEX.md の節に「- 要点: 今回の結果を 1 行で」）")
     print(f"  HTML -> {page}（{page.stat().st_size / 1e6:.1f} MB"
           + (f"、動画は {', '.join(str(k) for k in movies)} 枚目" if movies else "")
           + (f"、触れる図は {', '.join(str(k) for k in frames)} 枚目" if frames else "") + "）")
@@ -901,7 +1101,8 @@ def cmd_new(argv: list[str]) -> int:
         "この表がスライドの並び順です。節は project ごとで、追加日に関係なくその project の節に入れます。\n"
         "内容の正本は各 card の `card.toml` で、タイトルと区分の列はその写しです。\n"
         "`_library/` で始まる card は使い回す素材、それ以外は `cards/` にあります。\n"
-        "各節の前に、表示名と説明の表紙が 1 枚入ります（「節の表紙: なし」で入れない）。\n", encoding="utf-8")
+        "各節の前に、表示名と説明の表紙が 1 枚入ります（「節の表紙: なし」で入れない）。\n"
+        "2 枚目の「今回行ったこと」には、新規の card がある節の表示名と、その節の「要点」（今回の結果を 1 行で）が出ます。\n", encoding="utf-8")
     print(f"created {deck}")
     if active:
         print("other decks in progress: " + ", ".join(p.name for p in active))
@@ -924,7 +1125,7 @@ def append_row(deck: Path, section: str, display: str, ref: str, kind: str, titl
     heads = [i for i, s in enumerate(lines) if s.startswith("## ")]
     start = next((i for i in heads if lines[i][3:].strip() == section), None)
     if start is None:
-        head = ([f"- 表示名: {display}"] if display else []) + ([f"- 説明: {about}"] if about else [])
+        head = ([f"- 表示名: {display}"] if display else []) + ([f"- 説明: {about}"] if about else []) + ["- 要点: "]
         block = ["", f"## {section}", ""] + (head + [""] if head else []) + INDEX_HEADER.splitlines() + [row]
         lines = lines + block
     else:
@@ -1042,6 +1243,9 @@ def cmd_add(argv: list[str]) -> int:
         origin = origin_of(path)
         blocks.append(f"[[figures]]\nfile = {toml_str(name)}\nfrom = {toml_str(origin)}        # 元の図（実体の path）\n"
                       f"sha256 = {toml_str(sha256(path))}\n"
+                      '# layout = "full"          # 図を頁いっぱいに見せる枚（文は 1 行まで）。"bleed" は題も出さない\n'
+                      '# stage = "全体像"          # 節の中の位置（設定・全体像・測る場所・指標）。deck が「現在地」を出すとき下に出る\n'
+                      '# inset = "cards/x/inset.png"   # 測った場所などの小さな図。inset_at = "top-right" などで図の隅に大きく置ける\n'
                       '# ai_image = "道具の名前"   # 画像生成 AI で作った絵なら書く（スライドに印が出る）\n'
                       '# movie = "x.webp"         # HTML 版で図の場所に流す動画（mp4・webm・gif・webp）。PDF には file の静止画が出る\n'
                       '# interactive = "x.html"   # HTML 版で図の場所に置く触れる図（1 つの HTML）。PDF には file の静止画が出る\n')
