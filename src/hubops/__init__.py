@@ -1,3 +1,3 @@
 """Bootstrap a durable workspace from an ephemeral uvx invocation."""
 
-__version__ = "0.13.1"
+__version__ = "0.14.0"
