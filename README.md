@@ -87,6 +87,10 @@ hub/
 そのままできます。hubops のコードは `.hub/runtime/` に保存するため、`uvx` のキャッシュを削除
 しても `./hub` は動きます。
 
+## 変更と fork
+
+作者の研究基盤として開発しているため、Pull Request は受け付けていません。変えたいところがあれば fork して、自由に直して使ってください（Apache-2.0）。不具合の報告は issue で受け付けます。
+
 ---
 
 [コマンド・運用リファレンス](https://github.com/Nkzono99/hubops/blob/main/docs/reference.md) ·
