@@ -10,8 +10,6 @@
 #       papers: track, title and sources from each paper.toml; doctor ends with the hub's skill
 #       links and how much instruction text every session carries, lib/instructions.py)
 #   ./hub status [--peek]    run counts, active runs, changes since the last look, unwritten results
-#   ./hub board              write board.html: what waits for the person, each line of work, runs
-#       (./hub sync rewrites it too)
 #   ./hub relink [--check]   link the hub's own skills into .claude/.agents (member skills stay in the members), and keep the
 #       real paths of members, papers/* and the repositories linked under codes/ in .claude/settings.json
 #       permissions.additionalDirectories
@@ -43,7 +41,7 @@
 set -u
 code=$(dirname "$(readlink -f "$0")")
 cmd=${1:-}
-usage='usage: ./hub {help|list|context|sync|doctor|update|status|board|relink|codes|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
+usage='usage: ./hub {help|list|context|sync|doctor|update|status|relink|codes|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
        <repo>/hub init DIR'
 
 # lib/*.py need Python >= 3.11. Prefer the interpreter recorded by uvx init, then
@@ -161,7 +159,6 @@ case "$cmd" in
   relink) shift; relink "$@"; exit $? ;;
   sessions) "$PY" "$code/lib/sessions.py"; exit $? ;;
   status) shift; "$PY" "$code/lib/status.py" "$@"; exit $? ;;
-  board) shift; "$PY" "$code/lib/board.py" "$@"; exit $? ;;
   logs) shift; "$PY" "$code/lib/logs.py" "$@"; exit $? ;;
   slides) shift; "$PY" "$code/lib/slides.py" "$@"; exit $? ;;
   auto) shift; "$PY" "$code/lib/auto.py" "$@"; exit $? ;;
@@ -304,10 +301,6 @@ if [ "$cmd" = list ] || [ "$cmd" = context ]; then
   projects papers || status=1
 fi
 projects shelf-line
-# The board is derived from what sync just refreshed; a failure here does not fail the sync.
-if [ "$cmd" = sync ]; then
-  "$PY" "$code/lib/board.py" --quiet || echo "!! board.html was not rewritten (exit $?)"
-fi
 if [ "$cmd" = update ]; then
   echo "===== relink"
   relink || status=1

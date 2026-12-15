@@ -141,16 +141,15 @@ class GroupTest(unittest.TestCase):
         self.assertEqual(res.returncode, 2)
         self.assertIn("more than one group", res.stderr)
 
-    def test_the_board_reads_a_grouped_row_and_keeps_a_group_together(self) -> None:
+    def test_descriptions_read_grouped_rows_in_table_order(self) -> None:
         self.ok("move", "a", "dust")
         c = member(self.hub, "c")
         load("projects", self.hub).main(["add", "c", "emses", "goal c"])
         self.ok("move", "c", "dust")
-        board = load("board", self.hub)
-        goal = board.descriptions(self.hub)
+        projects = load("projects", self.hub)
+        goal = projects.descriptions(self.hub)
         self.assertEqual(goal, {"a": "goal a", "c": "goal c", "b": "goal b"})
-        members = [self.hub / "projects/b", self.hub / "projects/dust/c", self.hub / "projects/dust/a"]
-        self.assertEqual([m.name for m in board.order(members, {"a": "", "b": "", "c": ""}, self.hub)], ["a", "c", "b"])
+        self.assertEqual(list(goal), ["a", "c", "b"])
         self.assertTrue(c.is_dir())
 
 

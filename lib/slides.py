@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Progress slides kept in the hub: one card per result, one deck per presentation.
 
-    slides.py status                      decks, and board answers newer than the last presentation
+    slides.py status                      active and archived decks
     slides.py new DECK [--title TEXT] [--presenter TEXT]
-    slides.py add DECK SLUG --section PROJECT [--title TEXT] [--figure PATH]... [--board TEXT]
+    slides.py add DECK SLUG --section PROJECT [--title TEXT] [--figure PATH]...
                             [--recap] [--library]
     slides.py add DECK _library/SECTION/SLUG      put a card of the library into the deck
     slides.py build DECK [--typst PATH] [--font-path DIR]
@@ -84,9 +84,8 @@ from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import board as bd  # noqa: E402
 import slide_views as sv  # noqa: E402
-from projects import member_paths  # noqa: E402
+from projects import descriptions  # noqa: E402
 
 HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
 SLIDES = HUB / "slides"
@@ -825,6 +824,18 @@ def find_typst(given: str) -> str:
 BUILD_NAME = re.compile(r"deck_.+_[0-9a-f]{5}\.(?:pdf|html)")
 
 
+def deck_day(deck: Path, meta: dict) -> datetime | None:
+    """The day a deck was presented: from its name (YYYYMMDD...), else from 日付 in INDEX.md."""
+    for text in (deck.name, meta.get("日付", "")):
+        m = re.search(r"(\d{4})[-/]?(\d{2})[-/]?(\d{2})", text)
+        if m:
+            try:
+                return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), 23, 59).astimezone()
+            except ValueError:
+                continue
+    return None
+
+
 def write_deck(deck: Path, meta: dict, web: bytes, typst: list[str], common: list[str]) -> tuple[Path, Path]:
     """Name both downloads after the presentation day and the self-contained HTML.
 
@@ -1107,11 +1118,7 @@ def toml_str(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)
 
 
-def commented(label: str, text: str) -> str:
-    return f"# {label}\n" + "".join(f"#   {line}\n" for line in re.split(r"(?<=。)", text.strip()) if line.strip())
-
-
-def append_row(deck: Path, section: str, display: str, ref: str, kind: str, title: str, added: str, about: str = "") -> None:
+def append_row(deck: Path, section: str, ref: str, kind: str, title: str, added: str, about: str = "") -> None:
     """Add the card at the end of its section; a section that is not there yet goes last."""
     index = deck / "INDEX.md"
     lines = index.read_text(encoding="utf-8").splitlines()
@@ -1119,7 +1126,7 @@ def append_row(deck: Path, section: str, display: str, ref: str, kind: str, titl
     heads = [i for i, s in enumerate(lines) if s.startswith("## ")]
     start = next((i for i in heads if lines[i][3:].strip() == section), None)
     if start is None:
-        head = ([f"- 表示名: {display}"] if display else []) + ([f"- 説明: {about}"] if about else []) + ["- 要点: "]
+        head = ([f"- 説明: {about}"] if about else []) + ["- 要点: "]
         block = ["", f"## {section}", ""] + (head + [""] if head else []) + INDEX_HEADER.splitlines() + [row]
         lines = lines + block
     else:
@@ -1130,20 +1137,6 @@ def append_row(deck: Path, section: str, display: str, ref: str, kind: str, titl
         else:
             lines[end:end] = INDEX_HEADER.splitlines() + [row, ""]
     index.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
-
-
-def board_row(member: Path, text: str) -> dict:
-    readme = member / "analysis" / "README.md"
-    if not readme.is_file():
-        die(f"{readme} not found")
-    rows = [r for line in bd.parse_board(readme.read_text(encoding="utf-8")) for r in line["rows"]
-            if r.get(bd.QUESTION) and text in r[bd.QUESTION]]
-    if len(rows) != 1:
-        found = "\n".join("  " + r[bd.QUESTION] for r in rows) or "  (none)"
-        die(f"--board {text!r} must match one 問い in {readme}; matched:\n{found}")
-    if bd.is_open(rows[0]):
-        die(f"the board row {rows[0][bd.QUESTION]!r} has no answer yet")
-    return rows[0]
 
 
 def origin_of(path: Path) -> str:
@@ -1162,19 +1155,13 @@ def cmd_add(argv: list[str]) -> int:
     ap.add_argument("--section", default="", help="member project (or any label) the card is filed under")
     ap.add_argument("--title", default="")
     ap.add_argument("--figure", action="append", default=[], help="figure to copy into the card (repeatable)")
-    ap.add_argument("--board", default="", help="text of the 問い of a board row: its figure and source are taken")
     ap.add_argument("--recap", action="store_true", help="a reminder slide: not listed under 今回行ったこと")
     ap.add_argument("--library", action="store_true", help="create the card in _library/ (reused across decks)")
     args = ap.parse_args(argv)
     deck = deck_dir(args.deck)
     if deck.parent.name == "_archive":
         die(f"{deck.name} is archived")
-    members = {m.name: m for m in member_paths(HUB)}
     today = date.today().isoformat()
-
-    def display_of(section: str) -> str:
-        readme = members[section] / "analysis" / "README.md" if section in members else None
-        return bd.project_title(readme.read_text(encoding="utf-8"), "") if readme and readme.is_file() else ""
 
     listed = [c for sec in read_index(deck)[1] for c in sec["cards"]]
     if args.slug.startswith("_library/"):   # an existing library card: only the row is added
@@ -1186,8 +1173,8 @@ def cmd_add(argv: list[str]) -> int:
         section = args.section or card.get("section", "")
         if not section:
             die(f"{args.slug} names no section; pass --section")
-        append_row(deck, section, display_of(section), args.slug, card.get("kind", "recap"), card.get("title", ""), today,
-                   bd.descriptions(HUB).get(section, ""))
+        append_row(deck, section, args.slug, card.get("kind", "recap"), card.get("title", ""), today,
+                   descriptions(HUB).get(section, ""))
         print(f"added {args.slug} to {deck.name} ({section})")
         return 0
 
@@ -1200,33 +1187,12 @@ def cmd_add(argv: list[str]) -> int:
     if cdir.exists() or ref in listed:
         die(f"card {ref} already exists")
 
-    notes, source, figures = "", {}, []
+    figures = []
     for raw in args.figure:
         path = next((p for p in (Path(raw), HUB / raw) if p.is_file()), None)
         if path is None:
             die(f"figure {raw} not found")
         figures.append(path.resolve())
-    if args.board:
-        if args.section not in members:
-            die(f"--board needs --section to be a member project ({', '.join(members)})")
-        row = board_row(members[args.section], args.board)
-        how, fig = bd.figure_of(row.get(bd.FIGURE, ""))
-        base = str(members[args.section].resolve())  # the real path: the link moves when it is set aside
-        if fig and not figures:
-            path = (members[args.section] / "analysis" / fig)
-            if not path.is_file():
-                die(f"the figure of the board row is missing: {path}")
-            figures.append(path.resolve())
-        short = [f"{key}: {row[key]}" for key in (bd.HEADLINE, bd.POINT, bd.CONDITIONS) if row.get(key, "").strip()]
-        notes = ("# board の見出し・要点・条件（title・found・limits の下書きに使える）:\n"
-                 + "".join(f"#   {line}\n" for line in short)) if short else ""
-        notes += commented("board の答え（ここから主張を 1〜2 文にする。数値は文に並べず、図に載せる）:", row[bd.ANSWER])
-        if how:
-            notes += commented("図の読み方（段や曲線の名前は [[figures.marks]] の label で図に書く）:", how)
-        read = bd.LINK_RE.search(row.get(bd.READ, ""))
-        source = {"board": row[bd.QUESTION], "read": f"{base}/analysis/{read.group(2)}" if read else "",
-                  "runs": row.get(bd.RUNS, ""), "asof": row.get(bd.ASOF, "")}
-
     cdir.mkdir(parents=True)
     blocks = []
     for path in figures:
@@ -1244,8 +1210,7 @@ def cmd_add(argv: list[str]) -> int:
                       '# movie = "x.webp"         # HTML 版で図の場所に流す動画（mp4・webm・gif・webp）。PDF には file の静止画が出る\n'
                       '# interactive = "x.html"   # HTML 版で図の場所に置く触れる図（1 つの HTML）。PDF には file の静止画が出る\n')
     kind = "recap" if args.recap or args.library else "new"
-    card = (notes + ("\n" if notes else "")
-            + f"section = {toml_str(args.section)}\nkind = {toml_str(kind)}          # new（新規）| recap（おさらい）\n"
+    card = (f"section = {toml_str(args.section)}\nkind = {toml_str(kind)}          # new（新規）| recap（おさらい）\n"
             + f"title = {toml_str(args.title)}        # 1 行に収まる短い語句。結果が言えるなら結果の形で\nadded = {toml_str(today)}\n\n"
             + "[text]              # 主張を 1〜2 文で。合わせて 80 字、数値は 2 個までが目安\n"
             + 'look = ""           # 図の見方のうち、図に書けないことだけ\n'
@@ -1253,11 +1218,10 @@ def cmd_add(argv: list[str]) -> int:
             + 'open = ""           # 疑問、または次にやること\n'
             + 'limits = ""         # 単一 seed など、結果の限界（小さく出る）\n\n'
             + ("\n".join(blocks) if blocks else "# [[figures]]\n# file = \"fig.png\"\n")
-            + "\n# 出どころ（スライドには出さない）\n[source]\n"
-            + "".join(f"{k} = {toml_str(v)}\n" for k, v in source.items() if v))
+            + "\n# 出どころ（スライドには出さない）\n[source]\n")
     (cdir / "card.toml").write_text(card, encoding="utf-8")
-    append_row(deck, args.section, display_of(args.section), ref, kind, args.title or "（タイトル未記入）", today,
-               bd.descriptions(HUB).get(args.section, ""))
+    append_row(deck, args.section, ref, kind, args.title or "（タイトル未記入）", today,
+               descriptions(HUB).get(args.section, ""))
     print(f"created {cdir / 'card.toml'}" + (f" with {len(figures)} figure(s)" if figures else ""))
     print("next: write title and [text] in card.toml, build, then open the PNG of the new slide")
     return 0
@@ -1265,24 +1229,11 @@ def cmd_add(argv: list[str]) -> int:
 
 # ---------------------------------------------------------------- status, archive
 
-def deck_day(deck: Path, meta: dict) -> datetime | None:
-    """The day a deck was presented: from its name (YYYYMMDD...), else from 日付 in INDEX.md."""
-    for text in (deck.name, meta.get("日付", "")):
-        m = re.search(r"(\d{4})[-/]?(\d{2})[-/]?(\d{2})", text)
-        if m:
-            try:
-                return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), 23, 59).astimezone()
-            except ValueError:
-                continue
-    return None
-
-
 def cmd_status(argv: list[str]) -> int:
     active, archived = decks()
     if not SLIDES.is_dir():
         print("no slides/ yet: ./hub slides new YYYYMMDD")
         return 0
-    shown: dict[str, set[str]] = {}     # section -> 問い already on a card of a deck in progress
     print("decks in progress:" if active else "decks in progress: none (./hub slides new YYYYMMDD)")
     for deck in active:
         meta, sections = read_index(deck)
@@ -1302,42 +1253,8 @@ def cmd_status(argv: list[str]) -> int:
             for ref in sec["cards"]:
                 card = load_card(deck, ref) or {}
                 new += card.get("kind", "new") != "recap"
-                if card.get("source", {}).get("board"):
-                    shown.setdefault(sec["name"], set()).add(card["source"]["board"])
             print(f"      {sec['name']:<26} {len(sec['cards'])} card(s), {new} new")
-    last: dict[str, datetime] = {}      # section -> day it was last presented
-    for deck in archived:
-        meta, sections = read_index(deck)
-        day = deck_day(deck, meta)
-        for sec in sections:
-            if day and (sec["name"] not in last or day > last[sec["name"]]):
-                last[sec["name"]] = day
     print(f"archived: {', '.join(p.name for p in archived) or 'none'}")
-    print("board answers confirmed after the last presentation, not on a card yet:")
-    any_row = False
-    for member in member_paths(HUB):
-        readme = member / "analysis" / "README.md"
-        if not readme.is_file():
-            continue
-        since = last.get(member.name)
-        rows = []
-        for line in bd.parse_board(readme.read_text(encoding="utf-8")):
-            for r in line["rows"]:
-                asof = bd.stated_time(r.get(bd.ASOF, ""))
-                if not r.get(bd.QUESTION) or bd.is_open(r) or r[bd.QUESTION] in shown.get(member.name, ()) or (since and (asof is None or asof <= since)):
-                    continue
-                rows.append((asof, r[bd.QUESTION]))
-        if not rows:
-            continue
-        any_row = True
-        rows.sort(key=lambda x: x[0].timestamp() if x[0] else 0.0, reverse=True)
-        print(f"  {member.name}  ({len(rows)}; last presented {since.date().isoformat() if since else 'never'})")
-        for asof, question in rows[:5]:
-            print(f"      {asof.date().isoformat() if asof else '----------'}  {question}")
-        if len(rows) > 5:
-            print(f"      ... {len(rows) - 5} more")
-    if not any_row:
-        print("  none")
     return 0
 
 

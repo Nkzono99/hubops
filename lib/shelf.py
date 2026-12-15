@@ -17,7 +17,7 @@ becomes ``deferred/projects/NAME`` or ``archive/projects/NAME`` (``papers/`` lik
 Code's working directories. ``move`` changes only where the link sits under ``projects/``: the name,
 ``auto/config.toml`` and the runs stay as they are; the table row and the slides follow it as below.
 
-- ``./hub list``, ``context``, ``sync``, ``doctor``, ``update``, ``status``, ``board``, ``sessions``
+- ``./hub list``, ``context``, ``sync``, ``doctor``, ``update``, ``status``, ``sessions``
   and ``logs`` skip it; ``./hub status`` and ``list`` end with one line on what is set aside.
 - its row moves from the table in the hub AGENTS.md to ``.hub/shelf.toml``; ``restore`` puts it back.
 - its skills no longer count for the hub's skill links, and hub auto neither ticks nor submits there
@@ -281,7 +281,7 @@ def cmd_set(state: str, args) -> int:
     if item["link"] != dst:
         print(f"  link: {item['link'].relative_to(HUB)} -> {dst.relative_to(HUB)} (the data stays at {real})")
     if item["state"] == "active":
-        skipped = ("./hub list, sync, status, board, sessions, logs, the skill links and hub auto skip it"
+        skipped = ("./hub list, sync, status, sessions, logs, the skill links and hub auto skip it"
                    if kind == "projects" else "./hub logs skips it")
         print(f"  {skipped}")
         if row:

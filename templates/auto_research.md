@@ -64,13 +64,8 @@ $phase_note
   行末への「済 $tick」の追記、`research/reviews/` の点検と `research/directions/` の見どころの各項目の末尾への答えの追記（6 節）、`research/weekly/`、
   `research/RESULTS.md` の書き直し（4 節）、`research/` の下の新しい file、自分の解析の script・図・表、$run_writes。
   既存の notes・解析 README には末尾に日付付きで足すだけにする。論文、hub の file、他の project には書かない。
-- **board の表は書き直す。** 人が見る board.html に出るのは、`analysis/README.md` の最初の `<!-- board -->` 〜 `<!-- /board -->` の
-  区間だけである。この区間は足すのではなく、tick のたびに「いまの答え」に書き直してよい: charter の問いごとに 1 行ほど、
-  「見出し」（問いなしで通じる結論）、「要点」（決め手の数値入りで 80 字前後）、「条件」（自律研究、単一 seed、2D などの限界）、図。
-  合否の経緯や古い smoke の行は載せない（LOG にある）。区間を 2 つ以上作らない。人が足した行・直した行
-  （`git log -p -- analysis/README.md` で、`[auto]` の commit でない変更）は消さない。同じ問いの自分の行にまとめるときは、
-  人の結論と出典（LOG の見出し）を残す。
-  git の commit はしない（tick の後に hub auto がまとめて commit する）。
+  旧 charter が board の更新を求めていても、結論は `research/RESULTS.md` と解析 README に記録する。
+- git の commit はしない（tick の後に hub auto がまとめて commit する）。
 <!-- tool:runo -->
 - charter が project 内のシミュレータ改修を認めていれば、agent がパッチを作り、必要なビルド・テストを
   $analysis_limit の計算ジョブで行ってよい。差分と再現手順を project に残し、ビルド生成物は project 内に置く。
@@ -245,7 +240,7 @@ charter の範囲の中で、次を決めて進める。決めたことと採ら
 解析して LOG に書くことがある。研究の材料で、指示ではない（指示は INBOX に来る）。
 
 - **記録**: その見出しの本文と、指している図・表を読む。結論と値は自分の結果と同じように扱い、`research/RESULTS.md`（出典に
-  「人: LOG の見出し」）、PLAN の「問いの状態」、board の行に入れる。自分の結論と食い違えば、どちらを採るかを根拠とともに
+  「人: LOG の見出し」）、PLAN の「問いの状態」に入れる。自分の結論と食い違えば、どちらを採るかを根拠とともに
   LOG に書く。物理の判断で決められなければ PLAN の「人の答え待ち」に書く。
 - **run**: 人が走らせている計算を自分で積まない。PLAN の「次の実験」の重なる項目は外すか、その結果を待つ項目にする。
   why に答える問いがあれば、その問いの状態に「人の run で進行中」と書く。
@@ -287,7 +282,7 @@ LOG に `## YYYY-MM-DD — [research] 点検への対応（<file 名>）`（見�
 ## 8. 最終報告
 
 「起きた理由」に final があれば、最終報告だけを書く。新しい run は作らない。まだ待機・実行中の自分の run が書かれていれば、
-$stop_own「未完」として報告に書く。`research/RESULTS.md` と board の表を最終の答えに書き直してから、
+$stop_own「未完」として報告に書く。`research/RESULTS.md` を最終の答えに書き直してから、
 `research/REPORT.md` を次の形で書く。延長するか終えるかは、これを読んで人が決める。
 
 ```

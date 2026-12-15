@@ -4979,7 +4979,7 @@ LOG に書いてから使う。
 
 ## 成果物
 
-LOG、notes、解析 README、board の行、いまの答えの表（`research/RESULTS.md`）、週報（`research/weekly/`）、
+LOG、notes、解析 README、いまの答えの表（`research/RESULTS.md`）、週報（`research/weekly/`）、
 最終報告（`research/REPORT.md`）。論文は agent が書かない。論文を結び付けたとき（`[research.{name}]` の `paper`）は、
 別の agent（書く役）が論文の `BRIEF.md` を結果から書き、研究の agent はそれを読んで計画に反映する。
 
@@ -5032,7 +5032,7 @@ RESEARCH_NOTE = (
     "  project (`runo`, the hub's usual approval rules; they do not count against the research\n"
     "  budget): say in `why` what the run answers, and record results in `LOG.md` under a dated\n"
     "  heading without `[research]`. The agent reads people's new runs and LOG entries at its\n"
-    "  next tick and folds them into its plan, `research/RESULTS.md` and the board. It writes up\n"
+    "  next tick and folds them into its plan and `research/RESULTS.md`. It writes up\n"
     "  people's finished runs as it does its own (claim one to write it up yourself) but never\n"
     "  continues or cancels them. `research/PLAN.md` and `RESULTS.md` are the agent's: ask\n"
     "  through `research/INBOX.md` (`./hub auto tell {name} \"...\"` in the hub), and hold\n"
@@ -5050,7 +5050,7 @@ RESEARCH_NOTE_OBSOPS = (
     "  hub's usual rules; they do not count against the research budget): say in `why` what the\n"
     "  run answers (not starting with `[research`), and record results in `LOG.md` under a dated\n"
     "  heading without `[research]`. The agent reads people's new runs and LOG entries at its\n"
-    "  next tick and folds them into its plan, `research/RESULTS.md` and the board. It writes up\n"
+    "  next tick and folds them into its plan and `research/RESULTS.md`. It writes up\n"
     "  people's finished runs as it does its own but never reruns them. `research/PLAN.md` and\n"
     "  `RESULTS.md` are the agent's: ask through `research/INBOX.md` (`./hub auto tell {name}\n"
     "  \"...\"` in the hub), and hold (`./hub auto hold {name} --why ...`) only to stop the agent.\n"

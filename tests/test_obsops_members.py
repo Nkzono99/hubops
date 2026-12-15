@@ -109,14 +109,6 @@ class ObsopsMemberTest(unittest.TestCase):
             code, data = status.runo_json(sim, ["list", "--all", "--brief"])
             self.assertEqual(data[0]["argv"], "list --all --brief --json")
 
-    def test_board_reads_results_paths_in_a_row(self) -> None:
-        board = load("board", self.hub)
-        prefixes, ids = board.selector("`results/rm-regimes/`, R20261203-0002")
-        self.assertEqual(prefixes, ["results/rm-regimes/"])
-        self.assertEqual(ids, {"R20261203-0002"})
-        run = {"id": "R20261203-0009", "run_dir": "results/rm-regimes/R20261203-0009"}
-        self.assertTrue(board.selected(run, prefixes, ids))
-
     def test_relink_expects_no_skill_lock_from_obsops(self) -> None:
         member(self.hub, "obs", "obsops.toml")
         relink = load("relink", self.hub)

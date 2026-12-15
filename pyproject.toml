@@ -34,7 +34,6 @@ packages = ["src/hubops"]
 [tool.hatch.build.targets.wheel.force-include]
 "hub" = "hubops/_runtime/hub"
 "lib/auto.py" = "hubops/_runtime/lib/auto.py"
-"lib/board.py" = "hubops/_runtime/lib/board.py"
 "lib/codes.py" = "hubops/_runtime/lib/codes.py"
 "lib/instructions.py" = "hubops/_runtime/lib/instructions.py"
 "lib/logs.py" = "hubops/_runtime/lib/logs.py"

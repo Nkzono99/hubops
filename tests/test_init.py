@@ -27,7 +27,7 @@ class InitTest(unittest.TestCase):
         cli.initialize(self.hub)
         self.assertEqual(os.readlink(self.hub / "hub"), ".hub/runtime/hub")
         self.assertEqual((self.hub / "hub").resolve(), self.hub / ".hub/runtime/hub")
-        self.assertTrue((self.hub / ".hub/runtime/lib/board.py").is_file())
+        self.assertFalse((self.hub / ".hub/runtime/lib/board.py").exists())
         self.assertTrue((self.hub / ".hub/runtime/LICENSE").is_file())
         self.assertIn("人が行う準備は hub の `init`", (self.hub / "AGENTS.md").read_text())
         # the steps for adding a project are read when needed, not in every session
@@ -55,10 +55,10 @@ class InitTest(unittest.TestCase):
         shutil.rmtree(cache)
         env = {k: v for k, v in os.environ.items() if k != "RUNOPS_HUB_DIR"}
         env["PATH"] = "/usr/bin:/bin"
-        result = subprocess.run(["bash", str(self.hub / "hub"), "board"], env=env,
+        result = subprocess.run(["bash", str(self.hub / "hub"), "slides", "status"], env=env,
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.hub / "board.html").is_file())
+        self.assertIn("decks in progress:", result.stdout)
         interpreter = Path((self.hub / ".hub/python").read_text().strip())
         self.assertEqual(interpreter, Path(sys.executable).resolve())
 

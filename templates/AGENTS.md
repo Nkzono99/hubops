@@ -27,7 +27,7 @@ agent が行う。人が行う準備は hub の `init` と agent の起動まで
   run を投入・継続するなら先に `./hub restore` する（外したままだと sync・status・auto に出ない）。
 - **hub の file から project・論文の中の file を指すときは、実体の絶対 path で書く。** `projects/<name>/…` の
   link は `./hub archive`・`defer`・`move` で動く。
-- **戻せる判断は agent が決めて報告する。** 解析の方法と図、LOG・note・解析 README の結論、board と報告の書き方、
+- **戻せる判断は agent が決めて報告する。** 解析の方法と図、LOG・note・解析 README の結論、報告の書き方、
   agent が推奨を出せる選択は、推奨で進め、報告の最後に決めたことを 1 行ずつ示す。理由と採らなかった案は `LOG.md` に
   書く。聞くのは、確認が要る simulation の投入、push・release・削除、投稿の論文の主張に関わる変更、
   事前の分岐に無い結果。
@@ -43,11 +43,7 @@ agent が行う。人が行う準備は hub の `init` と agent の起動まで
 - **job や CI を待つ間は、結果に依らない作業を先に進める。** 確認を繰り返すだけにせず、結果がどう出ても要るもの
   （解析 script、記録の下書き、依頼の独立した部分）に着手する。走っている job が読む file と CI 中の branch は
   変えず、依頼に無い作業は足さない。進めるものが無ければ待つだけでよい。
-- **board の行は、解析を確かめた agent が足す・直す。** `board.html` の元は各 project の `analysis/README.md` の
-  `<!-- board -->` の表で、載せるのは図を開いて確かめ、LOG か解析の README に記録した結論（限界も書く）。答えを直したら
-  見出し・要点・条件の列も直し、報告で変えた行を示す。列の書き方は `./hub board --help`。
-- **新しいジョブのログは、投入の前に置き場所を作る。** 解析・図は作業場所の `logs/`、PDF は `build/logs/` に出す
-  （散らばったログは `./hub logs` で見つかる）。
+
 
 `./hub` は読み取りと保守の道具で、run を変える `runo`・`obso` は対象 project の中で実行する。全体の進捗は
 `./hub sync` → `./hub status` で答える（作業の途中で見るだけなら、前回の確認の印を動かさない `status --peek`）。

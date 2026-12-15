@@ -22,9 +22,8 @@ project が増えたら `projects/` の下をグループに分けられます�
 | `./hub archive TARGET [--why TEXT]` | 完了・停止した project か論文を `archive/` へ移す |
 | `./hub restore TARGET` / `./hub shelf` | 外したものを戻す / 外したものを一覧する |
 | `./hub help` | command の一覧を表示する（agent が使う一覧。hub の `AGENTS.md` には毎回使うものだけを書きます） |
-| `./hub sync` / `list [--json]` / `context` / `doctor` / `update` | 全 project で同じ `runo`（obsops project では `obso`）を実行する（`update` は runops project だけ。`sync` のたびに `board.html` も再生成。`list`・`context` の最後に、論文ごとの区分・題目・source を `paper.toml` から表示。`doctor` の最後に、skill link の検査と、下の「毎回読み込まれる指示の量」） |
+| `./hub sync` / `list [--json]` / `context` / `doctor` / `update` | 全 project で同じ `runo`（obsops project では `obso`）を実行する（`update` は runops project だけ。`list`・`context` の最後に、論文ごとの区分・題目・source を `paper.toml` から表示。`doctor` の最後に、skill link の検査と、下の「毎回読み込まれる指示の量」） |
 | `./hub status [--peek]` | 全 project の件数と active run、前回の確認以降に状態が変わった run、完了後に記録が無い run |
-| `./hub board` | `board.html` を hub directory に生成する（試作） |
 | `./hub slides [status\|new\|add\|build\|archive]` | 進捗スライドを `slides/` で管理し、Typst で PDF と 1 枚ごとの PNG、動画や触れる図を動かせる HTML 版にする |
 | `./hub logs [DIR [--apply]]` | hub・各 project・論文のジョブログを場所別に数え、`--apply` で `logs/` に集める |
 | `./hub relink [--check] [-v]` | hub 自身の skill の link と、project・論文の実体 directory に対する Claude Code 設定を揃える |
@@ -82,7 +81,6 @@ projects/
   （`projects/NAME/…`）は、外すときと同じく実体の絶対 path に書き換えます。`.claude/settings.json` の作業 directory は
   実体の path なので変わりません。
 - **見え方**: `./hub list`・`sync` などの見出しと `./hub status` は `===== dust/dust_charging` のようにグループ付きで出し、
-  `board.html` は左のテーマの一覧にグループの見出しを入れ、同じグループのテーマを続けて並べます。
 - **外す・戻す**: `./hub defer` と `archive` は、グループの中の project も `deferred/projects/NAME` のように平らに置き、
   グループを `.hub/shelf.toml` に残します。`restore` は元のグループへ戻します（外している間に `./hub move NAME G` で戻し先を変えられます）。
 - hub の file から project の中を指すときは、これまでどおり実体の絶対 path で書きます。`projects/NAME/…` と書いた path は
@@ -99,7 +97,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 ```
 
 - 動くのは symlink だけで、実体の directory はそのままです。`projects/` と `papers/` には使っているものだけが残ります。実体は Claude Code の作業 directory にも残すため、hub から読み書きするときに確認は出ません。
-- 外したものは `./hub list`・`context`・`sync`・`doctor`・`update`・`status`・`board`・`sessions`・`logs` に出ず、skill の version の見比べにも数えません。hub auto もその project では tick も投入もしません（`auto/config.toml` は残すので、戻せば再開します）。
+- 外したものは `./hub list`・`context`・`sync`・`doctor`・`update`・`status`・`sessions`・`logs` に出ず、skill の version の見比べにも数えません。hub auto もその project では tick も投入もしません（`auto/config.toml` は残すので、戻せば再開します）。
 - hub の `AGENTS.md` の表の行は `.hub/shelf.toml` に移り、`restore` で表の末尾に戻ります。`./hub status` と `./hub list` の最後に `shelf: deferred 1 (trial_x until 12-01), archived 2 — ./hub shelf` のような 1 行が出ます。`--until` の日を過ぎた後回しには `due` が付きます。
 - `slides/` の card と表に `projects/NAME/…` と link 経由で書かれた path は、外すときに実体の絶対 path へ書き換えます（`out/`・`logs/` は作り直されるので触りません）。`./hub slides add` が書く `from`・`read` は、はじめから実体の path です。hub の file から project・論文の中を指すときは、手で書くときも実体の path にします。
 - 待ち・実行中の job がある project は、status から消えるので `--force` なしでは外せません。外した project を `./hub detach` すると symlink と shelf の記録が消えます。
@@ -122,15 +120,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 - **前回の確認以降に状態が変わった run**: 状態は実行のたびに `.hub/status_seen.json` に残ります。`--peek` は残さないため、エージェントが作業の途中で状態を見ても、人への報告の差分が消えません。
 - **完了後に記録が無い run**: 完了した日以降の `LOG.md` の項目、`notes/*.md`、解析 topic の `.md`・`.csv`・`.json`、`runo note` のどこにも run id が出てこない run を数えます。見出しに「進捗確認」を含む LOG の項目は記録に数えません。run id がファイルに載っているかだけを見る粗い目安で、結論が書かれたことまでは確かめません。
 
-## `board.html`
-
-各 project の `analysis/README.md` にある `<!-- board -->` ブロックの表から、各 project の「分かっていること」（結論、図、図の読み方）と「まだ分かっていないこと」をまとめた単体 HTML を生成します（`./hub sync` のたびにも再生成されます）。
-
-- 表の書式は [lib/board.py](../lib/board.py) の冒頭を参照してください。
-- 表示名は `<!-- board -->` の直後、最初の `###` より前に `- 表示名: 地形上の導体` のように置けます（省略時は directory 名）。
-- 各テーマには `- 論文: papers/<name>` で関連論文を紐付けられます。
-- テーマごとにタブ（左の一覧、スマートフォンでは上の横並び）があり、1 テーマずつ表示します。最初のタブは一覧で、テーマごとに畳んだ結論が並びます（開くと結論が 1 行ずつ並び、押すとその card に移ります）。URL の `#p-<name>`（テーマ）や `#f-<name>-<n>`（結論）で直接開けます。card は 1 枚のスライドのように、見出し → 図 → 要点 → 条件（小さく）の順に並び、図の見方・「いまの答え」の全文・対象 run は畳まれます。縦長の図は文の横に置きます。`J` `K`（または `→` `←`）で card を順に送れ、図はクリックで原寸表示できます。目次・図の拡大・配色は単体 HTML 内で完結し、外部のフォントやライブラリには依存しません。
-- 行の「見出し」「要点」「条件」は省略できます（省略した行は、答えの 1 文目を見出しに、残りを本文にします）。計算の設定は、表の前の `- 模式図: ![見方](path)` と「計算の設定 | 値」の表で書き、board では模式図と表が並びます。系列ごとの違いは `###` の下の「設定 | 値」の表に書きます（表どうしは空行で分けます。文で書く `- 設定:` も使えます）。
+以前の board.html は生成されません。project の解析 README と既存のスライドは引き続き使えます。
 
 ## 進捗スライド（`./hub slides`）
 

@@ -28,11 +28,9 @@ slides/
    `./hub slides new YYYYMMDD --title "題"`（名前は発表予定日）。
 2. **載せる結論を確かめる。** 図を開いて確かめ、LOG か解析の README に記録された結論を載せる。
    記録前の面白い結果も載せてよいが、`limits` に暫定であることと理由（単一 seed、定常前など）を書く。
-3. **card を作る。** board にある結果なら問いの文で指す。図と出どころが写され、答えは下書きとして
-   comment に入る。
+3. **card を作る。** `--figure` で載せる図を渡し、card の `[source]` に解析 README や数表の場所を書く。
    ```bash
-   ./hub slides add 20261127 offset-uv --section conductor_with_terrain --board "離れた地表を照らしても"
-   ./hub slides add 20261127 packing --section grain_packing --title "…" --figure projects/grain_packing/analysis/x/out/fig2.png
+   ./hub slides add 20261127 packing --section grain_packing --title "…" --figure /path/to/fig2.png
    ```
    card は追加日に関係なく、その project の節の末尾に入る。節の中の順番は INDEX.md の行を入れ替えて直す。
    各節の前には表紙が 1 枚入る（節の `表示名` と `説明`。説明は hub の AGENTS.md の表から写され、INDEX.md で直せる）。
@@ -181,7 +179,6 @@ table = "values.csv"             # 1 行目が見出し。数値の列は右寄�
 title = "放出分布ごとのシースの値"   # ** で囲んだ cell は色が付く。収まる最大の文字（20〜12 pt）で組まれる
 
 [source]                         # 出どころ。スライドには出ない
-board = "board の問い"
 read = "/LARGE1/…/project_dust_charging/analysis/…/README.md"
 runs = "R20261111-0002 R20261111-0003"
 asof = "2026-11-14"
@@ -324,9 +321,6 @@ HTML 版では、動画や触れる図の枚はまず PDF と同じ静止画を�
 `./hub slides archive DECK` で `_archive/` へ移す。使っていた `_library` の card は写しが入り、当時の deck を
 再現できる。次の deck は `./hub slides new` で空から始め、おさらいは `_library` から足す。
 発表した card のうち、次も使う説明（設定、模式図、モデルの説明）は `_library/<project>/` へ移すことを提案する。
-
-`./hub slides status` は、前回の発表以降に確認日が進んだ board の答えのうち、まだ card になっていないものを
-project ごとに出す。次の deck の候補として使う。
 
 ## この作り方の由来
 

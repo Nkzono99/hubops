@@ -32,7 +32,7 @@ hub・project・論文の `AGENTS.md` と skill の説明は、session のたび
 3. **実際に起きた失敗から来たか。** そうなら規則 1 行と出来事 1 行で書き、経緯は hub の `LOG`・`FEEDBACK` に置きます。
 4. **毎回の判断に要るか、ある作業のときだけ要るか。** 毎回要るものだけを `AGENTS.md` に書きます。ある作業のときだけ
    要るものは、その作業で読む場所に置きます（project を加える手順は `projects/README.md`、論文を加える手順は
-   `papers/README.md`、board の列の書き方は `./hub board --help`、command の一覧は `./hub help`、skill の本文）。
+   `papers/README.md`、command の一覧は `./hub help`、skill の本文）。
 5. **状態から導けるか。** project・論文・command・skill の一覧と現状は書かず、`./hub list`・`context`・`status`・`help` と
    ハーネスの skill 一覧に任せます。表の「内容」は目的 1 行です。
 

@@ -93,11 +93,10 @@ hub auto の研究モードでは、指定した project で、auto の agent �
 - **自分でも実験と解析を足せる。** 研究モードの project でも、対話の session でほかの project と同じように `runo` で run を作って
   投入し、解析できます（投入の確認は hub の規則どおり。研究の枠には数えません）。agent に伝わるように、run の `why` に答える問いを、
   結果は `LOG.md` に `[research]` を付けない日付入りの見出しで書きます。agent は次の tick で人の新しい run と見出しを読み
-  （起きる理由 `people`）、PLAN（同じ計算を積まない）、`research/RESULTS.md`、board に取り込み、LOG に対応を書きます。
+  （起きる理由 `people`）、PLAN（同じ計算を積まない）、`research/RESULTS.md` に取り込み、LOG に対応を書きます。
   - 人の run も、完了して記録が無ければ agent が自分の run と同じように解析します。要る追加の解析は人が後から足します。
     自分で最初から書くなら `./hub auto claim NAME/RUN --why ...`。agent は人の run を継続・再投入・取り消ししません。
-  - `research/PLAN.md` と `RESULTS.md` は agent が毎回書き直すので、直したいことは INBOX に書きます。board の行は足してよく、
-    agent は人の行を消しません。
+  - `research/PLAN.md` と `RESULTS.md` は agent が毎回書き直すので、直したいことは INBOX に書きます。
   - agent を止めたいときだけ hold します（下の「止める」）。
 - **止める。** `./hub auto hold NAME --why ...`（この project だけ）、`./hub auto pause`（ループ全体）。
   投入済みの job は止まりません。止めるなら `./hub auto cancel`。

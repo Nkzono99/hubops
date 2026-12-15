@@ -106,8 +106,8 @@
     putr(594pt, y, row.at(5))
   }
   at(381.8pt, 184.6pt, rect(width: 212.2pt, height: 18.4pt, radius: 3pt, fill: pal.note))
-  put(390pt, 197pt, mono(8.4pt, [board.html:]))
-  put(450pt, 197pt, sans(8.4pt, [結論・図・残る問いを横断して集約]))
+  put(390pt, 197pt, sans(8.4pt, [進捗]))
+  put(450pt, 197pt, sans(8.4pt, [実行中の計算と残る問いを確認]))
 } else {
   put(23.04pt, 28.8pt, mono(8.64pt, [HUB WORKFLOW], weight: "medium"))
   putr(610.56pt, 28.8pt, sans(9.5pt, [Codex / Claude Code に自然文で頼むだけ]))
@@ -116,7 +116,7 @@
   let by = 55.44pt
   let (bw, bh) = (163.2pt, 121.68pt)
   let boxes = (
-    (23.04pt, [01], [projects/], [runops], pal.blue, pal.blue-bg, [実験・解析], [計算の投入・進捗確認], [結論と図を board.html へ]),
+    (23.04pt, [01], [projects/], [runops], pal.blue, pal.blue-bg, [実験・解析], [計算の投入・進捗確認], [結論と図を解析記録に]),
     (235.2pt, [02], [papers/], [paperops], pal.green, pal.green-bg, [論文], [執筆・図表の管理], [進捗確認と課題の整理]),
     (447.36pt, [03], [slides/], [typst], pal.amber, pal.amber-bg, [進捗スライド], [結果を card 化・PDF 生成], [発表後 archive（次は差分）]),
   )
@@ -130,7 +130,7 @@
     put(bx + 13pt, by + 82.6pt, sans(10.3pt, b.at(7)))
     put(bx + 13pt, by + 100.6pt, sans(10.3pt, b.at(8)))
   }
-  for (x, label) in ((190.04pt, mono(6.9pt, [board.html])), (402.2pt, sans(6.9pt, [図・結論]))) {
+  for (x, label) in ((190.04pt, sans(6.9pt, [図・結論])), (402.2pt, sans(6.9pt, [図・結論]))) {
     seg(x, 115.2pt, x + 41.36pt, 115.2pt, pal.muted, 0.82pt)
     head(x + 41.36pt, 115.2pt, "right", pal.muted, 0.82pt)
     putc(x + 20.7pt, 108.2pt, label)

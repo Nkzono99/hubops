@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/hero-dark.svg">
-  <img alt="hubops: 開発・実験・論文・スライドを、1 つの入口からラインで回す。hub/ の下に codes/（worktree）、projects/（runops）、papers/（paperops）、slides/（typst）と board.html が並んでいる。" src="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/hero-light.svg" width="100%">
+  <img alt="hubops: 開発・実験・論文・スライドを、1 つの入口からラインで回す。hub/ の下に codes/（worktree）、projects/（runops）、papers/（paperops）、slides/（typst）が並んでいる。" src="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/hero-light.svg" width="100%">
 </picture>
 
 <p>
@@ -17,12 +17,12 @@ hubops は、[runops](https://github.com/Nkzono99/runops) や [paperops](https:/
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/pipeline-dark.svg">
-  <img alt="1 つの hub から自然文で、01 実験・解析（projects/・runops）→ board.html → 02 論文（papers/・paperops）→ 03 進捗スライド（slides/・typst）が流れ、論文から実験へ「進捗確認・課題 → 次の実験計画」のフィードバックが戻る。その下に開発の層（codes/・git worktree）があり、実験から開発へ「機能・修正の依頼」、開発から実験へ「新しい版」が行き来する。" src="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/pipeline-light.svg" width="100%">
+  <img alt="1 つの hub から自然文で、01 実験・解析（projects/・runops）→ 図・結論 → 02 論文（papers/・paperops）→ 03 進捗スライド（slides/・typst）が流れ、論文から実験へ「進捗確認・課題 → 次の実験計画」のフィードバックが戻る。その下に開発の層（codes/・git worktree）があり、実験から開発へ「機能・修正の依頼」、開発から実験へ「新しい版」が行き来する。" src="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/pipeline-light.svg" width="100%">
 </picture>
 
-- **実験・解析（`projects/`）**: 複数 project の計算と解析を横断して把握し、分かった結論・図・残っている問いを `board.html` に集約します。simulation の [runops](https://github.com/Nkzono99/runops) project と、衛星観測データ解析の [obsops](https://github.com/Nkzono99/obsops) project を並べて扱えます。
+- **実験・解析（`projects/`）**: 複数 project の計算と解析を横断して把握し、分かった結論・図・残っている問いを各 project の記録にまとめます。simulation の [runops](https://github.com/Nkzono99/runops) project と、衛星観測データ解析の [obsops](https://github.com/Nkzono99/obsops) project を並べて扱えます。
 - **論文（`papers/`）**: 執筆や図表管理だけでなく、論文の構成と執筆状況から進捗・課題・不足している根拠を見つけて、次の実験計画へ戻します。
-- **進捗スライド（`slides/`）**: `board.html` や論文の結果を 1 枚ずつの card にして Typst で PDF と、動画や触れる図を動かせる 1 file の HTML 版にします（PDF には同じ場所に静止画）。発表後は archive し、次回は差分だけで作れます。
+- **進捗スライド（`slides/`）**: project や論文の結果を 1 枚ずつの card にして Typst で PDF と、動画や触れる図を動かせる 1 file の HTML 版にします（PDF には同じ場所に静止画）。発表後は archive し、次回は差分だけで作れます。
 - **開発（`codes/`）**: 実験に使う simulator・ライブラリ・道具の repository を、hub を開いたまま開発します。変更ごとに worktree を切って実装とテストを進め、できた版を project の側で採用します（継続中の系列は版を固定してから）。`./hub relink` が repository と worktree の置き場をエージェントの作業 directory に入れます。どこまで確認なしで進めるかなどの規則は、hub の `AGENTS.md` に書きます。
 
 ## はじめる
@@ -48,7 +48,7 @@ Linux 上で Git と [uv](https://docs.astral.sh/uv/getting-started/installation
 | 既存 project をつなぐ | `/data/project_crater` の計算を、この hub から扱えるようにして |
 | 全体の様子を見る | いま動いている計算の進捗と、完了後に未整理の run をまとめて教えて |
 | 論文から次の一手を考える | `papers/sheath` の進捗と課題を確認して、次に必要な実験計画を立てて |
-| 結果をまとめて比較する | 平坦面とクレーターの結果を比べて、図と `board.html` にまとめて |
+| 結果をまとめて比較する | 平坦面とクレーターの結果を比べて、比較図と解析レポートにまとめて |
 | 進捗スライドを作る | クレーターの比較結果を次回の進捗スライドに追加して、PDF にして |
 | 新しく計算を始める | 月面のダスト帯電を調べたい。既存 project で扱えるか見て、必要なら作って |
 | simulator を hub から開発する | `~/src/mysim` を `codes/` に加えて。出力の間引きを足して、worktree でテストまで進めて |
@@ -69,7 +69,6 @@ run と解析を足せる）の始め方は [研究モード](https://github.com
 hub/
 ├── AGENTS.md, CLAUDE.md   エージェントの入口。project 一覧と作業の規則
 ├── hub                    エージェントが使う ./hub
-├── board.html             全 project の「分かっていること / 残る問い」（sync で更新）
 ├── projects/              各 runops project・obsops project への symlink（例: projects/crater/）。
 │                          増えたらグループに分けられる（例: projects/terrain/crater/、./hub move）
 ├── papers/                各 paperops 論文への symlink（例: papers/sheath/）
@@ -82,7 +81,7 @@ hub/
 
 `hubops init` はこれらの directory を空のまま作り、それぞれに使い方を数行書いた `README.md` を置きます。
 
-一覧・規則・`board.html`・`slides/` は hub に置き、run や解析・論文の実体は各 directory に
+一覧・規則・`slides/` は hub に置き、run や解析・論文の実体は各 directory に
 残します。`projects/` と `papers/` は symlink なので、それぞれを直接開いて単独で使うことも
 そのままできます。hubops のコードは `.hub/runtime/` に保存するため、`uvx` のキャッシュを削除
 しても `./hub` は動きます。

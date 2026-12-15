@@ -13,21 +13,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from helpers import load, member
-
-BOARD = """# 解析
-
-<!-- board -->
-- 表示名: 高さの研究
-### 高さの走査
-
-| 問い | いまの答え | 図 | 対象 run | 読む場所 | 確認日 |
-|---|---|---|---|---|---|
-| 高さは効くか | 効かない。差は 0.4% 以内。 | ![帯が目安。上段が電位](scan/out/a.png) | `runs/scan/coupled` R20261105-0009 | [結果](scan/README.md) | 2026-11-06 12:00 |
-| 幅は効くか | 0.25 s で収束する。 | | `runs/scan/width/` | [結果](scan/README.md) | 2026-10-20 |
-| 接合なしでも同じか | | | `runs/scan/open/` | | |
-<!-- /board -->
-"""
+from helpers import REPO, load, member
 
 # Stands in for Typst: lists a font, answers the measuring query, and writes the files a compile would.
 FAKE_TYPST = '''#!PYTHON
@@ -95,7 +81,6 @@ class SlidesTest(unittest.TestCase):
         self.hub.mkdir()
         self.alpha = member(self.hub, "alpha")
         (self.alpha / "analysis").mkdir()
-        (self.alpha / "analysis" / "README.md").write_text(BOARD, encoding="utf-8")
         png(self.alpha / "analysis" / "scan" / "out" / "a.png", 1600, 400)
         member(self.hub, "beta")
         self.slides = load("slides", self.hub)
@@ -117,42 +102,20 @@ class SlidesTest(unittest.TestCase):
         text = text.replace('title = ""', f'title = "{title}"').replace('found = ""', f'found = "{found}"')
         path.write_text(text, encoding="utf-8")
 
-    def test_a_board_row_becomes_a_card_with_its_figure_and_source(self) -> None:
+    def test_card_copies_a_project_figure_and_uses_the_section_description(self) -> None:
         s = self.slides
-        self.call(s.cmd_new, "20261127", "--title", "個別ミーティング", "--presenter", "誰か")
-        self.call(s.cmd_add, "20261127", "height", "--section", "alpha", "--board", "高さは効くか")
-        raw = self.card("20261127", "height").read_text(encoding="utf-8")
-        card = tomllib.loads(raw)
-        self.assertEqual(card["section"], "alpha")
-        self.assertEqual(card["figures"][0]["file"], "a.png")
-        alpha = (self.hub / "projects/alpha").resolve()      # real paths: the link moves when it is set aside
-        self.assertEqual(card["figures"][0]["from"], str(alpha / "analysis/scan/out/a.png"))
-        self.assertEqual(card["source"]["board"], "高さは効くか")
-        self.assertEqual(card["source"]["read"], str(alpha / "analysis/scan/README.md"))
-        self.assertIn("#   効かない。", raw)            # the answer is left as a comment to condense
-        self.assertIn("帯が目安", raw)
-        self.assertTrue((self.card("20261127", "height").parent / "a.png").is_file())
+        (self.hub / "AGENTS.md").write_bytes((REPO / "templates/AGENTS.md").read_bytes())
+        load("projects", self.hub).main(["add", "alpha", "emses", "Project description"])
+        self.call(s.cmd_new, "20261127")
+        figure = self.alpha / "analysis/scan/out/a.png"
+        self.call(s.cmd_add, "20261127", "height", "--section", "alpha", "--figure", str(figure))
+        path = self.card("20261127", "height")
+        card = tomllib.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(card["figures"][0]["from"], str(figure.resolve()))
+        self.assertEqual((path.parent / "a.png").read_bytes(), figure.read_bytes())
         index = (self.hub / "slides/20261127/INDEX.md").read_text(encoding="utf-8")
-        self.assertIn("- 表示名: 高さの研究", index)
-        self.assertIn("- 要点: \n", index)                 # the section's line on the page of what was done, to fill in
+        self.assertIn("- 説明: Project description", index)
         self.assertIn("| `height` | 新規 |", index)
-
-    def test_the_short_columns_of_a_board_row_are_left_as_a_draft(self) -> None:
-        readme = self.hub / "projects" / "alpha" / "analysis" / "README.md"
-        text = readme.read_text(encoding="utf-8")
-        text = text.replace("| 問い | いまの答え |", "| 問い | 見出し | 要点 | 条件 | いまの答え |")
-        text = text.replace("|---|---|---|---|---|---|", "|---|---|---|---|---|---|---|---|---|")
-        text = text.replace("| 高さは効くか | 効かない。", "| 高さは効くか | 高さは電荷を変えない | 差は **0.4% 以内**。 | 単一 seed。 | 効かない。")
-        text = text.replace("| 幅は効くか | 0.25 s", "| 幅は効くか | | | | 0.25 s")
-        text = text.replace("| 接合なしでも同じか | |", "| 接合なしでも同じか | | | | |")
-        readme.write_text(text, encoding="utf-8")
-        s = self.slides
-        self.call(s.cmd_new, "20261127", "--title", "個別ミーティング", "--presenter", "誰か")
-        self.call(s.cmd_add, "20261127", "height", "--section", "alpha", "--board", "高さは効くか")
-        raw = self.card("20261127", "height").read_text(encoding="utf-8")
-        tomllib.loads(raw)                                 # the draft stays valid TOML
-        self.assertIn("#   見出し: 高さは電荷を変えない\n#   要点: 差は **0.4% 以内**。\n#   条件: 単一 seed。\n", raw)
-        self.assertIn("#   効かない。", raw)
 
     def test_a_figure_from_a_paper_is_recorded_by_its_real_path(self) -> None:
         s = self.slides
@@ -381,7 +344,9 @@ class SlidesTest(unittest.TestCase):
     def test_build_writes_the_deck_and_reports_what_does_not_fit(self) -> None:
         s = self.slides
         self.call(s.cmd_new, "20261127", "--title", "個別ミーティング")
-        self.call(s.cmd_add, "20261127", "height", "--section", "alpha", "--board", "高さは効くか")
+        self.call(s.cmd_add, "20261127", "height", "--section", "alpha", "--figure", str(self.alpha / "analysis/scan/out/a.png"))
+        index = self.hub / "slides/20261127/INDEX.md"
+        index.write_text(index.read_text().replace("## alpha\n\n", "## alpha\n\n- 表示名: 高さの研究\n"), encoding="utf-8")
         code, out = self.call(s.cmd_build, "20261127", "--typst", str(self.typst))
         self.assertEqual(code, 1)
         self.assertIn("タイトルが空", out)
@@ -467,7 +432,9 @@ class SlidesTest(unittest.TestCase):
     def test_a_movie_plays_in_the_html_deck_where_the_pdf_shows_its_still(self) -> None:
         s = self.slides
         self.call(s.cmd_new, "20261127", "--title", "個別ミーティング")
-        self.call(s.cmd_add, "20261127", "height", "--section", "alpha", "--board", "高さは効くか")
+        self.call(s.cmd_add, "20261127", "height", "--section", "alpha", "--figure", str(self.alpha / "analysis/scan/out/a.png"))
+        index = self.hub / "slides/20261127/INDEX.md"
+        index.write_text(index.read_text().replace("## alpha\n\n", "## alpha\n\n- 表示名: 高さの研究\n"), encoding="utf-8")
         card = self.card("20261127", "height")
         self.fill(card, "高さは効かない", "箱を高くしても**変わらない**。")
         text = card.read_text(encoding="utf-8")
@@ -517,7 +484,7 @@ class SlidesTest(unittest.TestCase):
     def test_an_interactive_figure_is_a_page_in_the_html_deck_and_a_still_in_the_pdf(self) -> None:
         s = self.slides
         self.call(s.cmd_new, "20261127", "--title", "個別ミーティング")
-        self.call(s.cmd_add, "20261127", "height", "--section", "alpha", "--board", "高さは効くか")
+        self.call(s.cmd_add, "20261127", "height", "--section", "alpha", "--figure", str(self.alpha / "analysis/scan/out/a.png"))
         card = self.card("20261127", "height")
         self.fill(card, "高さは効かない", "箱を高くしても**変わらない**。")
         text = card.read_text(encoding="utf-8")
@@ -688,20 +655,6 @@ class SlidesTest(unittest.TestCase):
         _, sections = s.read_index(self.hub / "slides/20261204")
         self.assertEqual(sections[0]["cards"], ["_library/alpha/setup"])
 
-    def test_status_lists_answers_newer_than_the_last_presentation(self) -> None:
-        s = self.slides
-        self.call(s.cmd_new, "20261101")
-        self.call(s.cmd_add, "20261101", "old", "--section", "alpha", "--title", "前回")
-        self.call(s.cmd_archive, "20261101", "--force")
-        _, out = self.call(s.cmd_status)
-        self.assertIn("高さは効くか", out)                  # confirmed 11-06, after the deck of 11-01
-        self.assertNotIn("幅は効くか", out)                 # confirmed 10-20, before it
-        self.assertNotIn("接合なしでも同じか", out)         # no answer yet
-        self.call(s.cmd_new, "20261127")
-        self.call(s.cmd_add, "20261127", "height", "--section", "alpha", "--board", "高さは効くか")
-        _, out = self.call(s.cmd_status)
-        self.assertIn("20261127", out)
-        self.assertNotIn("2026-11-06  高さは効くか", out)   # already on a card
 
 
 if __name__ == "__main__":

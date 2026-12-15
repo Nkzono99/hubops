@@ -19,7 +19,7 @@
   $analysis_limit の job にする。それを超える sbatch・tssrun は拒否される。job のログは作業場所の `logs/` に出す。
 - **書いてよいもの**: (1) `LOG.md` への追記（`cat >> LOG.md <<'EOF'`）、(2) 仕事の一覧の run と自分が作った run への
   `runo note RUN "..." --by hub-auto`、(3) 新しく作る解析の script・図・表（その run の `analysis/` か、この project の決まりに
-  沿った解析 directory）、(4) `runo new` で作る run。既存の file（notes、解析 README、board の表、case、他の run）は
+  沿った解析 directory）、(4) `runo new` で作る run。既存の file（notes、解析 README、case、他の run）は
   書き換えない。既存の `notes/<topic>.md` や解析 README に足すときは、末尾に日付付きで追記するだけにする。
   論文（papers）、hub の file、他の project には書かない（読むのはよい）。git の commit はしない（tick の後に hub auto が、
   この tick で変わった file をまとめて commit する）。

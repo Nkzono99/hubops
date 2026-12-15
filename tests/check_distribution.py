@@ -27,7 +27,7 @@ def check(artifact: Path, uv: str, base: Path) -> dict:
             "--from", str(artifact), "hubops", "init", str(workspace)]
     run(*init)
     assert (workspace / ".hub/runtime/templates/AGENTS.md").is_file()
-    assert (workspace / ".hub/runtime/lib/board.py").is_file()
+    assert not (workspace / ".hub/runtime/lib/board.py").exists()
     assert (workspace / ".hub/runtime/lib/codes.py").is_file()
     assert (workspace / ".hub/runtime/lib/slides_viewer.html").is_file()
     assert (workspace / ".hub/runtime/lib/slide_views/mesh3d.html").is_file()
@@ -39,8 +39,11 @@ def check(artifact: Path, uv: str, base: Path) -> dict:
     assert (workspace / ".vscode/settings.json").is_file()
     assert os.readlink(workspace / "hub") == ".hub/runtime/hub"
     shutil.rmtree(cache)
-    run("bash", str(workspace / "hub"), "board")
-    assert "分かっていること" in (workspace / "board.html").read_text()
+    assert "decks in progress:" in run("bash", str(workspace / "hub"), "slides", "status").stdout
+    run("bash", str(workspace / "hub"), "sync")
+    assert not (workspace / "board.html").exists()
+    help_text = run("bash", str(workspace / "hub"), "help").stdout
+    assert "|board|" not in help_text
     assert "no codes" in run("bash", str(workspace / "hub"), "codes").stdout
 
     project = base / "existing project"

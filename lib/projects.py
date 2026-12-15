@@ -313,6 +313,21 @@ def rows(lines: list[str], header: str = HEADER) -> tuple[int, int]:
     return start, end
 
 
+def descriptions(hub: Path) -> dict[str, str]:
+    """Member name and its description from the project table in AGENTS.md."""
+    try:
+        lines = (hub / "AGENTS.md").read_text(encoding="utf-8").splitlines()
+        start, end = rows(lines)
+    except (OSError, ValueError):
+        return {}
+    found = {}
+    for line in lines[start + 2:end]:
+        cells = [cell.strip().replace(r"\|", "|") for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if len(cells) == 3 and cells[0].endswith("/`"):
+            found[cells[0].strip("`/").split("/")[-1]] = cells[2]
+    return found
+
+
 def row_pattern(key: str) -> re.Pattern:
     """How a table row of the member or paper at KEY (``projects/NAME``, ``papers/NAME``) starts.
 

@@ -29,13 +29,13 @@ FIGURES = {
         "projects/ — runops — crater, dust — running 2。 "
         "papers/ — paperops — sheath — 課題 → 次の実験。 "
         "slides/ — typst — 20261127/deck.pdf — 差分のみ。 "
-        "board.html: 結論・図・残る問いを横断して集約。",
+        "進捗: 実行中の計算と残る問いを確認。",
     ),
     "pipeline": (
         "HUB WORKFLOW",
         "Codex / Claude Code に自然文で頼むだけ。 "
-        "01  projects/ — runops — 実験・解析。計算の投入・進捗確認。結論と図を board.html へ。 "
-        "board.html → 02  papers/ — paperops — 論文。執筆・図表の管理。進捗確認と課題の整理。 "
+        "01  projects/ — runops — 実験・解析。計算の投入・進捗確認。結論と図を解析記録に。 "
+        "図・結論 → 02  papers/ — paperops — 論文。執筆・図表の管理。進捗確認と課題の整理。 "
         "図・結論 → 03  slides/ — typst — 進捗スライド。結果を card 化・PDF 生成。発表後 archive（次は差分）。"
         "論文から実験へ戻る矢印は「進捗確認・課題 → 次の実験計画」。 "
         "3 つの工程の下に codes/ — git worktree — 開発。simulator・ライブラリ・道具を、"
