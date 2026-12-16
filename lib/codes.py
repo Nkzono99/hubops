@@ -6,6 +6,7 @@
                                                             add a checkout (or clone URL into PATH first)
     codes.py worktree NAME TOPIC [--branch B] [--base REF]  cut a worktree for one change
     codes.py remove NAME                                    drop its links; the checkout, worktrees and records stay
+    codes.py tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]   the worktrees that can go, and remove them
     (./hub codes ...; add and remove relink afterwards)
 
 A code is a directory of the hub, ``codes/NAME`` (``codes/GROUP/NAME`` in a group), that holds
@@ -25,6 +26,17 @@ clones into PATH first (by default beside the hub, like the projects of ``./hub 
 from ``--base`` (origin's default branch unless given), without setting an upstream branch.
 If the branch already exists, it is checked out instead. The command also makes ``working/TOPIC/``.
 
+``tidy`` sorts every worktree of a code (after fetching origin in every checkout at once, 60 s at most): **remove** when its commits are in
+origin's default branch, it has no uncommitted change, no member's config names it (``runops.toml``,
+``obsops.toml`` and the case files, values and comments alike) and nothing touched it for ``--days``
+(14); **decide** when its branch is on origin but not merged (an open or dropped pull request, a pin of
+an unreleased commit); **keep** otherwise (named by a project, inside a project, uncommitted changes,
+commits only here, recent, locked). With TOPIC, only ``worktrees/TOPIC`` is judged, and its age does not
+count unless ``--days`` is given (the agent that merged it removes it at once). ``--apply`` removes the worktrees marked remove in the code's
+``worktrees`` place (``--elsewhere``: also those left elsewhere by older work) with ``git worktree remove``,
+deletes their branches, drops an empty ``working/TOPIC/`` and writes the list in LOG.md. It never forces:
+a worktree that is not clean stays.
+
 ``remove`` drops only the links ``main`` and ``worktrees``. The directory of the code keeps its records,
 and ``add NAME PATH`` brings it back. A bare link ``codes/NAME`` to a checkout (allowed by relink) is
 listed and removed too, but ``add`` turns nothing into one.
@@ -36,12 +48,14 @@ import os
 import re
 import subprocess
 import sys
+import time
+import tomllib
 from collections import Counter
 from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from projects import GROUP_RE  # noqa: E402
+from projects import GROUP_RE, MARKERS, member_paths  # noqa: E402
 
 # The hub directory. ./hub exports it; run by hand, it is the cwd.
 HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
@@ -324,6 +338,9 @@ def cmd_worktree(args: argparse.Namespace) -> int:
     log_entry(code, f"worktree {topic}", [line])
     print(f"worktree {target} ({describe(target)})")
     print(f"working  {code / 'working' / topic}")
+    spare = removable_here(checkout, wt, skip=target)
+    if spare:
+        print(f"{len(spare)} other worktree(s) in {wt} can go ({', '.join(spare)}): ./hub codes tidy {args.name} --apply")
     return 0
 
 
@@ -377,6 +394,245 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- tidy ---------------------------------------------------------------------------------------------
+
+SOURCE_KEYS = ("source_repo", "package", "executable")
+IDLE_DAYS = 14
+
+
+def worktree_entries(repo: Path) -> list[dict]:
+    """Every linked worktree of REPO (the main one left out): path, head, branch, locked, prunable."""
+    found: list[dict] = []
+    entry: dict = {}
+    for line in out(repo, "worktree", "list", "--porcelain").splitlines() + [""]:
+        if line.startswith("worktree "):
+            entry = {"path": Path(line[len("worktree "):]), "head": "", "branch": "", "locked": False, "prunable": False}
+        elif line.startswith("HEAD "):
+            entry["head"] = line[5:]
+        elif line.startswith("branch "):
+            entry["branch"] = line[len("branch refs/heads/"):]
+        elif line.startswith("locked"):
+            entry["locked"] = True
+        elif line.startswith("prunable"):
+            entry["prunable"] = True
+        elif not line and entry:
+            found.append(entry)
+            entry = {}
+    return found[1:]
+
+
+def config_files(project: Path) -> list[Path]:
+    """The files of a member that may name a simulator's source: its runops.toml / obsops.toml and case files."""
+    files = [project / marker for marker in MARKERS if (project / marker).is_file()]
+    cases = project / "cases"
+    if cases.is_dir():
+        files += sorted(cases.glob("*.toml")) + sorted(cases.glob("*/*.toml"))
+    return files
+
+
+def named_paths(project: Path, data: dict) -> list[Path]:
+    """The paths that the simulators of a parsed config name (relative ones from the project)."""
+    tables = [t for t in (data.get("simulators") or {}).values() if isinstance(t, dict)]
+    if isinstance(data.get("simulator"), dict):
+        tables.append(data["simulator"])
+    paths = []
+    for table in tables:
+        for key in SOURCE_KEYS:
+            value = table.get(key)
+            if not isinstance(value, str) or not value or "://" in value or " @ " in value:
+                continue
+            path = Path(value).expanduser()
+            paths.append(Path(os.path.normpath(path if path.is_absolute() else project / path)))
+    return paths
+
+
+def member_refs() -> list[tuple[str, Path, str, list[Path]]]:
+    """(name, real root, text of its config files, paths they name) of every member, set-aside ones too."""
+    refs = []
+    for link in member_paths(HUB, shelved=True):
+        root = link.resolve()
+        texts, paths = [], []
+        for f in config_files(root):
+            try:
+                text = f.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            texts.append(text)
+            try:
+                paths += named_paths(root, tomllib.loads(text))
+            except tomllib.TOMLDecodeError:
+                pass
+        refs.append((link.name, root, "\n".join(texts), paths))
+    return refs
+
+
+def users(path: Path, refs: list) -> list[str]:
+    """The members that hold, name or mention the worktree at PATH."""
+    real = Path(os.path.realpath(path))
+    forms = {str(path), str(real)}
+    pattern = re.compile("|".join(re.escape(f) for f in forms) + r"(?![A-Za-z0-9._-])")
+    names = []
+    for name, root, text, paths in refs:
+        inside = real == root or root in real.parents
+        named = any(p == real or real in p.parents or p == path or path in p.parents for p in paths)
+        if inside or named or pattern.search(text):
+            names.append(name + (" (inside it)" if inside else ""))
+    return names
+
+
+def idle_days(path: Path) -> float:
+    """Days since the last commit of the worktree or the last change of its index, whichever is later."""
+    stamp = int(out(path, "log", "-1", "--format=%ct") or 0)
+    index = out(path, "rev-parse", "--git-path", "index")
+    if index:
+        file = Path(index) if Path(index).is_absolute() else path / index
+        if file.exists():
+            stamp = max(stamp, int(file.stat().st_mtime))
+    return (time.time() - stamp) / 86400
+
+
+def judge(checkout: Path, base: str, wt: dict, refs: list, days: float) -> tuple[str, str]:
+    """('remove' | 'decide' | 'keep' | 'prune', why) for one worktree. The cheap checks go first, so
+    ``git status`` (slow on a large tree) runs only for a worktree that could go."""
+    path = wt["path"]
+    if wt["prunable"] or not path.is_dir():
+        return "prune", "its directory is gone (git worktree prune drops the entry)"
+    if wt["locked"]:
+        return "keep", "locked"
+    used = users(path, refs)
+    if used:
+        return "keep", "named by " + ", ".join(used)
+    head = wt["head"]
+    merged = bool(base) and git(checkout, "merge-base", "--is-ancestor", head, base, check=False).returncode == 0
+    if not merged:
+        only = out(checkout, "rev-list", "--count", head, "--not", "--remotes") or "?"
+        if only != "0":
+            return "keep", f"{only} commit(s) only here"
+    idle = idle_days(path)
+    if merged and idle < days:
+        return "keep", f"in {base} and clean, but touched {idle:.0f} day(s) ago (--days {days:g})"
+    changes = git(path, "--no-optional-locks", "status", "--porcelain", check=False).stdout.splitlines()
+    if changes:
+        return "keep", f"{len(changes)} uncommitted change(s)"
+    if merged:
+        return "remove", f"in {base}, clean, no project names it, idle {idle:.0f} days"
+    remote = (out(checkout, "branch", "-r", "--contains", head).splitlines() or ["origin"])[0].strip()
+    return "decide", f"on {remote} but not in {base or 'the default branch'}; clean, unnamed, idle {idle:.0f} days"
+
+
+FETCH_SECONDS = 60
+
+
+def fetch_all(checkouts: list[Path]) -> dict[Path, str]:
+    """Fetch origin in every checkout at once; {checkout: what went wrong} for those that failed."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(checkout: Path) -> tuple[Path, str]:
+        if not out(checkout, "remote"):
+            return checkout, ""
+        try:
+            res = subprocess.run(["git", "-C", str(checkout), "fetch", "--quiet", "origin"], capture_output=True,
+                                 text=True, timeout=FETCH_SECONDS, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        except subprocess.TimeoutExpired:
+            return checkout, f"no answer in {FETCH_SECONDS} s"
+        return checkout, "" if res.returncode == 0 else (res.stderr.strip().splitlines() or ["failed"])[-1]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return {c: why for c, why in pool.map(one, checkouts) if why}
+
+
+def removable_here(checkout: Path, place: Path, skip: Path | None = None) -> list[str]:
+    """Names of the worktrees in PLACE that tidy would remove now (origin as already fetched)."""
+    try:
+        base = default_base(checkout)
+    except CodeError:
+        return []
+    refs = None
+    names = []
+    for wt in worktree_entries(checkout):
+        if wt["path"] == skip or not wt["path"].parent.exists() or wt["path"].parent.resolve() != place:
+            continue
+        refs = member_refs() if refs is None else refs
+        if judge(checkout, base, wt, refs, IDLE_DAYS)[0] == "remove":
+            names.append(wt["path"].name)
+    return names
+
+
+def cmd_tidy(args: argparse.Namespace) -> int:
+    if args.elsewhere and not args.apply:
+        raise CodeError("--elsewhere goes with --apply")
+    if args.topic and not args.name:
+        raise CodeError("TOPIC goes after NAME")
+    days = args.days if args.days is not None else (0.0 if args.topic else IDLE_DAYS)
+    codes = [in_use(args.name)] if args.name else []
+    if not args.name:
+        for entry in entries():
+            if not entry.is_symlink() and link_target(entry / "main") and link_target(entry / "worktrees"):
+                codes.append(in_use(entry.name))
+    sys.stdout.reconfigure(line_buffering=True)
+    refs = member_refs()
+    failed = {} if args.no_fetch else fetch_all([checkout for _, checkout, _ in codes])
+    removable = 0
+    for code, checkout, place in codes:
+        if checkout in failed:
+            print(f"!! {rel(code)}: git fetch origin: {failed[checkout]}; judging from what is already fetched",
+                  file=sys.stderr, flush=True)
+        try:
+            base = default_base(checkout)
+        except CodeError:
+            base = ""
+        rows = []
+        for wt in worktree_entries(checkout):
+            here = wt["path"].parent.resolve() == place if wt["path"].parent.exists() else False
+            if args.topic and not (here and wt["path"].name == args.topic):
+                continue
+            verdict, why = judge(checkout, base, wt, refs, days)
+            rows.append((verdict, wt, why, here))
+        if not rows:
+            if args.topic:
+                raise CodeError(f"{rel(code)} has no worktree {args.topic} in {place}")
+            continue
+        print(f"{rel(code)} -> {checkout}  ({len(rows)} worktree(s))")
+        order = {"remove": 0, "prune": 1, "decide": 2, "keep": 3}
+        for verdict, wt, why, here in sorted(rows, key=lambda r: (order[r[0]], not r[3], str(r[1]["path"]))):
+            name = wt["path"].name if here else f"{wt['path']} (elsewhere)"
+            what = f"{wt['branch'] or 'detached'} {wt['head'][:7]}"
+            print(f"  {verdict:<7}{name}  [{what}] {why}")
+        if not args.apply:
+            removable += sum(1 for v, _, _, here in rows if v in ("remove", "prune") and here)
+            continue
+        removed, body = [], []
+        if any(v == "prune" for v, *_ in rows):
+            git(checkout, "worktree", "prune", check=False)
+            body.append("- 消えていた worktree の記録を `git worktree prune` で外した。")
+        for verdict, wt, why, here in rows:
+            if verdict != "remove" or not (here or args.elsewhere):
+                continue
+            path, branch = wt["path"], wt["branch"]
+            res = git(checkout, "worktree", "remove", str(path), check=False)
+            if res.returncode != 0:
+                print(f"  !! left {path}: {(res.stderr or res.stdout).strip()}", file=sys.stderr)
+                continue
+            gone = ""
+            if branch and git(checkout, "branch", "-D", branch, check=False).returncode == 0:
+                gone = f"、branch `{branch}` も消した"
+            work = code / "working" / path.name
+            if here and work.is_dir() and not any(work.iterdir()):
+                work.rmdir()
+            removed.append(path)
+            body.append(f"- `{path}`（{branch or 'detached'} {wt['head'][:7]}）を消した{gone}: {why}。")
+            print(f"  removed {path}")
+        if body:
+            log_entry(code, "worktree の片付け（./hub codes tidy --apply）", body)
+    if not args.apply:
+        target = " ".join(x for x in (args.name, args.topic) if x)
+        print(f"{removable} to remove or prune in the worktrees places: ./hub codes tidy {target + ' ' if target else ''}--apply"
+              if removable else "nothing to remove in the worktrees places")
+        print("decide: on origin but not merged (ask whoever owns the branch); keep: named by a project, uncommitted, "
+              "commits only here, recent or locked. Worktrees elsewhere go only with --apply --elsewhere.")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="./hub codes", description="repositories developed from the hub, under codes/")
     sub = ap.add_subparsers(dest="cmd")
@@ -396,6 +652,14 @@ def main(argv: list[str]) -> int:
     p.add_argument("--base", default="", help="where the new branch starts (default origin's default branch)")
     p = sub.add_parser("remove", help="drop the links main and worktrees; the checkout, worktrees and records stay")
     p.add_argument("name", help="NAME of the code")
+    p = sub.add_parser("tidy", help="which worktrees can go (merged, clean, named by no project, idle); --apply removes them")
+    p.add_argument("name", nargs="?", default="", help="NAME of one code (default: every code)")
+    p.add_argument("topic", nargs="?", default="", help="TOPIC: only worktrees/TOPIC (its age does not count)")
+    p.add_argument("--apply", action="store_true", help="remove the worktrees marked remove (and prune the gone ones)")
+    p.add_argument("--elsewhere", action="store_true", help="with --apply: also those outside the code's worktrees place")
+    p.add_argument("--no-fetch", action="store_true", help="judge from what is already fetched")
+    p.add_argument("--days", type=float, default=None,
+                   help=f"idle days before a merged worktree can go (default {IDLE_DAYS}; 0 with TOPIC)")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "add":
@@ -404,6 +668,8 @@ def main(argv: list[str]) -> int:
             return cmd_worktree(args)
         if args.cmd == "remove":
             return cmd_remove(args)
+        if args.cmd == "tidy":
+            return cmd_tidy(args)
         return cmd_list(args)
     except CodeError as exc:
         print(f"!! {exc}", file=sys.stderr)

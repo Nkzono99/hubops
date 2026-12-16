@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import os
 import subprocess
 import tempfile
@@ -177,6 +178,96 @@ class CodesTest(unittest.TestCase):
         self.assertIn("codes/ から外した", log)
         self.assertIn("codes/ に加え直した", log)
         self.assertIn(str(self.checkout), self.work_dirs())
+
+    def test_tidy_removes_only_merged_clean_unnamed_idle_worktrees(self) -> None:
+        self.assertEqual(self.codes("add", "sim", str(self.checkout), "--desc", "x").returncode, 0)
+        place = self.root / "worktrees" / "sim"
+        for topic in ("merged", "pushed", "local", "dirty", "pinned", "gone"):
+            self.assertEqual(self.codes("worktree", "sim", topic).returncode, 0)
+        (self.checkout / ".git" / "info" / "exclude").write_text("build/\n", encoding="utf-8")
+        (place / "merged" / "build").mkdir()
+        (place / "merged" / "build" / "x.o").write_text("object\n", encoding="utf-8")   # ignored: no obstacle
+        for topic in ("pushed", "local"):
+            (place / topic / f"{topic}.txt").write_text(topic, encoding="utf-8")
+            git(place / topic, "add", ".")
+            git(place / topic, "commit", "-q", "-m", topic)
+        git(place / "pushed", "push", "-q", "origin", "pushed")
+        (place / "dirty" / "notes.txt").write_text("wip\n", encoding="utf-8")
+        project = self.root / "proj"
+        project.mkdir()
+        (project / "runops.toml").write_text(f'[simulators.sim]\nsource_repo = "{place / "pinned"}"\n',
+                                             encoding="utf-8")
+        (self.hub / "projects" / "proj").symlink_to(project)
+        shutil.rmtree(place / "gone")
+        git(self.checkout, "worktree", "add", "-q", "-b", "old", str(self.root / "elsewhere" / "old"), "origin/main")
+
+        res = self.codes("tidy")                                         # the default --days keeps new ones
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertRegex(res.stdout, r"keep +merged .*touched 0 day")
+        res = self.codes("tidy", "sim", "--days", "0")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lines = {line.split()[1].split("/")[-1]: line.split()[0] for line in res.stdout.splitlines()
+                 if line.startswith("  ")}
+        self.assertEqual(lines, {"merged": "remove", "gone": "prune", "pushed": "decide", "local": "keep",
+                                 "dirty": "keep", "pinned": "keep", "old": "remove"})
+        self.assertIn("named by proj", res.stdout)
+        self.assertIn("uncommitted change", res.stdout)
+        self.assertIn("1 commit(s) only here", res.stdout)
+        self.assertTrue((place / "merged").is_dir())                       # listing changes nothing
+
+        res = self.codes("tidy", "sim", "--days", "0", "--apply")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse((place / "merged").exists())
+        self.assertNotIn("merged", git(self.checkout, "branch", "--list", "merged"))
+        self.assertFalse((self.hub / "codes" / "sim" / "working" / "merged").exists())   # it was empty
+        for topic in ("pushed", "local", "dirty", "pinned"):
+            self.assertTrue((place / topic).is_dir(), topic)
+        self.assertTrue((self.root / "elsewhere" / "old").is_dir())         # elsewhere waits for --elsewhere
+        self.assertNotIn("gone", git(self.checkout, "worktree", "list"))
+        log = (self.hub / "codes" / "sim" / "LOG.md").read_text(encoding="utf-8")
+        self.assertIn("worktree の片付け", log)
+        self.assertIn(str(place / "merged"), log)
+        self.assertEqual(self.codes("tidy", "--elsewhere").returncode, 2)  # only with --apply
+        res = self.codes("tidy", "sim", "--days", "0", "--apply", "--elsewhere")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse((self.root / "elsewhere" / "old").exists())
+
+    def test_tidy_with_a_topic_removes_that_worktree_once_merged(self) -> None:
+        self.assertEqual(self.codes("add", "sim", str(self.checkout), "--desc", "x").returncode, 0)
+        self.assertEqual(self.codes("worktree", "sim", "done").returncode, 0)
+        self.assertEqual(self.codes("worktree", "sim", "fresh").returncode, 0)
+        done = self.root / "worktrees" / "sim" / "done"
+        (done / "done.txt").write_text("done\n", encoding="utf-8")
+        git(done, "add", ".")
+        git(done, "commit", "-q", "-m", "done")
+        git(done, "push", "-q", "origin", "done")
+        res = self.codes("tidy", "sim", "done")
+        self.assertRegex(res.stdout, r"decide +done ")                     # pushed, not merged yet
+        git(self.upstream, "merge", "-q", "--no-edit", "done")
+        (self.hub / "codes" / "sim" / "working" / "done" / "README.md").write_text("bench\n", encoding="utf-8")
+        res = self.codes("tidy", "sim", "done", "--apply")                 # its age does not count
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse(done.exists())
+        self.assertTrue((self.hub / "codes" / "sim" / "working" / "done" / "README.md").is_file())   # the record stays
+        self.assertTrue((self.root / "worktrees" / "sim" / "fresh").is_dir())   # another one, just cut, stays
+        self.assertEqual(self.codes("tidy", "sim", "nothing").returncode, 2)
+
+    def test_a_new_worktree_points_out_the_stale_ones(self) -> None:
+        self.assertEqual(self.codes("add", "sim", str(self.checkout), "--desc", "x").returncode, 0)
+        old = "2020-01-01T00:00:00+0000"
+        (self.upstream / "old.txt").write_text("old\n", encoding="utf-8")
+        git(self.upstream, "add", ".")
+        subprocess.run(["git", "-C", str(self.upstream), "commit", "-q", "-m", "old"], check=True,
+                       env={**os.environ, **GIT_ENV, "GIT_AUTHOR_DATE": old, "GIT_COMMITTER_DATE": old})
+        self.assertEqual(self.codes("worktree", "sim", "stale").returncode, 0)
+        stale = self.root / "worktrees" / "sim" / "stale"
+        index = Path(git(stale, "rev-parse", "--git-path", "index"))
+        os.utime(index if index.is_absolute() else stale / index, (1577836800, 1577836800))
+        res = self.codes("worktree", "sim", "next")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("1 other worktree(s)", res.stdout)
+        self.assertIn("(stale): ./hub codes tidy sim --apply", res.stdout)
+        self.assertTrue(stale.is_dir())                                    # only pointed out
 
     def test_a_bare_link_is_listed_and_removed_but_not_extended(self) -> None:
         (self.hub / "codes" / "bare").symlink_to(self.checkout)
