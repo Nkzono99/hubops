@@ -15,6 +15,7 @@ project が増えたら `projects/` の下をグループに分けられます�
 | `./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] --desc TEXT` | checkout を `codes/NAME` に加える（link `main`・`worktrees`、`working/`、`AGENTS.md`・`LOG.md` を作って relink） |
 | `./hub codes worktree NAME TOPIC [--branch B] [--base REF]` | 変更 1 つ分の worktree を `worktrees/TOPIC` に切り、`working/TOPIC/` を作る |
 | `./hub codes remove NAME` | link だけを消して relink する（checkout、worktree、記録は残る） |
+| `./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N]` | 消してよい worktree（merge 済み、変更なし、どの project も名指ししない、N 日（既定 14）触られていない）を示し、`--apply` で worktree と branch を消して `LOG.md` に書く。TOPIC はその worktree だけを日数を見ずに扱う（merge した直後に消す） |
 | `./hub new NAME SIM... [--group G] --desc TEXT` | `../project_NAME` に新しい project を作って加える（SIM が `obsops` なら `obso init`） |
 | `./hub move NAME GROUP` | project の link をグループ `projects/GROUP/` へ移す（`.` で `projects/` の直下へ戻す） |
 | `./hub detach NAME` | hub から外す（symlink と表の行だけを消す。実体は残る） |
@@ -166,6 +167,18 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 - `./hub codes worktree NAME TOPIC` は origin を fetch し、`worktrees/TOPIC` に新しい branch（既定は TOPIC）を `--base`（既定は origin の
   既定 branch）から切ります。新しい branch に upstream は設定しません。同じ名前の branch が既にあれば、
   それを checkout します。`working/TOPIC/` も作ります。
+- project が build する simulator の source は、その code の worktree を指します。release の版は動かさない固定の worktree
+  （`./hub codes worktree NAME v1.2.0 --branch pin/v1.2.0 --base v1.2.0`）、改造と実験は topic の worktree です。`main` は進むので、
+  指すと系列の次の build と継続が黙って新しい版になります。
+- `./hub codes tidy` は origin を fetch し、worktree ごとに remove・decide・keep・prune を示します。remove は、commit が origin の既定
+  branch に入っていて、変更（追跡していない file を含む。ignore されたものは除く）が無く、どの member の `runops.toml`・`obsops.toml`・
+  case の file も名指ししておらず（値でも注釈でも）、`--days`（既定 14）日のあいだ commit も index の変更も無いものです。decide は
+  origin の branch にあるが merge されていないもの、keep は project が名指しする・project の中にある・変更が残る・commit がここに
+  しか無い・新しい・lock されたもの、prune は directory が消えたものです。`--apply` は、置き場（`worktrees`）にある remove を
+  `git worktree remove`（force しない）で消して branch も消し、空の `working/TOPIC/` を消し、prune を行い、`LOG.md` に書きます。
+  置き場の外の worktree は `--elsewhere` を付けたときだけ消します。`./hub codes tidy NAME TOPIC --apply` は `worktrees/TOPIC` だけを、
+  日数を見ずに（`--days` を付けなければ）扱います。merge した agent が自分の worktree をすぐ消すためのものです。
+  `./hub codes worktree` は、作った後に、同じ置き場で remove に当たる worktree があれば名前を挙げます（消しはしません）。
 - `./hub codes remove NAME` は link の `main` と `worktrees` だけを消します。`codes/NAME` の記録は残り、`./hub codes add NAME PATH` で
   戻せます。`codes/NAME` 自身が checkout への link のもの（relink が数える形）は一覧と `remove` だけが扱います。
 
