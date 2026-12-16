@@ -23,6 +23,11 @@ directory counts. Other keys
 and directories added by hand stay; a directory relink added earlier is removed once
 it is no longer a member (the list relink manages is kept in .hub/permission_dirs.json).
 
+Hub sections: the `## runops hub` section of each member's AGENTS.md (in use, not set aside) is
+rewritten from the hub's copy (.hub/member_section*.md) and the current text of hub auto's notes, and
+added where a member has none (lib/sections.py). A section without the hub:begin/end marks, from an
+older hub, is left alone and reported.
+
     relink.py          apply: create/replace/remove symlinks, update the settings, then report
     relink.py --check  report only; exit 1 if relink would change something
     -v                 list every skill, every changed link and every working directory
@@ -35,6 +40,7 @@ import sys
 from pathlib import Path
 
 from projects import code_paths, duplicates, member_paths, member_tool, paper_paths
+from sections import refresh_all
 
 try:
     import tomllib
@@ -207,6 +213,7 @@ def main(argv: list[str]) -> int:
         apply(changes)
         if not dirs_error:
             apply_dirs(new_settings, wanted)
+    sections = refresh_all(HUB, mems, check)
 
     verbose = "-v" in argv
     groups: dict[tuple, list[str]] = {}
@@ -242,7 +249,18 @@ def main(argv: list[str]) -> int:
     if verbose:
         for d in wanted:
             print(f"      {d}")
-    return 1 if (check and (changes or added or removed)) else 0
+    edited = sections.get("rewritten", []) + sections.get("added", [])
+    print(f"hub sections (## runops hub in each member's AGENTS.md): {len(sections.get('ok', []))} in step, "
+          f"{verb} {len(edited)}" + (f" ({', '.join(edited)}; commit AGENTS.md there)" if edited and not check else
+                                     f" ({', '.join(edited)})" if edited else ""))
+    if sections.get("unmarked"):
+        print(f"!! hub sections without the hub:begin/end marks, left alone: {', '.join(sections['unmarked'])}. "
+              f"Compare each with {HUB / '.hub'}/member_section*.md, put `<!-- hub:begin -->` before "
+              "`## runops hub` and `<!-- hub:end -->` after the hub's lines (the project's own lines go after it), "
+              "then relink again")
+    if sections.get("broken"):
+        print(f"!! hub sections with a begin mark but no `<!-- hub:end -->`, left alone: {', '.join(sections['broken'])}")
+    return 1 if (check and (changes or added or removed or edited)) else 0
 
 
 if __name__ == "__main__":

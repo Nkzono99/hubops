@@ -64,6 +64,9 @@ if str(LIB) not in sys.path:
 
 import status as hubstatus  # noqa: E402  (finished runs nothing records, as ./hub status finds them)
 from projects import member_paths, member_tool, shelved_projects  # noqa: E402
+from sections import (MEMBER_NOTE, MEMBER_NOTE_MARK, MEMBER_NOTE_OBSOPS, RESEARCH_NOTE,  # noqa: E402,F401
+                      RESEARCH_NOTE_MARK, RESEARCH_NOTE_OBSOPS, member_note, note_insert_at, research_note)
+from sections import block as section_block  # noqa: E402
 
 CODE = LIB.parent
 TEMPLATES = CODE / "templates"
@@ -114,24 +117,7 @@ DEFAULTS: dict = {
     },
 }
 
-MEMBER_NOTE_MARK = "- hub auto may visit this project"
-MEMBER_NOTE = (
-    "- hub auto may visit this project on a schedule: it analyses finished runs that nothing\n"
-    "  records yet, appends `[auto]` entries to `LOG.md`, and submits what\n"
-    "  `{hub}/auto/config.toml` allows (`--created-by hub-auto`, tag `auto`). Leave the runs it\n"
-    "  has claimed alone (see `{hub}/hub auto status`). Do not claim runs when you create them:\n"
-    "  if auto could misread a run's output, write the analysis steps (script, README, columns\n"
-    "  to watch) in its `why` or a `runo note` instead. Claims, approved branches and holds are\n"
-    "  in `{hub}/AGENTS.md` (自動運用)."
-)
-
-MEMBER_NOTE_OBSOPS = (
-    "- hub auto may visit this project on a schedule, in research mode only: its agent runs\n"
-    "  analyses with `obso run ... --slurm` within `{hub}/auto/config.toml` and appends\n"
-    "  `[research]` entries to `LOG.md`. Its runs are the ones whose `why` starts with\n"
-    "  `[research`; do not start the `why` of your own runs that way. Holds are in\n"
-    "  `{hub}/AGENTS.md` (自動運用)."
-)
+# The notes hub auto adds to a member's hub section live in sections.py with the section itself.
 
 USAGE = """usage: ./hub auto COMMAND [args]
 
@@ -4430,7 +4416,7 @@ def add_member_note(path: Path, tool: str = "runo") -> bool:
     """Put the hub auto note into the member's ``## runops hub`` section, or bring an older one up to date."""
     agents = path / "AGENTS.md"
     text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
-    note = (MEMBER_NOTE_OBSOPS if tool == "obso" else MEMBER_NOTE).format(hub=HUB)
+    note = member_note(tool, HUB)
     lines = text.splitlines()
     # Look for the note itself: the hub section mentions hub auto in other rules too.
     first = next((i for i, line in enumerate(lines) if line.startswith(MEMBER_NOTE_MARK)), None)
@@ -4443,16 +4429,13 @@ def add_member_note(path: Path, tool: str = "runo") -> bool:
         lines[first:last] = note.splitlines()
         agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return True
-    if "## runops hub" in lines:
-        start = lines.index("## runops hub")
-        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-        while end > start + 1 and not lines[end - 1].strip():
-            end -= 1
-        lines[end:end] = note.splitlines()
+    at = note_insert_at(lines)  # inside the hub:begin/end marks, or at the end of an older section
+    if at is not None:
+        lines[at:at] = note.splitlines()
         agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    else:
-        agents.write_text(text.rstrip("\n") + ("\n\n" if text else "") + "## runops hub\n\n" + note + "\n",
-                          encoding="utf-8")
+    else:  # no hub section yet: the whole of it, marks and the hub's copy included
+        lines = (lines + [""] if text.strip() else []) + section_block(HUB, path, ["member"])
+        agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return True
 
 
@@ -5023,46 +5006,11 @@ INBOX_SKELETON = """# INBOX
 agent は次の tick で読み、対応した行の末尾に「→ 済 T…（対応）」を足す。
 """
 
-RESEARCH_NOTE_MARK = "- This project runs in hub auto's research mode"
-RESEARCH_NOTE = (
-    "- This project runs in hub auto's research mode: auto's agent leads the work within\n"
-    "  `research/CHARTER.md` and `[research.{name}]` in `{hub}/auto/config.toml`. Its submissions\n"
-    "  that pass the research gate (`hub auto submit --kind research|smoke|...`) are approved in\n"
-    "  advance by the charter and that table. People add runs and analyses here as in any\n"
-    "  project (`runo`, the hub's usual approval rules; they do not count against the research\n"
-    "  budget): say in `why` what the run answers, and record results in `LOG.md` under a dated\n"
-    "  heading without `[research]`. The agent reads people's new runs and LOG entries at its\n"
-    "  next tick and folds them into its plan and `research/RESULTS.md`. It writes up\n"
-    "  people's finished runs as it does its own (claim one to write it up yourself) but never\n"
-    "  continues or cancels them. `research/PLAN.md` and `RESULTS.md` are the agent's: ask\n"
-    "  through `research/INBOX.md` (`./hub auto tell {name} \"...\"` in the hub), and hold\n"
-    "  (`./hub auto hold {name} --why ...`) only to stop the agent. Nobody but the person edits\n"
-    "  the charter."
-)
-
-
-RESEARCH_NOTE_OBSOPS = (
-    "- This project runs in hub auto's research mode: auto's agent leads the work within\n"
-    "  `research/CHARTER.md` and `[research.{name}]` in `{hub}/auto/config.toml`. Its analysis\n"
-    "  jobs (`obso run ... --slurm`, the hub's analysis-job limits, counted against that table's\n"
-    "  budget) are approved in advance by the charter and that table; its runs are the ones whose\n"
-    "  `why` starts with `[research`. People add analyses here as in any project (`obso run`, the\n"
-    "  hub's usual rules; they do not count against the research budget): say in `why` what the\n"
-    "  run answers (not starting with `[research`), and record results in `LOG.md` under a dated\n"
-    "  heading without `[research]`. The agent reads people's new runs and LOG entries at its\n"
-    "  next tick and folds them into its plan and `research/RESULTS.md`. It writes up\n"
-    "  people's finished runs as it does its own but never reruns them. `research/PLAN.md` and\n"
-    "  `RESULTS.md` are the agent's: ask through `research/INBOX.md` (`./hub auto tell {name}\n"
-    "  \"...\"` in the hub), and hold (`./hub auto hold {name} --why ...`) only to stop the agent.\n"
-    "  Nobody but the person edits the charter."
-)
-
-
 def add_research_note(path: Path, name: str) -> bool:
     """Put the research-mode note into the member's ``## runops hub`` section, or bring an older one up to date."""
     agents = path / "AGENTS.md"
     text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
-    note = (RESEARCH_NOTE_OBSOPS if member_tool(path) == "obso" else RESEARCH_NOTE).format(hub=HUB, name=name)
+    note = research_note(member_tool(path), HUB, name)
     lines = text.splitlines()
     first = next((i for i, line in enumerate(lines) if line.startswith(RESEARCH_NOTE_MARK)), None)
     if first is not None:
@@ -5074,16 +5022,13 @@ def add_research_note(path: Path, name: str) -> bool:
         lines[first:last] = note.splitlines()
         agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return True
-    if "## runops hub" in lines:
-        start = lines.index("## runops hub")
-        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-        while end > start + 1 and not lines[end - 1].strip():
-            end -= 1
-        lines[end:end] = note.splitlines()
+    at = note_insert_at(lines)  # inside the hub:begin/end marks, or at the end of an older section
+    if at is not None:
+        lines[at:at] = note.splitlines()
         agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    else:
-        agents.write_text(text.rstrip("\n") + ("\n\n" if text else "") + "## runops hub\n\n" + note + "\n",
-                          encoding="utf-8")
+    else:  # no hub section yet: the whole of it, marks and the hub's copy included
+        lines = (lines + [""] if text.strip() else []) + section_block(HUB, path, ["research"], name)
+        agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return True
 
 

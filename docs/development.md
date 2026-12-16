@@ -72,9 +72,11 @@ skill も同じ考えで置きます。hub の session に link するのは hub
   上限を上げるのは、足す行が上の基準に当たり、ほかに削れる行が無いときだけです。
 - 行を消してよいか迷うときは、消した版と残した版で同じ依頼を数件流し、振る舞いが変わらなければ消します。
   変わったら残し、理由を 1 行添えます。
-- 既にある hub は `init` し直しても `AGENTS.md`・`.hub/member_section*.md`・member の `## runops hub` の節を上書きしません。
-  新しい template に合わせるときは、agent が `templates/` と見比べて、その hub で足された規則を残しながら縮めます
-  （`.hub/member_section.md` を消すと、次の `attach`・`new` で template から作り直されます）。
+- 既にある hub は `init` し直しても `AGENTS.md`・`.hub/member_section*.md`・各置き場の README・`.gitignore` を上書きしません。
+  template を変えると、`./hub templates`（`init` と `doctor` の 1 行）が、その hub が前に見た template との差を見出しと規則の単位で
+  示します。agent がそれを読んで hub の写しに取り込み、その hub で足された規則を残しながら縮めます。member の `## runops hub`
+  の節は、`./hub relink` が `.hub/member_section*.md` から書き直すので、写しを直せば各 project に届きます。
+- `templates/` に hub へ写す file を足したら、`lib/template_diff.py` の `COPIED` にも足します（足さないと変更が知らされません）。
 
 ## テストと配布物チェック
 

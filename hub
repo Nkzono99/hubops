@@ -10,9 +10,12 @@
 #       papers: track, title and sources from each paper.toml; doctor ends with the hub's skill
 #       links and how much instruction text every session carries, lib/instructions.py)
 #   ./hub status [--peek]    run counts, active runs, changes since the last look, unwritten results
-#   ./hub relink [--check]   link the hub's own skills into .claude/.agents (member skills stay in the members), and keep the
+#   ./hub relink [--check]   link the hub's own skills into .claude/.agents (member skills stay in the members), keep the
 #       real paths of members, papers/* and the repositories linked under codes/ in .claude/settings.json
-#       permissions.additionalDirectories
+#       permissions.additionalDirectories, and write each member's hub section (## runops hub in its AGENTS.md)
+#       from .hub/member_section*.md (lib/sections.py)
+#   ./hub templates [--seen] the templates changed since the hub's own copies (AGENTS.md, member sections, the
+#       places' READMEs, auto/config.toml, .gitignore) were made or reviewed; --seen marks them reviewed
 #   ./hub codes [list]       the repositories developed from the hub (codes/): checkout, branch, worktrees
 #   ./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] --desc TEXT
 #       add a checkout as codes/NAME: links main and worktrees, working/, AGENTS.md, LOG.md, then relink
@@ -41,7 +44,7 @@
 set -u
 code=$(dirname "$(readlink -f "$0")")
 cmd=${1:-}
-usage='usage: ./hub {help|list|context|sync|doctor|update|status|relink|codes|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
+usage='usage: ./hub {help|list|context|sync|doctor|update|status|relink|templates|codes|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
        <repo>/hub init DIR'
 
 # lib/*.py need Python >= 3.11. Prefer the interpreter recorded by uvx init, then
@@ -58,13 +61,13 @@ hubpy() {
   return 1
 }
 
-# Text appended to a member's AGENTS.md (KIND runops or obsops). A hub keeps its own copies in
-# .hub/member_section.md and .hub/member_section_obsops.md.
+# The hub's copies of the section a member's AGENTS.md carries (KIND runops or obsops):
+# .hub/member_section.md and .hub/member_section_obsops.md. relink writes the section into each
+# member from them (lib/sections.py), so editing a copy reaches every member at the next relink.
 member_section() {
   local file=member_section.md
   [ "${1:-runops}" = runops ] || file="member_section_$1.md"
   [ -f "$hub/.hub/$file" ] || sed "s|{hub}|$hub|g" "$code/templates/$file" > "$hub/.hub/$file"
-  cat "$hub/.hub/$file"
 }
 
 # Whether DIR is a member project: runops (runops.toml) or obsops (obsops.toml).
@@ -89,14 +92,22 @@ if [ "$cmd" = init ]; then
     mkdir -p "$hub/.vscode" && cp -n "$code/templates/vscode-settings.json" "$hub/.vscode/settings.json" || exit 1
   fi
   [ -e "$hub/CLAUDE.md" ] || echo "@AGENTS.md" > "$hub/CLAUDE.md"
-  member_section > /dev/null
-  member_section obsops > /dev/null
+  # what a hub keeps out of git, for a hub kept in git (hub auto commits its records to it)
+  [ -e "$hub/.gitignore" ] || cp "$code/templates/hub-gitignore" "$hub/.gitignore" || exit 1
+  member_section
+  member_section obsops
   # The places a hub uses, made up front with a note each, so that a new user sees what a hub can hold.
   mkdir -p "$hub/papers" "$hub/codes" "$hub/slides" "$hub/deferred/projects" "$hub/deferred/papers" \
            "$hub/archive/projects" "$hub/archive/papers" || exit 1
   for place in projects papers codes slides deferred archive; do
     [ -e "$hub/$place/README.md" ] || cp "$code/templates/dirs/$place.md" "$hub/$place/README.md" || exit 1
   done
+  # the templates these copies come from, so that ./hub templates can tell when a later hubops changes one
+  # (hubops init records the replaced hubops's templates first, on a hub that already had copies)
+  if PY=$(hubpy 2>/dev/null); then
+    RUNOPS_HUB_DIR=$hub "$PY" "$code/lib/template_diff.py" --seed "$code/templates"
+    RUNOPS_HUB_DIR=$hub "$PY" "$code/lib/template_diff.py" --brief | grep -v 'reviewed against'
+  fi
   echo "hub directory ready: $hub"
   echo "open Codex or Claude Code in this directory; AGENTS.md explains how the agent attaches or creates projects"
   exit 0
@@ -157,6 +168,7 @@ group_ok() {
 case "$cmd" in
   list|context|sync|doctor|update) ;;
   relink) shift; relink "$@"; exit $? ;;
+  templates) shift; "$PY" "$code/lib/template_diff.py" "$@"; exit $? ;;
   sessions) "$PY" "$code/lib/sessions.py"; exit $? ;;
   status) shift; "$PY" "$code/lib/status.py" "$@"; exit $? ;;
   logs) shift; "$PY" "$code/lib/logs.py" "$@"; exit $? ;;
@@ -240,7 +252,6 @@ case "$cmd" in
         echo "!! runo init failed; $dir is left as is (not added to the hub)" >&2; exit 1
       fi
     fi
-    { echo; member_section "$kind"; } >> "$dir/AGENTS.md"
     at="$hub/projects${group:+/$group}"
     mkdir -p "$at" && ln -s "$(realpath --relative-to="$at" "$dir")" "$at/$name" || exit 1
     projects add "$name" "$(IFS=,; echo "${sims[*]}")" "$desc" "$group" || exit 1
@@ -267,7 +278,6 @@ case "$cmd" in
     dir=$(cd "$path" && pwd -P)
     at="$hub/projects${group:+/$group}"
     mkdir -p "$at" && ln -s "$(realpath --relative-to="$at" "$dir")" "$at/$name" || exit 1
-    grep -q '^## runops hub$' "$dir/AGENTS.md" 2>/dev/null || { echo; member_section "$kind"; } >> "$dir/AGENTS.md"
     projects add "$name" "$(IFS=,; echo "${sims[*]}")" "$desc" "$group" || exit 1
     relink || exit 1
     echo "attached $name -> $dir${group:+ (group $group)}"
@@ -310,5 +320,6 @@ if [ "$cmd" = doctor ]; then
   relink --check || status=1
   echo "===== instructions every session carries (AGENTS.md and skill descriptions)"
   "$PY" "$code/lib/instructions.py" || status=1
+  "$PY" "$code/lib/template_diff.py" --brief || status=1
 fi
 exit $status

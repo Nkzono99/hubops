@@ -1,0 +1,50 @@
+# What a hub keeps out of git (hubops init writes this file when the hub has none; edit it freely).
+# Keep the rules and records in git: AGENTS.md, LOG.md, notes, the links to projects, papers and codes,
+# .hub/member_section*.md, slides' cards, auto/config.toml. hub auto commits its own records itself
+# (auto/ledger.jsonl, holds.json, readers.json, proposals/, reports/ and each mail's mail.md).
+
+# made again by hubops init and ./hub relink
+/.hub/runtime/
+/.hub/python
+/.claude/skills/
+/.agents/skills/
+/.claude/settings.local.json
+__pycache__/
+*.pyc
+
+# the hub's state while it works
+/.hub/status_seen.json
+*.lock
+
+# hub auto while it runs, and each tick's prompts and outputs
+/auto/ticks/
+/auto/tmp/
+/auto/bin/
+/auto/claims/
+/auto/research/
+/auto/control.json
+/auto/heartbeat.json
+/auto/current_tick.json
+/auto/last_tick.json
+/auto/allocation.json
+/auto/loop.log
+/auto/.*/
+/auto/digest/state.json
+/auto/digest/*/input/
+/auto/digest/*/log/
+/auto/digest/*/figures/
+/auto/digest/*/mail.eml
+
+# progress slides: what ./hub slides build makes again from the cards
+/slides/*/out/
+/slides/_archive/*/out/
+/slides/logs/
+
+# codes/<name>/working/: keep the notes (*.md) of each change, not its outputs
+/codes/**/working/**
+!/codes/**/working/**/
+!/codes/**/working/**/*.md
+!/codes/**/working/.gitkeep
+
+# job logs
+logs/

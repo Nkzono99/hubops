@@ -12,7 +12,8 @@ Read the section named in a line when that line applies.
   `manifest.toml` and `out/results.json` go into git.
 - Decide what can be undone and report it. Ask before long Slurm jobs that need confirmation,
   rebuilding data products other runs depend on, push, release, deletion, changes to the claims
-  of a submission-track paper, and results that no agreed branch covers (作業の進め方: 戻せる判断).
+  of a submission-track paper, results that no agreed branch covers, and a requested value that
+  disagrees with the input (作業の進め方: 戻せる判断).
 - Name the paper a run answers in its `--why`. Conclusions for a submission-track paper come
   from `--scope full` runs whose inputs `obso stale` does not flag (the tracks are in the paper
   table under 論文).
