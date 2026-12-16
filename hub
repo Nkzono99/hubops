@@ -22,7 +22,7 @@
 #       (again on a code already added: make what is missing)
 #   ./hub codes worktree NAME TOPIC [--branch B] [--base REF]   a worktree for one change, and working/TOPIC/
 #   ./hub codes remove NAME  drop its links and relink; the checkout, worktrees and records stay (lib/codes.py)
-#   ./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N]   which worktrees can go (merged, clean, named by
+#   ./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]   which worktrees can go (merged, clean, named by
 #       no project, idle); --apply removes them and their branches and notes it in LOG.md
 #   ./hub new NAME SIM... [--group G] --desc TEXT          create ../project_NAME with runo init and add it
 #       (SIM obsops: an obsops project with obso init)

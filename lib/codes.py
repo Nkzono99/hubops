@@ -6,7 +6,7 @@
                                                             add a checkout (or clone URL into PATH first)
     codes.py worktree NAME TOPIC [--branch B] [--base REF]  cut a worktree for one change
     codes.py remove NAME                                    drop its links; the checkout, worktrees and records stay
-    codes.py tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N]   the worktrees that can go, and remove them
+    codes.py tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]   the worktrees that can go, and remove them
     (./hub codes ...; add and remove relink afterwards)
 
 A code is a directory of the hub, ``codes/NAME`` (``codes/GROUP/NAME`` in a group), that holds
@@ -26,7 +26,7 @@ clones into PATH first (by default beside the hub, like the projects of ``./hub 
 from ``--base`` (origin's default branch unless given), without setting an upstream branch.
 If the branch already exists, it is checked out instead. The command also makes ``working/TOPIC/``.
 
-``tidy`` sorts every worktree of a code (after fetching origin): **remove** when its commits are in
+``tidy`` sorts every worktree of a code (after fetching origin in every checkout at once, 60 s at most): **remove** when its commits are in
 origin's default branch, it has no uncommitted change, no member's config names it (``runops.toml``,
 ``obsops.toml`` and the case files, values and comments alike) and nothing touched it for ``--days``
 (14); **decide** when its branch is on origin but not merged (an open or dropped pull request, a pin of
@@ -492,7 +492,8 @@ def idle_days(path: Path) -> float:
 
 
 def judge(checkout: Path, base: str, wt: dict, refs: list, days: float) -> tuple[str, str]:
-    """('remove' | 'decide' | 'keep' | 'prune', why) for one worktree."""
+    """('remove' | 'decide' | 'keep' | 'prune', why) for one worktree. The cheap checks go first, so
+    ``git status`` (slow on a large tree) runs only for a worktree that could go."""
     path = wt["path"]
     if wt["prunable"] or not path.is_dir():
         return "prune", "its directory is gone (git worktree prune drops the entry)"
@@ -501,21 +502,43 @@ def judge(checkout: Path, base: str, wt: dict, refs: list, days: float) -> tuple
     used = users(path, refs)
     if used:
         return "keep", "named by " + ", ".join(used)
+    head = wt["head"]
+    merged = bool(base) and git(checkout, "merge-base", "--is-ancestor", head, base, check=False).returncode == 0
+    if not merged:
+        only = out(checkout, "rev-list", "--count", head, "--not", "--remotes") or "?"
+        if only != "0":
+            return "keep", f"{only} commit(s) only here"
+    idle = idle_days(path)
+    if merged and idle < days:
+        return "keep", f"in {base} and clean, but touched {idle:.0f} day(s) ago (--days {days:g})"
     changes = git(path, "--no-optional-locks", "status", "--porcelain", check=False).stdout.splitlines()
     if changes:
         return "keep", f"{len(changes)} uncommitted change(s)"
-    head = wt["head"]
-    merged = bool(base) and git(checkout, "merge-base", "--is-ancestor", head, base, check=False).returncode == 0
-    idle = idle_days(path)
     if merged:
-        if idle < days:
-            return "keep", f"in {base} and clean, but touched {idle:.0f} day(s) ago (--days {days:g})"
         return "remove", f"in {base}, clean, no project names it, idle {idle:.0f} days"
-    on_origin = [r.strip() for r in out(checkout, "branch", "-r", "--contains", head).splitlines() if r.strip()]
-    if on_origin:
-        return "decide", f"on {on_origin[0]} but not in {base or 'the default branch'}; clean, unnamed, idle {idle:.0f} days"
-    only = out(checkout, "rev-list", "--count", head, "--not", "--remotes") or "?"
-    return "keep", f"{only} commit(s) only here"
+    remote = (out(checkout, "branch", "-r", "--contains", head).splitlines() or ["origin"])[0].strip()
+    return "decide", f"on {remote} but not in {base or 'the default branch'}; clean, unnamed, idle {idle:.0f} days"
+
+
+FETCH_SECONDS = 60
+
+
+def fetch_all(checkouts: list[Path]) -> dict[Path, str]:
+    """Fetch origin in every checkout at once; {checkout: what went wrong} for those that failed."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(checkout: Path) -> tuple[Path, str]:
+        if not out(checkout, "remote"):
+            return checkout, ""
+        try:
+            res = subprocess.run(["git", "-C", str(checkout), "fetch", "--quiet", "origin"], capture_output=True,
+                                 text=True, timeout=FETCH_SECONDS, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        except subprocess.TimeoutExpired:
+            return checkout, f"no answer in {FETCH_SECONDS} s"
+        return checkout, "" if res.returncode == 0 else (res.stderr.strip().splitlines() or ["failed"])[-1]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return {c: why for c, why in pool.map(one, checkouts) if why}
 
 
 def removable_here(checkout: Path, place: Path, skip: Path | None = None) -> list[str]:
@@ -546,13 +569,14 @@ def cmd_tidy(args: argparse.Namespace) -> int:
         for entry in entries():
             if not entry.is_symlink() and link_target(entry / "main") and link_target(entry / "worktrees"):
                 codes.append(in_use(entry.name))
+    sys.stdout.reconfigure(line_buffering=True)
     refs = member_refs()
+    failed = {} if args.no_fetch else fetch_all([checkout for _, checkout, _ in codes])
     removable = 0
     for code, checkout, place in codes:
-        if out(checkout, "remote"):
-            res = git(checkout, "fetch", "--quiet", "origin", check=False)
-            if res.returncode != 0:
-                print(f"!! {rel(code)}: git fetch origin failed; judging from what is already fetched", file=sys.stderr)
+        if checkout in failed:
+            print(f"!! {rel(code)}: git fetch origin: {failed[checkout]}; judging from what is already fetched",
+                  file=sys.stderr, flush=True)
         try:
             base = default_base(checkout)
         except CodeError:
@@ -633,6 +657,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("topic", nargs="?", default="", help="TOPIC: only worktrees/TOPIC (its age does not count)")
     p.add_argument("--apply", action="store_true", help="remove the worktrees marked remove (and prune the gone ones)")
     p.add_argument("--elsewhere", action="store_true", help="with --apply: also those outside the code's worktrees place")
+    p.add_argument("--no-fetch", action="store_true", help="judge from what is already fetched")
     p.add_argument("--days", type=float, default=None,
                    help=f"idle days before a merged worktree can go (default {IDLE_DAYS}; 0 with TOPIC)")
     args = ap.parse_args(argv)

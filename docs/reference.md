@@ -15,7 +15,7 @@ project が増えたら `projects/` の下をグループに分けられます�
 | `./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] --desc TEXT` | checkout を `codes/NAME` に加える（link `main`・`worktrees`、`working/`、`AGENTS.md`・`LOG.md` を作って relink） |
 | `./hub codes worktree NAME TOPIC [--branch B] [--base REF]` | 変更 1 つ分の worktree を `worktrees/TOPIC` に切り、`working/TOPIC/` を作る |
 | `./hub codes remove NAME` | link だけを消して relink する（checkout、worktree、記録は残る） |
-| `./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N]` | 消してよい worktree（merge 済み、変更なし、どの project も名指ししない、N 日（既定 14）触られていない）を示し、`--apply` で worktree と branch を消して `LOG.md` に書く。TOPIC はその worktree だけを日数を見ずに扱う（merge した直後に消す） |
+| `./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]` | 消してよい worktree（merge 済み、変更なし、どの project も名指ししない、N 日（既定 14）触られていない）を示し、`--apply` で worktree と branch を消して `LOG.md` に書く。TOPIC はその worktree だけを日数を見ずに扱う（merge した直後に消す） |
 | `./hub new NAME SIM... [--group G] --desc TEXT` | `../project_NAME` に新しい project を作って加える（SIM が `obsops` なら `obso init`） |
 | `./hub move NAME GROUP` | project の link をグループ `projects/GROUP/` へ移す（`.` で `projects/` の直下へ戻す） |
 | `./hub detach NAME` | hub から外す（symlink と表の行だけを消す。実体は残る） |
@@ -170,7 +170,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 - project が build する simulator の source は、その code の worktree を指します。release の版は動かさない固定の worktree
   （`./hub codes worktree NAME v1.2.0 --branch pin/v1.2.0 --base v1.2.0`）、改造と実験は topic の worktree です。`main` は進むので、
   指すと系列の次の build と継続が黙って新しい版になります。
-- `./hub codes tidy` は origin を fetch し、worktree ごとに remove・decide・keep・prune を示します。remove は、commit が origin の既定
+- `./hub codes tidy` は各 checkout で origin を同時に fetch し（1 つ 60 秒まで。`--no-fetch` で省く）、worktree ごとに remove・decide・keep・prune を示します。remove は、commit が origin の既定
   branch に入っていて、変更（追跡していない file を含む。ignore されたものは除く）が無く、どの member の `runops.toml`・`obsops.toml`・
   case の file も名指ししておらず（値でも注釈でも）、`--days`（既定 14）日のあいだ commit も index の変更も無いものです。decide は
   origin の branch にあるが merge されていないもの、keep は project が名指しする・project の中にある・変更が残る・commit がここに
