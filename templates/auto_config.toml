@@ -17,6 +17,8 @@ sandbox = "workspace-write"  # agent が書けるのは project と auto/ だけ
 reader_timeout_min = 45      # 読み取りだけの役（点検・聞き役）1 回の時間上限
 reader_retry_hours = 6       # 失敗した reader（未契約、利用上限、時間切れ、形式違い）をこの時間は飛ばす
 keep_tick_days = 30          # auto/ticks/ を残す日数
+push_after_commit = false    # tick とメールの後の commit（project と hub の記録）を push する。upstream のある branch だけ。
+                             # origin が private で、確認なしの push を決めた hub は true にし、AGENTS.md の push の文も合わせる
 
 # 読み取りだけの役（研究モードの点検と聞き役）に使うモデル。実験（解析・計画・投入）は上の runner が行う。
 # reader `codex`（runner そのもの）は書かなくても常にある。command が PATH に無い reader と、失敗した reader は飛ばす。

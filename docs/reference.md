@@ -22,11 +22,12 @@ project が増えたら `projects/` の下をグループに分けられます�
 | `./hub archive TARGET [--why TEXT]` | 完了・停止した project か論文を `archive/` へ移す |
 | `./hub restore TARGET` / `./hub shelf` | 外したものを戻す / 外したものを一覧する |
 | `./hub help` | command の一覧を表示する（agent が使う一覧。hub の `AGENTS.md` には毎回使うものだけを書きます） |
-| `./hub sync` / `list [--json]` / `context` / `doctor` / `update` | 全 project で同じ `runo`（obsops project では `obso`）を実行する（`update` は runops project だけ。`list`・`context` の最後に、論文ごとの区分・題目・source を `paper.toml` から表示。`doctor` の最後に、skill link の検査と、下の「毎回読み込まれる指示の量」） |
+| `./hub sync` / `list [--json]` / `context` / `doctor` / `update` | 全 project で同じ `runo`（obsops project では `obso`）を実行する（`update` は runops project だけ。`list`・`context` の最後に、論文ごとの区分・題目・source を `paper.toml` から表示。`doctor` の最後に、skill link と hub 節の検査、下の「毎回読み込まれる指示の量」、雛形の変更の 1 行） |
 | `./hub status [--peek]` | 全 project の件数と active run、前回の確認以降に状態が変わった run、完了後に記録が無い run |
 | `./hub slides [status\|new\|add\|build\|archive]` | 進捗スライドを `slides/` で管理し、Typst で PDF と 1 枚ごとの PNG、動画や触れる図を動かせる HTML 版にする |
 | `./hub logs [DIR [--apply]]` | hub・各 project・論文のジョブログを場所別に数え、`--apply` で `logs/` に集める |
-| `./hub relink [--check] [-v]` | hub 自身の skill の link と、project・論文の実体 directory に対する Claude Code 設定を揃える |
+| `./hub relink [--check] [-v]` | hub 自身の skill の link と、project・論文の実体 directory に対する Claude Code 設定を揃え、各 project の `AGENTS.md` の hub 節を hub の写しから書き直す（下の「`./hub relink` と旧形式の互換」） |
+| `./hub templates [--seen]` | hub が持つ写し（`AGENTS.md`、member section、各置き場の README、`auto/config.toml`、`.gitignore`）の元の雛形のうち、写しを作った・見直した後に変わったものを、見出しと規則の単位で示す（下の「雛形が変わったとき」） |
 | `./hub sessions` | この node で各 project に開いている tmux・claude・codex |
 | `./hub term NAME` | project の tmux session に入る |
 | `./hub auto [status\|start\|pause\|resume\|stop\|tick\|enable\|...]` | 定期実行の agent（下の「定期実行の agent」）。`./hub auto help` で command 一覧 |
@@ -47,7 +48,7 @@ hub AGENTS.md by section: 作業の進め方 4.5, 自動運用（hub auto） 2.7
 - `AGENTS kB` は指示の file（`CLAUDE.md` とその `@file` の取り込み先。無ければ `AGENTS.md`）、`descr. kB` は
   `.claude/skills`（無ければ `.agents/skills`）の skill の名前と説明の合計です。`SKILL.md` の本文は skill を使うときだけ
   読まれるので数えません。
-- `hub sect. kB` は、project の `AGENTS.md` のうち `## runops hub` の節（`./hub attach` と `./hub auto enable` が書いた部分）です。
+- `hub sect. kB` は、project の `AGENTS.md` のうち `## runops hub` の節（`./hub relink` が hub の写しから書き、`./hub auto enable` が注記を足す部分）です。
 - hub の session が project や論文の file を読むと、その directory の指示も読み込まれることがあり、そのときは行の和になります。
 
 何を書いて何を書かないかの基準は [development.md](development.md) の「指示に何を書くか」にあります。
@@ -160,7 +161,27 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 - `relink` が hub の `.claude/skills/`・`.agents/skills/` に張るのは hub 自身の skill（`skills/` の `hub-slides`）だけです。project と論文の skill はそれぞれの directory に置いたままにします（session は link した skill の説明を毎回すべて読み込み、project の skill は `cd` してから使うため）。以前の `relink` が張った member の skill への link は外します。member の `.runops/skills.lock` は見比べて、古い version の skill を持つ member を知らせます。
 - member と `papers/*` の実体 directory、`codes/` の下の link が指す directory（`codes/NAME` 自身が link ならその先、directory ならその中の link の先。`codes/GROUP/NAME` のようにグループに分けてもよい。開発する repository と worktree の置き場で、`working/` の中は見ない）、hub のコードの場所は `.claude/settings.json` の `permissions.additionalDirectories` に加えます。他の設定と手で足した directory は残し、外れた member の分だけ消します。管理する一覧は `.hub/permission_dirs.json` に保存します。
+- 各 project（外したものを除く）の `AGENTS.md` の hub 節（`## runops hub`）を、hub の写し（runops project は `.hub/member_section.md`、
+  obsops project は `.hub/member_section_obsops.md`。無ければ雛形から作る）と hub auto の注記の今の文から書き直します。節は
+  `<!-- hub:begin … -->` と `<!-- hub:end -->` の間で、注記はいま節にあるものだけを残します（足すのは `./hub auto enable`・
+  `research init`、外すのは `research close`）。印の外の行は project のもので、変えません。hub 節の無い project には足します
+  （`new`・`attach` もこれで節を書きます）。写しを直すと、次の relink で全 project に届きます。書き直した project の
+  `AGENTS.md` は、その project で commit します。
+- 印の無い hub 節（以前の hubops が書いたもの）は変えずに名前を知らせます。写しと見比べ、`## runops hub` の前に
+  `<!-- hub:begin -->`、hub の行の後に `<!-- hub:end -->` を置き（写しに無い project の行は印の後へ）、もう一度 relink します。
 - 旧形式の hub 直下にある project も検出します。同名のリンクが両方にある場合は `projects/` 側を使います。
+
+## 雛形が変わったとき（`./hub templates`）
+
+`init` は、hub が直して使う写し（`AGENTS.md`、`.hub/member_section*.md`、`projects/` などの `README.md`、`auto/config.toml`、
+`.gitignore`、`.vscode/settings.json`）を、無いときに雛形から作るだけで、上書きしません。そのため hubops が雛形を直しても、
+写しには届かず、気づく機会もありません。`init` は写しの元になった雛形を `.hub/templates-seen/` に残します（既にある hub では、
+入れ替える前の hubops の雛形）。`./hub templates` はそれと今の雛形を比べ、file ごとに、足された・変わった・消えた見出しと
+規則（`- **…**` で始まる項目）を示します。`init` と `./hub doctor` の最後にも 1 行で出ます。
+
+agent は `diff -u .hub/templates-seen/FILE <hubops>/templates/FILE` を読み、hub の写しに無いものを取り込みます。hub で足した
+規則と hub の選択（push の扱い、投入の枠など）は残します。取り込んだら `./hub templates --seen` で、今の雛形を見直したものとして
+記録します。member section の写しを直したら、次の `./hub relink` で各 project に届きます。
 
 ## ジョブログの整理（`./hub logs`）
 
@@ -210,7 +231,8 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
    （`ledger.jsonl`、`holds.json`、`readers.json`、`reports/`、`proposals/`、毎日のメールの `mail.md`）を `[auto] T… の台帳` として
    hub に commit します。`.gitignore` で外したものと、状態の file（`control.json`、`claims/`、`ticks/` など）は入れません。
    `auto/config.toml` は人が `pause --wait` の後に直して、自分の変更と一緒に commit するので入れません。どちらの commit も、
-   `[auto] push_after_commit = true` なら upstream のある branch へ push します。
+   `[auto] push_after_commit = true` なら upstream のある branch へ push します（雛形では `false`。origin が private で確認なしの
+   push を決めた hub は `true` にし、hub の `AGENTS.md` の push の文も合わせます）。
 
 人の側の予約と hold:
 

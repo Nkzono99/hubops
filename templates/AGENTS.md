@@ -20,9 +20,12 @@ agent が行う。人が行う準備は hub の `init` と agent の起動まで
 - **記録は project に置く。** run の観察、結論、知見はその project の `runo note`（`obso note`）・`LOG.md`・`notes/`、
   obsops project では topic の `analysis/<topic>/README.md` に書く。
   run id は project ごとの番号なので、別 project の run は path で参照する。
-- **project の記録は確認なしで commit する。** git repository の project では、一区切りごとに自分が変えた file だけを
-  commit する（他の agent が同時に作業している。hub auto の agent が書いたものは hub auto が commit する）。
-  計算の出力と大きな file は `.gitignore` で外す。push は依頼されたときだけ。
+- **project と hub の記録は確認なしで commit する。** git repository の project と hub では、一区切りごとに自分が変えた
+  file だけを commit する（他の agent が同時に作業している。hub auto の agent が書いたものと hub の `auto/` の記録は
+  hub auto が commit する）。計算の出力と大きな file は `.gitignore` で外す。push は依頼されたときだけ（origin が private で
+  確認なしの push を決めた hub は、この文と `auto/config.toml` の `push_after_commit` を替える）。
+- **覚えておくことは file に書く。** ユーザーの指摘と決めたことは理由と日付を添えてその場所（hub・project・論文）の `LOG.md` に、
+  毎回効く規則はこの file に書く。agent の memory 機能は Codex と Claude で共有されないので使わない。
 - **外したもの（`archive/`・`deferred/`、`./hub shelf`）は名指しされたときだけ扱う。** 読むのはその場所のままでよい。
   run を投入・継続するなら先に `./hub restore` する（外したままだと sync・status・auto に出ない）。
 - **hub の file から project・論文の中の file を指すときは、実体の絶対 path で書く。** `projects/<name>/…` の
@@ -30,7 +33,7 @@ agent が行う。人が行う準備は hub の `init` と agent の起動まで
 - **戻せる判断は agent が決めて報告する。** 解析の方法と図、LOG・note・解析 README の結論、報告の書き方、
   agent が推奨を出せる選択は、推奨で進め、報告の最後に決めたことを 1 行ずつ示す。理由と採らなかった案は `LOG.md` に
   書く。聞くのは、確認が要る simulation の投入、push・release・削除、投稿の論文の主張に関わる変更、
-  事前の分岐に無い結果。
+  事前の分岐に無い結果、依頼と入力の値の食い違い（報告に書くだけでは読まれない）。
 - **run は、それが答える論文の区分に従う。** 区分は下の「論文」の表にある。どの論文のための run かは `why` に書く。
   投稿の論文のための run は確認を省かない。進捗の論文のための run と、どの論文にも使わない run では、主張の柱に
   要らない定常・収束・seed の確認は計算せず、`LOG.md` に「投稿前」として残す。

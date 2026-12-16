@@ -17,6 +17,20 @@ def runtime_source() -> Path:
     return packaged if packaged.is_dir() else Path(__file__).resolve().parents[2]
 
 
+def record_seen_templates(root: Path, templates: Path) -> None:
+    """Seed .hub/templates-seen/ from TEMPLATES (lib/template_diff.py), when it holds nothing yet."""
+    if not templates.is_dir():
+        return
+    lib = str(root / ".hub" / "runtime" / "lib")
+    sys.path.insert(0, lib)
+    try:
+        import template_diff
+        template_diff.seed(root, templates)
+    finally:
+        sys.path.remove(lib)
+        sys.modules.pop("template_diff", None)
+
+
 def initialize(directory: Path) -> None:
     """Copy runtime assets; never link a workspace to uv's disposable tool cache."""
     root = directory.expanduser().resolve()
@@ -52,6 +66,10 @@ def initialize(directory: Path) -> None:
             if previous.exists():
                 previous.rename(runtime)
             raise
+        # The hub's own copies (AGENTS.md, member sections, ...) came from the replaced hubops's templates
+        # (from these on a new hub): record those, unless something is recorded already, so that
+        # ./hub templates shows what a later hubops changed.
+        record_seen_templates(root, (previous if previous.exists() else runtime) / "templates")
 
         # init preserves AGENTS.md, CLAUDE.md, member instructions, and all project state.
         env = {k: v for k, v in os.environ.items() if k != "RUNOPS_HUB_DIR"}
