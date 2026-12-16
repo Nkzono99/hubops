@@ -6,7 +6,7 @@ description: Add a result to the hub's progress slides, or build and archive a d
 # 進捗スライド
 
 hub の `slides/` に、結果 1 つを card 1 つとして溜めていき、発表ごとの deck にまとめる。
-deck は PDF（と 1 枚ごとの PNG）になる。同じ枚を 1 file の HTML 版にも書き出し、
+deck は PDF（と 1 枚ごとの PNG）になる。同じ内容を単一の HTML ファイルにも書き出し、
 動画と触れる図はそこで動く。PDF には同じ場所に静止画が出る（下の「動画と触れる図」）。発表したら archive し、次の deck は前回からの差分だけで作る。
 
 ```
@@ -58,7 +58,7 @@ slides/
 - 要点は、今回その節で分かったことを 1 行（30 字ほど）で書く。card のタイトルを並べない。`**…**` は色が付く。
 - 1 列に収まれば 1 列、収まらなければ 2 列にし、それでも収まらなければ文字を小さくする。card を足しても行は増えない。
 - 要点の無い節は、build が名前を挙げる（表示名だけの行になる）。
-- 以前の、新規の card のタイトルを節ごとに並べる形に戻すなら、deck の先頭に `- 今回行ったこと: card` と書く。
+- 新規の card のタイトルを節ごとに並べる場合は、deck の先頭に `- 今回行ったこと: card` と書く。
 
 ## 節の組み立て：大枠から指標へ
 
@@ -94,7 +94,7 @@ INDEX.md の節に `- 段階: つなぎ方, 距離置換, …` と書く。deck 
 
 ## 1 枚の作り方
 
-図に語らせる。文で説明すると、聞き手は文と図を往復して読み解くことになる。
+図に名前と数値を入れ、本文に結論を書く。スライドの枚数に上限は設けず、発表時間に合わせて説明する範囲を選ぶ。
 
 - **図が主役。** 解析の図をそのまま、タイトルの下いっぱいに置く。配置は build が決める（横長の図は文が下、
   正方形や縦長は文が右）。多パネルの図は分割しない。
@@ -127,6 +127,8 @@ INDEX.md の節に `- 段階: つなぎ方, 距離置換, …` と書く。deck 
 
 ## card.toml
 
+以下は設定例。使う図に合わせて必要な項目を選ぶ。`movie`、`interactive`、`mesh3d`、`frames` は 1 枚に 1 種類だけ指定できる。
+
 ```toml
 section = "dust_charging"        # INDEX.md の節（project 名）
 kind = "new"                     # new（新規）| recap（おさらい。「今回行ったこと」に出ない）
@@ -141,7 +143,7 @@ limits = "単一 seed など、結果の限界（小さく出る）"
 
 [[figures]]                      # 複数並べると、枚数分のスライドになる
 file = "fig.png"                 # PNG・JPEG・SVG
-from = "/LARGE1/…/project_dust_charging/analysis/…/fig.png"   # 元の図の実体の path。変わると build が知らせる
+from = "/data/project_dust_charging/analysis/angles/fig.png"   # 元の図の実体の path。変わると build が知らせる
 sha256 = "…"
 label = "電位"                   # タイトルの後ろに付く。title = "…" なら、その枚だけ別のタイトル
 layout = "full"                  # 図を頁いっぱいに見せる枚（文は 1 行）。"bleed" は題も出さない。card の先頭に書けば全部の枚に効く
@@ -153,12 +155,15 @@ inset_to = "terrain-overview"    # inset を押したときの行き先（card �
 ai_image = "道具の名前"           # 画像生成 AI で作った絵のときだけ。図の右下に「生成AI画像」の印が出る
 movie = "growth.webp"            # HTML 版で図の場所に流す動画（webp・gif・mp4・webm）。PDF と PNG には file が出る
 loop = false                     # mp4・webm を最後のコマで止める（既定は繰り返し。webp・gif は file 自体の設定）
-interactive = "viewer.html"      # movie の代わりに、HTML 版で図の場所に置く触れる図（1 つの HTML）
+
+[[figures]]                      # HTML 版で操作できる図
+file = "viewer.png"              # PDF と PNG に出す静止画
+interactive = "viewer.html"      # 図の場所に埋め込む HTML ファイル
 preload = true                   # 重い触れる図を、前の枚を見ている間に裏で読み込んでおく
 
 [[figures]]                      # build が BEACH の run から作る 3D の図（下の「build が作る図」）
 [figures.mesh3d]
-runs = ["/LARGE1/…/R20261111-0002--…", "/LARGE1/…/R20261111-0003--…"]
+runs = ["/data/project_dust_charging/runs/R20261111-0002", "/data/project_dust_charging/runs/R20261111-0003"]
 labels = ["天頂角 45°", "天頂角 60°"]
 
 [[figures]]                      # build がコマの画像から作るスライダーの図
@@ -179,7 +184,7 @@ table = "values.csv"             # 1 行目が見出し。数値の列は右寄�
 title = "放出分布ごとのシースの値"   # ** で囲んだ cell は色が付く。収まる最大の文字（20〜12 pt）で組まれる
 
 [source]                         # 出どころ。スライドには出ない
-read = "/LARGE1/…/project_dust_charging/analysis/…/README.md"
+read = "/data/project_dust_charging/analysis/angles/README.md"
 runs = "R20261111-0002 R20261111-0003"
 asof = "2026-11-14"
 ```
@@ -202,8 +207,8 @@ card の directory に `make_fig.py` と `data.csv` を置き、PNG を同じ場
   import sys
   from pathlib import Path
   HERE = Path(__file__).resolve().parent
-  hub = next(p for p in HERE.parents if (p / ".hub" / "runtime").is_dir())
-  sys.path.insert(0, str(hub / ".hub/runtime/lib/slidestyle"))
+  hub = next(p for p in HERE.parents if (p / ".hub").is_dir() and (p / "hub").is_file())
+  sys.path.insert(0, str((hub / "hub").resolve().parent / "lib/slidestyle"))
   import slidefig as sf
 
   fig, ax = sf.figure("below")                       # 置かれる枠の形。"beside"・"full"・"bleed"・"inset"・"corner"
@@ -229,7 +234,7 @@ card の directory に `make_fig.py` と `data.csv` を置き、PNG を同じ場
 - **文字と数値は黒か灰色。** 色は系列の識別だけに使う。格子と軸は薄くする（どちらも `slidefig` の既定）。
 - **色の向きを量の意味に合わせる。** 上昇・正の値は暖色（淡い橙から濃い赤茶）、低下・負の値は青で塗る。
   正負の両方があれば発散の尺度にする（上の `sf.signed`）。
-- 以前の card の `make_fig.py`（rcParams を頭に並べた形）は動くのでそのままでよい。描き直すときに `slidefig` に替える。
+- 既存の `make_fig.py` で rcParams を直接設定している場合は、図を描き直すときに `slidefig` に替える。
 - 実行は、図の library がある Python で、site の規則に従う。描いた図の `[[figures]]` には `from` を書かず、
   `[source]` の `data` に元の file を書く（`from` は写した図が元と同じかを確かめるためのもの）。
 
@@ -303,16 +308,15 @@ HTML 版では、動画や触れる図の枚はまず PDF と同じ静止画を�
   元の図が写しの後に更新された（図を写し直すか、古い図のまま出す理由を `limits` に書く）、
   動画と静止画の縦横比が違う、動画が大きい。
 
-検査は見た目を見ない。足した枚・直した枚は PNG を開いて、次を 1 つずつ確かめる。
+自動検査の後、追加・修正したスライドの PNG を開き、次の点を確かめる。
 
 - label や矢印が、曲線・凡例・軸の文字・隣のパネルに重なっていないか。指している場所は合っているか。
 - 文と label が、図と食い違っていないか（色、向き、段の順、単位、符号）。図を見ながら 1 語ずつ照合する。
-  作った本人には、書いたつもりのものが見えてしまう。
 - 図の中の文字が潰れていないか。隅の小さな図は目印として読めるか。図の隅に置いた inset が曲線や label を隠していないか。
 - `layout = "full"` の枚で、図の下の文が頁の下端やページ番号に当たっていないか。
 - 余白が片側に偏っていないか。
 
-位置合わせは 2〜3 回の往復になる。開いていない枚は、開いていないと報告する。
+位置を直したら再度 build し、目視確認した範囲と未確認の範囲を報告する。
 正式な発表の前に依頼があれば、元の資料を見ていない別の agent に PNG だけを渡して講評を受ける。
 講評は「通すのに必要」と「改善案」の 2 つに分けて返してもらう。
 
@@ -321,15 +325,3 @@ HTML 版では、動画や触れる図の枚はまず PDF と同じ静止画を�
 `./hub slides archive DECK` で `_archive/` へ移す。使っていた `_library` の card は写しが入り、当時の deck を
 再現できる。次の deck は `./hub slides new` で空から始め、おさらいは `_library` から足す。
 発表した card のうち、次も使う説明（設定、模式図、モデルの説明）は `_library/<project>/` へ移すことを提案する。
-
-## この作り方の由来
-
-- 図の大きさ、文の量、図への書き込みは、利用者の過去の進捗スライドと、試作への指摘（2026-11-20）に合わせた。
-  一般的なスライドの規則（1 枚に図 1 パネル、枚数の上限、タイトルは必ず文）は採っていない。枚数に上限は無く、
-  発表者が飛ばして重みを調整する。
-- 2026-12-14 に書式を見直した（12/16 の deck、111 枚で調べた）。「今回行ったこと」は card を足すたびにあふれ、収めるために card を
-  まとめていたので、節ごとの 1 行にした。図は頁の 59% が上限だったので、図を見せる枚の `layout` を足した。72 pt の inset は読めない
-  ものが多く、隅に置く形とリンクを足した。節の中の位置は左下（節の名前つき）と右下を試し、右下にした（2026-12-15）。`make_fig.py` が毎回同じ書式の設定を写していたので `slidefig` にまとめ、色は色覚の検査を
-  通した順に決めた。表は使ってよいものとし、12 pt まで小さくなったときだけ知らせる。
-- 既存の slide 作成 skill の調査から採ったもの: 描画した画像を見て直す（作者は期待したものを見てしまう）、
-  あふれたら文字を縮めず分ける、見た目の講評には欠陥の名前を渡す、機械的に検査できることは検査に任せる。

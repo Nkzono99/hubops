@@ -1,5 +1,5 @@
 # hub auto の設定。今の状態は ./hub auto status、command は ./hub auto help。
-# 変えた値は次の tick から効く（ループの再起動は要らない）。
+# 編集中の変更を保護するため、稼働中は ./hub auto pause --wait の後で編集し、./hub auto resume で再開する。
 # core-h はすべて物理コア（--rsc の p × c）× 時間で数える。
 
 [auto]
@@ -33,6 +33,7 @@ push_after_commit = false    # tick とメールの後の commit（project と h
 # kind = "agy"
 # args = ["--model", "gemini-4-neon-xhigh"]
 
+# 利用先に合わせて、以下の partition 名、予算、解析 job の上限を確認する。
 [budget]
 window_days = 7              # 直近この日数に投入した分を数える（終わった job は実績、他は cores × walltime）
 total = 50000                # 合計（継続・派生・解析 job）
@@ -59,7 +60,7 @@ job_keys = ["walltime", "partition", "pre_commands", "memory", "job_name"]
 
 # 研究モード（agent が charter の範囲で研究を進める project。始め方は docs/research-mode.md）。
 # [projects.NAME] に mode = "research" と書き、この表を足す。./hub auto research init NAME で research/ の雛形を作る。
-# 値の意味は docs/reference.md。
+# 以下は設定例。期間、基準 run、計算資源を対象に合わせる。値の意味は docs/reference.md を参照。
 #
 # [research.NAME]
 # charter = "research/CHARTER.md"
@@ -87,9 +88,9 @@ job_keys = ["walltime", "partition", "pre_commands", "memory", "job_name"]
 # early_check_min = 30          # 起動からこの分数たっても進捗が動かない run を agent に見せる
 # wake_min = 5                  # この分数ごとに queue を見て、auto の job が抜けていたらこの project だけ tick を回す（0 なら次の tick を待つ）
 # review_hours = 24             # この時間ごとに（LOG が変わっていれば）別の agent が読み取りだけで研究を点検し、研究の agent が答える（0 で止める）
-# review_readers = ["codex", "claude", "gemini"]      # 点検者。毎回この中から使えるものを 1 つランダムに選ぶ（省略は codex）
+# review_readers = ["codex"]    # 点検者。複数なら利用可能な中から 1 つ選ぶ。追加の reader は [readers.NAME] に登録する
 # directions_hours = 72         # この時間ごとに（LOG が変わっていれば）聞き役に「どこへ進むと面白い成果になるか」を聞き、研究の agent が答える（0 で止める）
-# directions_readers = ["codex", "claude", "gemini"]  # 聞き役。使えるもの全部に同じ問いを別々に聞く（省略は codex）
+# directions_readers = ["codex"]  # 聞き役。登録した reader のうち、ここに指定した利用可能な全員に別々に聞く
 #
 # [research.NAME.fixed]          # 固定値（問いを決める値だけ）。run の入力（flat な key）と照合し、違えば投入しない。
 #                                # ほかの key は agent が決める。固定値を置かない project ではこの表を書かない
