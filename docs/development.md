@@ -21,7 +21,7 @@ cd hubops
 
 ## 指示に何を書くか（`AGENTS.md` と skill）
 
-hub・project・論文の `AGENTS.md` と skill の説明は、session のたびに全部読み込まれます。`templates/AGENTS.md`、
+hub・project・論文の各ディレクトリで、エージェントは作業開始時にその場所の指示と skill の説明を読みます。`templates/AGENTS.md`、
 `templates/member_section*.md`、`lib/auto.py` が member に足す注記、`skills/` を変えるときは、1 行ごとに次を問い、
 どれにも当たらない行は書きません。
 
@@ -29,18 +29,15 @@ hub・project・論文の `AGENTS.md` と skill の説明は、session のたび
    言われなくてもすること（差分を見てから commit する、図に軸の名前を書く）は書きません。
 2. **その環境やその repository でしか分からない事実か。** 例: `runo` は cwd から `runops.toml` を探す、
    `projects/<name>/` の link は `archive`・`defer`・`move` で動く。
-3. **実際に起きた失敗から来たか。** そうなら規則 1 行と出来事 1 行で書き、経緯は hub の `LOG`・`FEEDBACK` に置きます。
+3. **実際に起きた失敗から来たか。** 再発を防ぐための条件と対処を書きます。個別の経緯は運用先の `LOG.md` や `FEEDBACK.md` に残します。
 4. **毎回の判断に要るか、ある作業のときだけ要るか。** 毎回要るものだけを `AGENTS.md` に書きます。ある作業のときだけ
    要るものは、その作業で読む場所に置きます（project を加える手順は `projects/README.md`、論文を加える手順は
    `papers/README.md`、command の一覧は `./hub help`、skill の本文）。
 5. **状態から導けるか。** project・論文・command・skill の一覧と現状は書かず、`./hub list`・`context`・`status`・`help` と
    ハーネスの skill 一覧に任せます。表の「内容」は目的 1 行です。
 
-runops（project の管理区間）と paperops（論文の管理区間と skill）も、この基準で書きます。
-
-日付付きの出どころ（「（2026-11-21 ユーザー）」）は、古い既定を上書きしたことを示すときだけ残します。
-site 固有の注意（スケジューラの option、partition）は hub の template に入れず、site 用の plugin か project の
-job 手順に置きます。hub はどの site にも置けるようにします。
+特定の利用者の判断や日付、計算機固有の手順は、運用先の hub や project に記録します。
+配布する指示には、どの環境で何を確認する必要があるかを書きます。
 
 ### 規則ごとの正本
 
@@ -68,7 +65,7 @@ skill も同じ考えで置きます。hub の session に link するのは hub
 ### 量を測る・減らす
 
 - `./hub doctor` の最後の表が、各階層で毎回読み込まれる量です（[reference.md](reference.md) の「毎回読み込まれる指示の量」）。
-- `tests/test_instructions.py` は template の大きさに上限を置いています（hub の `AGENTS.md` 12 kB、member section 1.5 kB）。
+- `tests/test_instructions.py` は template の大きさに上限を置いています（`AGENTS.md` は 12,400 バイト、runops 用の節は 1,500 バイト、obsops 用の節は 2,000 バイト）。
   上限を上げるのは、足す行が上の基準に当たり、ほかに削れる行が無いときだけです。
 - 行を消してよいか迷うときは、消した版と残した版で同じ依頼を数件流し、振る舞いが変わらなければ消します。
   変わったら残し、理由を 1 行添えます。
@@ -86,7 +83,8 @@ uv build
 python3 tests/check_distribution.py dist
 ```
 
-- 単体テストは標準ライブラリだけで動きます（Python 3.11 以上）。HPC では環境の規則に従って計算ノードで実行してください。
+- 単体テストには Python 3.11 以上を使います。Matplotlib と NumPy がない場合は `slidefig` の描画テストがスキップされます。
+  HPC では、テストを実行できるノードと資源の上限を利用環境の規則で確認してください。
 - `tests/check_distribution.py` は wheel と sdist をそれぞれ `uvx` で実行し、キャッシュ削除後の `./hub`、project の attach・detach、編集した規則を保持する再初期化を確かめます（`uv` とネットワーク接続を使います）。
 
 ## README の図

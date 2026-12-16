@@ -584,10 +584,8 @@ def mark_typst(m: dict, fw: float, fh: float) -> str:
 
 
 def trail_typst(page: dict) -> str:
-    """Where the slide is in its section, in small type beside the page number: the steps of the
-    section with this slide's `stage` dark. Nothing for a slide whose card gives no stage.
-    (2026-12-15 user: at the lower right. A fuller form at the lower left, with the section's name
-    and a mark on recap slides, was tried beside it and dropped.)"""
+    """Show the section steps beside the page number at the lower right.
+    Highlight the current stage and omit the trail on slides without a stage."""
     if not page.get("stage"):
         return ""
     steps = '#text(fill: faint, " › ")'.join(
@@ -653,8 +651,7 @@ def agenda_blocks(sections: list[dict], pages: list[dict], scale: float = 1.0, b
     name and, under it, its 要点 (one line on this time's result, written in INDEX.md). ``by_card`` lists
     the titles of the section's new cards instead (the deck says ``- 今回行ったこと: card``).
 
-    By section since 2026-12-14: the list by card grew with every card, ran off the page, and cards
-    were merged only to make it fit."""
+    Grouping by section keeps the agenda length independent of the number of cards."""
     blocks = []
     for sec in sections:
         name = sec["meta"].get("表示名", sec["name"])
@@ -681,7 +678,7 @@ def agenda_column(blocks: list[str], members: list[int], scale: float = 1.0, gap
 
 def agenda_splits(n: int) -> list[list[list[int]]]:
     """The layouts to try: one column for a single section, else every split into two (in order).
-    Two columns even when one would fit (2026-11-26 user: the list reads better in two columns)."""
+    The full-width, single-column check for section summaries is in agenda_layout."""
     if n < 2:
         return [[list(range(n))]]
     return [[list(range(k)), list(range(k, n))] for k in range(1, n)]
@@ -690,8 +687,8 @@ def agenda_splits(n: int) -> list[list[list[int]]]:
 def agenda_layout(tall: dict[tuple[float, int, int], float], n: int, one: float | None = None) -> tuple[float, list[list[int]], bool]:
     """The largest type in AGENDA_SCALES at which the list fits, the columns, and whether it fits.
     ``tall[(scale, a, b)]`` is the measured height of blocks a..b-1 set as one column: the columns are
-    measured whole, since a sum of the blocks missed the paragraph spacing Typst puts between them
-    (2026-12-09: the last section ran off the page while the check said it fit). ``one`` is the height
+    measured whole, since a sum of the blocks missed the paragraph spacing Typst puts between them,
+    which can push the final section off the page. ``one`` is the height
     of the whole list in a single column of the full width, at full size: a list by section that fits
     so stays in one column, read from top to bottom."""
     room = BOTTOM - AGENDA_Y
