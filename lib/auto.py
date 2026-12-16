@@ -231,8 +231,8 @@ def write_json(path: Path, data) -> None:
 def try_lock(name: str, block: bool = False):
     """An exclusive flock on ``auto/NAME``, or ``None`` when another process holds it.
 
-    flock on /LARGE0 and /LARGE1 (Lustre) holds across login nodes, and the kernel drops it
-    when the process dies, so a crashed loop or tick leaves nothing to clean up.
+    Coordination across hosts requires a shared filesystem with cross-host flock support.
+    The kernel releases the lock when the process exits, even after a crash.
     """
     AUTO.mkdir(parents=True, exist_ok=True)
     handle = open(AUTO / name, "a+")
@@ -467,9 +467,8 @@ def reserved(job: dict) -> float:
 def attempt_hours(attempt: dict, job: dict) -> float:
     """Hours one attempt of a job ran.
 
-    A finished attempt counts the scheduler's ``elapsed``. ``finished_at`` is not the end of the job
-    when runops learned of it from a sync (a TIMEOUT leaves no exit file, so it is the time of the
-    sync: R20261129-0002 ran 1 h and was counted as 1 h 53 min). Without ``elapsed`` the span
+    Prefer the scheduler's ``elapsed`` for a finished attempt. After a timeout without an
+    exit file, ``finished_at`` may be the time of a later sync. Without ``elapsed`` the span
     finish − start counts, but no more than the walltime. A running attempt counts up to now.
     """
     start = parse_time(attempt.get("started_at", ""))

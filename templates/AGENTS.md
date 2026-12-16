@@ -47,11 +47,9 @@ agent が行う。人が行う準備は hub の `init` と agent の起動まで
   （解析 script、記録の下書き、依頼の独立した部分）に着手する。走っている job が読む file と CI 中の branch は
   変えず、依頼に無い作業は足さない。進めるものが無ければ待つだけでよい。
 
-
-`./hub` は読み取りと保守の道具で、run を変える `runo`・`obso` は対象 project の中で実行する。全体の進捗は
-`./hub sync` → `./hub status` で答える（作業の途中で見るだけなら、前回の確認の印を動かさない `status --peek`）。
-project と論文の一覧は `./hub list`、各 project の入口は `./hub context`、ほかの command は `./hub help` と
-`./hub auto help` にある。
+run を変える `runo`・`obso` は対象 project の中で実行する。全体の進捗は
+`./hub sync` → `./hub status` で答える（途中経過は `./hub status --peek` で確認する）。
+一覧は `./hub list`、各 project の入口は `./hub context`、コマンドは `./hub help` と `./hub auto help` で確認する。
 
 ## 論文
 
@@ -61,7 +59,7 @@ project と論文の一覧は `./hub list`、各 project の入口は `./hub con
 | dir | source | 内容 |
 |---|---|---|
 
-表は手で保ち、「内容」は「区分: 投稿。」で始まる 1 行にする。区分・題目・source の正本は論文の `paper.toml` で、
+表は手で更新し、「内容」は「区分: 投稿。」か「区分: 進捗。」で始まる 1 行にする。区分・題目・source の正本は論文の `paper.toml` で、
 `./hub list`・`./hub context` の最後に出る。論文を加える・外す手順は `papers/README.md`。
 
 - **論文の作業は論文の中で行う。** `cd papers/<name>` し、その `AGENTS.md` と `pops context` に従う。主張・図・本文の
@@ -90,11 +88,11 @@ worktree で開発する（手順は `codes/README.md`）。commit は確認な�
 
 ## 自動運用（hub auto）
 
-`./hub auto` のループは、`auto/config.toml` で有効にした project を一定間隔で `runo sync` し、完了・失敗から
-しばらくたっても記録の無い run を agent に解析させ、明らかに必要な継続と小さい派生、人が承認した分岐を週の予算内で
-投入させる。設定・状態・記録は `auto/` にあり、何をしたかは `./hub auto usage`、いまの状態は `./hub auto status`。
+hub auto は対象 project を定期的に同期し、未記録の run を解析する。通常は runops の継続・小規模な派生・
+承認済みの分岐を週の予算内で投入する。履歴は `./hub auto usage`、状態は `./hub auto status` で見る。
 
-- **有効にする project は人が決める。** `./hub auto enable NAME` / `disable NAME`（runops project だけ）。
+- **対象は人が決める。** `./hub auto enable NAME` / `disable NAME`。obsops は研究モード専用で、先に
+  `mode = "research"` と `[research.NAME]` を設定する。人が作る obsops の run の `why` は `[research` で始めない。
 - **auto の枠内の投入は承認済み。** 有効な project で `hub auto submit` の検査（`auto/config.toml` の予算、継続の条件、
   重複、承認済みの分岐の上限）を通った投入は、事前確認の規則の例外とする。枠を超えるものは提案に積まれ、
   `./hub auto approve N` で投入する。
@@ -107,7 +105,7 @@ worktree で開発する（手順は `codes/README.md`）。commit は確認な�
 - **研究モードの project は agent が進め、人も run と解析を足せる。** `auto/config.toml` で `mode = "research"` の
   project は、agent が `research/CHARTER.md`（人が書く）と `[research.NAME]` の枠の中で次の計算まで決め、研究の gate を通った
   投入は承認済みとする。人の session もほかの project と同じ規則で run を作って投入し、解析してよい（研究の枠には数えない）。
-  run の `why` に答える問いを、結果は `LOG.md` に `[research]` を付けない見出しで書くと、agent が次の tick で読んで計画と
+  run の `why` に答える問いを、結果は `LOG.md` に `[research]` を付けない日付入りの見出しで書くと、agent が次の tick で読んで計画と
   `research/RESULTS.md` に取り込む。`research/PLAN.md` と `RESULTS.md` への注文は `./hub auto tell NAME "..."`
   （`research/INBOX.md`）に書き、agent を止めたいときだけ `./hub auto hold NAME --why ...` する。charter と
   `auto/config.toml` を直すのは `./hub auto pause --wait` の後で、直したら `resume`（agent が動いている間の変更は戻される）。役の分担と設定は

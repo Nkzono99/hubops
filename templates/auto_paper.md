@@ -14,7 +14,7 @@
 - 書くのは論文の directory の中だけ: `BRIEF.md`、`LOG.md`（追記）、`notes/`。
 - `$project_dir`、hub、他の論文は読むだけ（sandbox が書き込みを拒む）。
 - job の投入（sbatch、runo submit、hub auto submit）、simulation、重い解析はしない。login node で数秒の読み取りと集計だけ。
-- この版では本文（`manuscript/`）と図は作らない。BRIEF と LOG だけを書く。
+- 本文（`manuscript/`）と図は作成・変更しない。
 - git の commit と push はしない（終わった後に hub auto が commit する）。
 - 題と見出しは標語にせず、平らな言い方にする。
 

@@ -34,8 +34,9 @@ project が増えたら `projects/` の下をグループに分けられます�
 
 ## 毎回読み込まれる指示の量（`./hub doctor`）
 
-`./hub doctor` は最後に、hub・各 project・各論文で session が毎回読み込む指示の量を表にします（`lib/instructions.py`。
-`--json` で同じ数値）。次は表示の例です。
+`./hub doctor` は最後に、hub・各 project・各論文の指示と skill の説明のサイズを表示します。
+この集計だけを JSON で得るには、`uvx` で初期化した hub の直下で
+`python3 .hub/runtime/lib/instructions.py --json` を実行します（Python 3.11 以上）。次は表示の例です。
 
 ```text
 place                          AGENTS kB  hub sect. kB  skills  descr. kB  every session kB
@@ -72,7 +73,7 @@ projects/
 ```
 
 - **project は名前だけで呼びます。** グループは link を並べ替えるだけで、`./hub term NAME`、`auto/config.toml` の
-  `[projects.NAME]`、hub auto の `PROJECT/RUN`、`./hub sessions` などはこれまでどおり名前（`dust_charging`）で指します。
+  `[projects.NAME]`、hub auto の `PROJECT/RUN`、`./hub sessions` などは名前（`dust_charging`）で指します。
   そのため名前は hub 全体で 1 つにします（`new`・`attach` は別のグループにある同じ名前も断り、`./hub relink`・`doctor` は重なりを警告します）。
 - **入れる・移す**: `./hub new NAME SIM... --group dust --desc ...`、`./hub attach NAME PATH SIM... --group obs --desc ...`、
   既にある project は `./hub move NAME dust`（`./hub move NAME .` で直下へ戻す）。グループの directory は必要なときに作られ、
@@ -81,10 +82,10 @@ projects/
   後ろへ動かします（グループの最初の 1 件は元の位置のまま）。`slides/` の card と表に link 経由で書かれた path
   （`projects/NAME/…`）は、外すときと同じく実体の絶対 path に書き換えます。`.claude/settings.json` の作業 directory は
   実体の path なので変わりません。
-- **見え方**: `./hub list`・`sync` などの見出しと `./hub status` は `===== dust/dust_charging` のようにグループ付きで出し、
+- `./hub list`・`./hub sync`・`./hub status` の見出しには `===== dust/dust_charging` のようにグループ名も表示されます。
 - **外す・戻す**: `./hub defer` と `archive` は、グループの中の project も `deferred/projects/NAME` のように平らに置き、
   グループを `.hub/shelf.toml` に残します。`restore` は元のグループへ戻します（外している間に `./hub move NAME G` で戻し先を変えられます）。
-- hub の file から project の中を指すときは、これまでどおり実体の絶対 path で書きます。`projects/NAME/…` と書いた path は
+- hub の file から project の中を指すときは、実体の絶対 path で書きます。`projects/NAME/…` と書いた path は
   グループへ移すと届かなくなります（slides は上のとおり書き換えますが、`AGENTS.md` の本文や `docs/` は書き換えません）。
 
 ## 外す・戻す（`./hub defer` / `archive` / `restore` / `shelf`）
@@ -97,7 +98,7 @@ deferred/projects/NAME, deferred/papers/NAME   後回し（./hub defer）
 archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive）
 ```
 
-- 動くのは symlink だけで、実体の directory はそのままです。`projects/` と `papers/` には使っているものだけが残ります。実体は Claude Code の作業 directory にも残すため、hub から読み書きするときに確認は出ません。
+- 動くのは symlink だけで、実体の directory はそのままです。`projects/` と `papers/` には使っているものだけが残ります。実体のパスは Claude Code の `permissions.additionalDirectories` にも残ります。
 - 外したものは `./hub list`・`context`・`sync`・`doctor`・`update`・`status`・`sessions`・`logs` に出ず、skill の version の見比べにも数えません。hub auto もその project では tick も投入もしません（`auto/config.toml` は残すので、戻せば再開します）。
 - hub の `AGENTS.md` の表の行は `.hub/shelf.toml` に移り、`restore` で表の末尾に戻ります。`./hub status` と `./hub list` の最後に `shelf: deferred 1 (trial_x until 12-01), archived 2 — ./hub shelf` のような 1 行が出ます。`--until` の日を過ぎた後回しには `due` が付きます。
 - `slides/` の card と表に `projects/NAME/…` と link 経由で書かれた path は、外すときに実体の絶対 path へ書き換えます（`out/`・`logs/` は作り直されるので触りません）。`./hub slides add` が書く `from`・`read` は、はじめから実体の path です。hub の file から project・論文の中を指すときは、手で書くときも実体の path にします。
@@ -113,6 +114,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 | 投稿 | `submission` | 推奨案を添えて著者に見せ、答えを待つ | 答え合わせを提案し、原稿は依頼を受けてから直す | 省かない |
 | 進捗 | `progress` | 推奨案を反映し、論文の `LOG.md` に変えたこと・理由・採らなかった案を残して報告する | 判定から原稿の更新まで進める | BRIEF の「これから要る計算」に「投稿前」として積む |
 
+進捗の論文でも、BRIEF が `approved` なら主張・発見・載せないものの変更には事前に著者の確認が必要です。
 投稿すると決めたら `submission` に替え、積んだ確認を著者に見せます。simulation の投入、push、release は、どちらの区分でも
 事前に確認します。論文の中での規則は paperops（`track` を扱う版）の管理区間と `pops context` が示します。
 
@@ -121,8 +123,6 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 - **前回の確認以降に状態が変わった run**: 状態は実行のたびに `.hub/status_seen.json` に残ります。`--peek` は残さないため、エージェントが作業の途中で状態を見ても、人への報告の差分が消えません。
 - **完了後に記録が無い run**: 完了した日以降の `LOG.md` の項目、`notes/*.md`、解析 topic の `.md`・`.csv`・`.json`、`runo note` のどこにも run id が出てこない run を数えます。見出しに「進捗確認」を含む LOG の項目は記録に数えません。run id がファイルに載っているかだけを見る粗い目安で、結論が書かれたことまでは確かめません。
 
-以前の board.html は生成されません。project の解析 README と既存のスライドは引き続き使えます。
-
 ## 進捗スライド（`./hub slides`）
 
 `build` と `status` に出る `out/deck_YYYYMMDD_hhhhh.pdf` と `.html` をダウンロードに使います。
@@ -130,9 +130,21 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 `out/` に残るのは最新版だけで（build し直すと前の版は消えます）、`deck.pdf` と `deck.html` はそれを指します。ファイル名は `check.json` の `files` からも読めます。
 1 枚ごとの PNG は `out/png/`、確認用のスクリーンショットや作業用のファイルは `out/tmp/` に置きます。
 
-結果 1 つを card（`card.toml` と図または CSV 表）にして project ごとの節に足し、Typst で PDF と 1 枚ごとの PNG にします。同じ枚は 1 file の HTML 版（`out/deck.html`）にもなり、`movie` を書いた図は動画が流れ、`interactive` を書いた図は触れる HTML になります（PDF には静止画）。HTML 版はホイールでも送れ、↓ か G で節ごとの一覧、S で左にスライドの一覧（サイドバー）を出せます。図は PNG・JPEG・SVG を使えます。BEACH の run の 3D の表面（`[figures.mesh3d]`）と、画像をスライダーで切り替える図（`[figures.frames]`）は、card にデータを書けば build が作ります。発表後は archive し、次の deck は前回からの差分だけで作ります。画像生成 AI による図には `ai_image` で印を付けられます。
+結果ごとに `card.toml` と図または CSV 表をまとめた card を作り、`INDEX.md` の該当する節に追加します。
+`./hub slides build DECK` は Typst を使い、同じ内容を PDF・PNG・単一の HTML ファイルに出力します。
 
-2 枚目の「今回行ったこと」は節ごとの 1 行です（`INDEX.md` の節に `- 要点: …`。card のタイトルを並べる以前の形は deck の先頭に `- 今回行ったこと: card`）。図を頁いっぱいに見せる枚は card に `layout = "full"`（題も外すなら `"bleed"`）、測った場所の小さな図は `inset`（題の右。`inset_at` で図の隅）で、切り出し元の枚へのリンクになります。card に `stage = "全体像"` のように書くと、節の中の位置（設定 › 全体像 › 測る場所 › 指標）がページ番号の左に出ます（deck の先頭の `- 現在地: なし` で出さない）。slide 用の図を matplotlib で描くときの書式（枠に合う大きさ、本文と同じ大きさの文字、色）は `lib/slidestyle/slidefig.py` にまとめてあり、card の `make_fig.py` から `.hub/runtime/lib/slidestyle` を path に足して `import slidefig` します。
+- PNG・JPEG・SVG の図を使えます。HTML では `movie` で動画を、`interactive` で操作できる図を表示できます。
+  PDF と PNG には `file` で指定した静止画が入ります。画像生成 AI で作った図には `ai_image` で印を付けられます。
+- BEACH の表面を回転できる 3D 図（`[figures.mesh3d]`）と、画像をスライダーで切り替える図（`[figures.frames]`）は、
+  データの場所を指定すると build が生成します。動画や操作できる図の指定は 1 枚につき 1 種類です。
+- HTML 版ではホイールでページを送り、↓ または G で節ごとの一覧、S でサイドバーを開けます。
+- 2 枚目の「今回行ったこと」には新しい card がある節の `- 要点: …` を 1 行ずつ表示します。
+  card の題を並べる場合は `INDEX.md` の先頭に `- 今回行ったこと: card` と書きます。
+- 図を大きく見せるには `layout = "full"`、題も省くには `"bleed"` を指定します。`inset` で測定箇所を示す小さな図を置き、
+  `inset_at` で位置を指定できます。`stage = "全体像"` などを指定すると節の中の位置がページ番号の左に出ます。
+  デッキ全体で隠すには `INDEX.md` の先頭に `- 現在地: なし` と書きます。
+- matplotlib で作図するときは [slidefig.py](../lib/slidestyle/slidefig.py) を使うと図の大きさ、文字、色をそろえられます。
+- 発表後は `./hub slides archive DECK` で保存し、次の発表分は新しいデッキにまとめます。
 
 - 書式: [lib/slides.py](../lib/slides.py) の冒頭
 - 作り方: [skills/hub-slides/SKILL.md](../skills/hub-slides/SKILL.md)
@@ -152,7 +164,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 - `--clone URL` は PATH（既定は hub の隣の `NAME`）に clone してから加えます。
 - `./hub codes worktree NAME TOPIC` は origin を fetch し、`worktrees/TOPIC` に新しい branch（既定は TOPIC）を `--base`（既定は origin の
-  既定 branch）から切ります。base を追跡しない branch にするので、push は同じ名前の branch へ行きます。同じ名前の branch が既にあれば、
+  既定 branch）から切ります。新しい branch に upstream は設定しません。同じ名前の branch が既にあれば、
   それを checkout します。`working/TOPIC/` も作ります。
 - `./hub codes remove NAME` は link の `main` と `worktrees` だけを消します。`codes/NAME` の記録は残り、`./hub codes add NAME PATH` で
   戻せます。`codes/NAME` 自身が checkout への link のもの（relink が数える形）は一覧と `remove` だけが扱います。
@@ -189,8 +201,8 @@ agent は `diff -u .hub/templates-seen/FILE <hubops>/templates/FILE` を読み�
 
 ```bash
 ./hub logs
-./hub logs projects/dust_charging/analysis/zenith-angle-dependence-20261104
-./hub logs projects/dust_charging/analysis/zenith-angle-dependence-20261104 --apply
+./hub logs projects/dust_charging/analysis/angles
+./hub logs projects/dust_charging/analysis/angles --apply
 ```
 
 指定したディレクトリの直下で、Git 管理外かつ `sacct` で終了を確認できたファイルを、同じ名前で `logs/` へ移します（失敗したジョブも対象）。同名の別ファイル、runops の実行ログ、既存の `logs/` は保持します。外部の文書から直リンクしているファイルは移動するとパスが変わります。
@@ -199,12 +211,15 @@ agent は `diff -u .hub/templates-seen/FILE <hubops>/templates/FILE` を読み�
 
 ## 定期実行の agent（`./hub auto`）
 
-完了した run のうち誰も記録していないものの解析と、明らかに必要な追加計算（継続・小さい派生）、人が承認した分岐の投入を、
-決まった間隔で agent に任せます。対話の session が先に記録した run には手を出さない、取りこぼしを拾う役です。
-安全網の対象は runops project だけです。obsops project（解析だけ）は研究モードでだけ有効にでき、研究モードの表が無いと
-`./hub auto enable` は断ります（下の「研究モード」の obsops project）。
+通常の自動運用（安全網）は runops project が対象です。エージェントは未記録の run を解析し、
+必要な継続・小規模な派生・承認済みの分岐を予算内で投入します。obsops project は[研究モード](#研究モード)で扱います。
 
-1 回分（tick）の流れ:
+`./hub auto enable NAME` は対象の project を登録し、`auto/config.toml` がなければ[雛形](../templates/auto_config.toml)から作成します。
+ループが稼働中なら、登録前に `./hub auto pause --wait` で一時停止します。
+自動投入を始める前に `[budget]`、`[budget.partition]`、`[analysis]` の上限とパーティション名を確認してください。
+`./hub auto start` でループを起動し、`./hub auto status` で状態を確認します。
+
+安全網では 1 回の定期処理（tick）を次の順に進めます。
 
 1. **前処理（script）**: 有効な project で `runo sync` し、`auto/ledger.jsonl` と manifest を突き合わせて、途中で
    止まった投入を片付け、同じ入力・同じ親の継続の重複を見つけたら auto の方を取り消します。続いて、完了・失敗から
@@ -234,12 +249,12 @@ agent は `diff -u .hub/templates-seen/FILE <hubops>/templates/FILE` を読み�
    `[auto] push_after_commit = true` なら upstream のある branch へ push します（雛形では `false`。origin が private で確認なしの
    push を決めた hub は `true` にし、hub の `AGENTS.md` の push の文も合わせます）。
 
-人の側の予約と hold:
+### 予約と hold
 
 - `./hub auto claim PROJECT/RUN --why TEXT [--hours H]` は、この session で自分が記録する run だけに使います。
   予約は run が終わってから H 時間（既定 `claim_after_end_hours` = 12）で切れ、最長 `claim_max_days`（7 日）です。
   予約した session（claude・codex の process）がこの node で終わっていれば、run が終わった時点で切れます。
-  予約と期限切れは台帳に残ります。auto に解析を誤られそうな run は、予約ではなく why か note に解析の手順を書きます。
+  予約と期限切れは台帳に残ります。解析に注意が必要な run には、why か note に手順を書きます。
 - `./hub auto hold TARGET --why TEXT --submits-only` は投入だけを止めます（解析と記録は続く）。`--submits-only` が無ければ
   auto はその project・run に触りません。
 - `./hub auto usage [--days N]` は、tick・agent・投入・質問・予約の数と、その間に終わった run を誰が記録したか
@@ -259,8 +274,8 @@ at = "06:00"
 - **中身**: 判断が要ること（proposal、question、`decide:`、論文の未決）、研究の進み（動きのあった project ごとに、
   ねらい・得られたことの意味・次を 1 段落で）、動いているもの。run id や設定値などの細部は書かせません。図は `max_images`（既定 6）枚、1 枚 `max_image_mb`（既定 3）MB まで付きます。
 - **仕組み**: hub auto が `./hub status --peek`・`./hub auto status`・前回からの tick の報告を `auto/digest/DATE/input/` に
-  置き、agent がその directory の `mail.md` と `figures/` だけを書きます。`mail.md` の `![caption](figures/NAME.png)` の行が
-  図の位置で、メールは本文（text）と、図を文中に並べた HTML の両方を持ちます。送るのは hub auto で、宛先は設定からだけ取ります
+  置き、agent は `auto/digest/DATE/` 直下の `mail.md` と `figures/` だけを書きます。`mail.md` の `![caption](figures/NAME.png)` の行が
+  図の位置で、メールは本文（text）と、図を文中に並べた HTML の両方を持ちます。送るのは hub auto で、宛先は設定から読みます（手動実行では `--to ADDRESS` で指定可能）
   （`sendmail` の command は `[digest] sendmail` で替えられます。既定は `/usr/sbin/sendmail -t -i`）。
 - **試す**: `./hub auto digest --no-send` は `mail.md` と `mail.eml` を書くだけ、`./hub auto digest` はいま書いて送ります。
 - **記録**: 書いた `mail.md` は tick と同じく hub に commit します（`input/`・`log/`・`figures/`・`mail.eml` は入れません）。
@@ -268,25 +283,28 @@ at = "06:00"
 
 ### 研究モード
 
-始め方と運用の注意は [研究モード](research-mode.md)。
+初期設定と運用の手順は [研究モードのガイド](research-mode.md) にあります。
 
 `[projects.NAME]` に `mode = "research"` と書き、`[research.NAME]` を足した project では、agent が人の書いた charter
-（`research/CHARTER.md`）の範囲で、次に何を計算するかまで決めて進めます。ほかの project は上の安全網のままです。
+（`research/CHARTER.md`）の範囲で、次に何を計算するかまで決めて進めます。研究モードを使わない runops project には安全網が適用されます。
 
 - charter で認めた境界条件・数値解法と project 内のシミュレータ改修は agent が選びます。パッチとビルド手順を保存し、
   project 専用の版を別の実行ファイルとして登録します。研究モードでは入力が同じでも、記録された実行ファイルの
-  ハッシュが異なるものを比較できます。片方でもハッシュが不明なら従来どおり重複として扱います。
-- **起きるとき**: 完了・失敗して記録の無い run（待ち時間なし。人の run も解析する。人が claim した run は除く）、早期点検（auto の run が
-  起動から `early_check_min` 分たっても進捗が動かない。job ごとに 1 回）、計画（auto の run が待機・実行中でない、または
-  `research/PLAN.md` の「## 次の実験」に項目がある。自律の枠に残りがあり、前の計画から `plan_min_hours` 以上）、週の振り返り
-  （`weekly`）、人の書き込み（`research/INBOX.md` に「済 T…」の付いていない行があり、前回から変わった）、人が足した run と記録
-  （`people`。期間中に hub-auto でない作成者が作った run と、期間中の日付で `[research]`・`[auto]` の付かない `LOG.md` の見出しのうち、
-  前の prompt に出していないもの。最終報告の後は起こさない）、結び付けた論文の BRIEF の変更。
-  期間の終わり方は下の「期間の段と終わり方」。1 日の agent の時間が `agent_minutes_per_day` に達したら、翌日まで起こしません。
+  ハッシュが異なるものを比較できます。片方でもハッシュが不明なら重複として扱います。
+- **エージェントの起動条件**には次のものがあります。
+  - 記録のない完了・失敗 run がある。人の run も待ち時間なしで扱い、期間開始前に終了した run と人が claim した run は除きます。
+  - auto の run が起動から `early_check_min` 分たっても進んでいない（早期点検、job ごとに 1 回）。
+  - 計画を立てられる。auto の run が待機・実行中でないか、`research/PLAN.md` の「## 次の実験」に項目があり、
+    自律の枠に残りがあって、前の計画から `plan_min_hours` 以上たっていることが条件です。
+  - 週の振り返り（`weekly`）の時刻が来た、`research/INBOX.md` の未対応の行が変わった、または関連する論文の BRIEF が変わった。
+  - 人が期間中に run や記録を追加した（`people`）。人が作った run と、期間中の日付で `[research]`・`[auto]` の付かない
+    `LOG.md` の見出しのうち、まだ渡していないものを対象とします。最終報告後はこの条件では起動しません。
+
+  期間の終わり方は下の「期間の段と終わり方」を参照してください。1 日の agent の時間が `agent_minutes_per_day` に達したら、翌日まで起こしません。
   状態は `auto/research/NAME.json` にあります。指示は `templates/auto_research.md` です。
 - **obsops project**（`obsops.toml`、観測データの解析）: 研究モードでだけ扱います。tick は `obso sync` と
   `obso list --brief --json` で run を見て、agent は `obso run ... --slurm` で解析 job を投入します（`[analysis]` の上限。
-  `hub auto submit`・`propose --run`・`cancel-own` は断る）。`obso run` に作成者の記録が無いので、`why` が `[research` で始まる run を
+  `hub auto submit`・`propose --run`・`cancel-own` は使えません）。`obso run` に作成者の記録が無いので、`why` が `[research` で始まる run を
   auto の run、ほかを人の run とみなします。解析 job は研究の週・期間の枠に数え（終わった job は run の manifest の開始と終了から、
   ほかは cores × walltime）、自律の枠・期間の終わり・投入の hold に当たると shim が拒否します。指示は `templates/auto_research.md` の
   `<!-- tool:obso -->` の区間が runops の区間の代わりに入ります。早期点検はしません（進捗の記録が無い）。
@@ -294,9 +312,8 @@ at = "06:00"
   auto が投入したその project の job が queue から抜けていたら、その project だけの tick をすぐに回します（`loop.log` に `wake: NAME: RUN (job N) left the queue`、
   台帳に `wake`）。全体の tick の予定は動かしません。同じ job で起こすのは 3 回までで、`squeue` が答えないときは起こさず、次の全体の tick に任せます。
   書かなければ（0）、完了した run は次の全体の tick（`interval_min`）で渡ります。
-- **点検（`review_hours`、既定 24）**: 研究の agent は毎回の tick で直前の結果と次の 1 本に目が向くので、研究全体の向きのずれ
-  （目的の範囲の一部しか計算していない、系列の中で設定が揃っていない、同じ点の確認が続く、高い計算が期間の終わりに残る など）を
-  二つの仕組みで拾います。
+- **点検（`review_hours`、既定 24）** では、調査範囲の偏り、比較条件の不一致、同じ確認の繰り返し、
+  期間内に終わらない計算計画などを調べます。
   - 自分の点検: 次の一手を決める tick では、agent が PLAN の「## 点検」を決まった観点（目的までの距離、比べられるか、確認の深さ、
     答えていない量、残りの計算と枠、予想の外れ方）で書き直し、出た点を「次の実験」の順位に反映します（`templates/auto_research.md` の 3 節）。
   - 別の agent の点検: 前の点検から `review_hours` 時間たち、`LOG.md` が変わっていれば、その tick では研究の agent の前に、経緯を持たない
@@ -308,9 +325,8 @@ at = "06:00"
     `agent_minutes_per_day` に数え、台帳に `review` を残します。`review_hours = 0` で止まります。
     `review_readers` に複数の reader（下）を書くと、毎回その中から使えるものを 1 つランダムに選び、失敗したら次の reader に回します。
     点検の file の先頭と台帳に、どの reader が点検したかが残ります。
-- **聞き役（`directions_hours`、既定 72）**: 研究の agent は charter の判定を満たす方向に進み、変わった観察を「限界」として書いて
-  先へ進みやすいので、「ここまでの結果を見て、この先どこへ進むと面白い成果になるか」を経緯を持たない読み手に聞きます
-  （`templates/auto_directions.md`）。前に聞いてから `directions_hours` 時間たち、`LOG.md` が変わっていれば、研究の agent の前に、
+- **聞き役（`directions_hours`、既定 72）** は、研究計画に入っていない観察や、次に検証する価値のある問いを
+  提案します（`templates/auto_directions.md`）。前に聞いてから `directions_hours` 時間たち、`LOG.md` が変わっていれば、研究の agent の前に、
   `directions_readers` のうち使える reader 全部に同じ問いを別々に聞き、答えを `research/directions/YYYY-MM-DD-TICK-READER.md` に
   保存します（項目は `[D1]`…、最大 3）。研究の agent は同じ回の file を全部読み、各項目に採る・採らないを答え、採った方向を
   PLAN の「面白くなりそうな線」に入れて Q5 以降の問いとして進めます（`templates/auto_research.md` の 3 節と 6 節）。
@@ -326,7 +342,8 @@ at = "06:00"
   - 最終報告の後: 遅れて終わった run の解析と INBOX への応答だけをし、status の行に `decide: … extend | close` と出ます。人が決めます。
     `./hub auto research extend NAME --end DATE [--term CORE_H] [--week CORE_H]` は `[research.NAME]` の `end` と枠を書き換え、
     REPORT.md を `research/reports/<前の end>.md` に移して進行に戻します（申告した finish の取り消しにも使えます）。
-    `./hub auto research close NAME` は `mode` を外して安全網に戻し、member の AGENTS.md の研究モードの注記を外します
+    `./hub auto research close NAME` は `mode` と project の `AGENTS.md` の研究モードの注記を外します。
+    runops は安全網に戻り、obsops は以後の tick で処理されません
     （`[research.NAME]` は期間の記録として残ります。最終報告の前に閉じるなら `--force`）。どちらも tick が動いていないときだけ実行できます。
 - **論文との結び付け（`paper`、書く役）**: `[research.NAME]` に `paper = "<paperops project の絶対 path>"` と書くと、4 つ目の役
   「書く役」が加わります。`paper_hours`（既定 72）ごとに `LOG.md` が変わっていれば、研究の agent の後に、runner を論文の directory で
@@ -334,7 +351,7 @@ at = "06:00"
   （主張 1 文、主要な発見、載せないもの、図の割り当て、これから要る計算）と論文の `LOG.md` を書き、hub auto が論文の repository に
   commit します。BRIEF が変わると、研究の agent は次の tick で `brief` として読み、「これから要る計算」の各行に採る・採らないを
   LOG に答えて計画に並べます（`templates/auto_research.md` の 9 節）。BRIEF の状態が `approved` なら、書く役は主張を変えず
-  「未決」に案を書きます。最終報告の後にもう 1 回、書く役が BRIEF を期間の終わりの状態にします。本文と図はこの版では書きません。
+  「未決」に案を書きます。最終報告の後にもう 1 回、書く役が BRIEF を期間の終わりの状態にします。本文と図は対話の session で作成します。
   研究の agent は毎回 `research/RESULTS.md`（いまの答えの表: 採用している値、系列の設定、使わなくなった値）も書き直します。
   時間は `agent_minutes_per_day` に数え、台帳に `paper` を残します。`paper_hours = 0` で止まります。
 - **reader（読み取りだけの役のモデル）**: 研究モードの役は、実験（解析・計画・投入）と書く役が `[auto] runner`、点検と聞き役は reader が
@@ -349,11 +366,12 @@ at = "06:00"
     `[auto] reader_retry_hours`（既定 6）の間飛ばし、その役は残りの reader で進めます（`auto/readers.json`、台帳に `reader`）。
     `./hub auto readers` で reader ごとの呼び方・状態・使う役を見られ、`./hub auto readers --check [NAME...]` は各 reader に 1 語だけ
     答えさせて、通れば飛ばす印を外します。`./hub auto status` には、飛ばしている reader があるときに `readers:` の行が出ます。
-- **投入（gate）**: `hub auto submit RUN... --kind research|smoke [--smoke RUN]`（継続は `--kind continue`）。次を確かめます。
+- **runops の投入前の検査（gate）** では、エージェントが `hub auto submit RUN... --kind research|smoke --basis TEXT [--smoke RUN]`
+  を実行したときに次の項目を確認します。継続には `--kind continue` を使います。
   - 研究モードの project で、hub-auto が作った run であること。
-  - 入力が `[research.NAME.fixed]` の値と一致すること。ほかの key は agent が決めます（0.6 までの `free` と
-    `[research.NAME.ranges]` は廃止しました。書いてあると、その project は消すまで飛ばされます）。
-    `base_run` が空のあいだは smoke だけが通り、run の simulator は基準 run と同じものに限ります。
+  - 入力が `[research.NAME.fixed]` の値と一致すること。ほかのキーは agent が決めます。
+    未対応の `free` や `[research.NAME.ranges]` が設定にあると、その project は処理されません。
+  - `base_run` が空なら smoke だけを許可します。指定した場合は、基準 run と同じ simulator adapter が必要です。
   - why に「Q<番号>」「予想」「判定」があること（smoke は「Q<番号>」と「確かめる」）。smoke は tag `smoke` を持ち、`smoke_core_h` 以下。
   - `smoke_core_h` を超える research・derive の run は、`--smoke RUN` で、完了し tag `smoke` を持ち、hub-auto の note
     「smoke 合格: …」がある run を名指しすること。
@@ -361,7 +379,7 @@ at = "06:00"
   - 自律の枠: auto 自身の投入（continue・derive・branch・research・smoke）は、直近 `window_days` 日で `autonomy × week_core_h`、
     期間で `autonomy × term_core_h` まで。超える分は `hub auto propose --run RUN` で提案になり、人が `./hub auto approve N` で投入します。
     承認した提案は自律の枠には数えず、project の `week_core_h`・`term_core_h` には数えます。
-  - auto 全体の週の合計・partition・同時コア・show_my_time の下限も今どおりかかります。安全網の「auto の継続は `max_auto_chain` 回まで」は
+  - auto 全体の週の合計・partition・同時コア・show_my_time の下限も適用されます。安全網の「auto の継続は `max_auto_chain` 回まで」は
     研究モードの project にはかけません（継続を重ねるのが普通で、週・期間・1 本の枠が量を抑えます）。
 - **取り消し**: `hub auto cancel-own RUN... --why TEXT` は、hub-auto が作って待機・実行中の run だけを止めます（台帳に残る）。
 - **charter と枠の保護**: 研究モードの agent の前後で `auto/config.toml` と charter を比べ、変わっていれば元に戻して hub auto を
@@ -370,7 +388,9 @@ at = "06:00"
 - **人の command**: `./hub auto research finish|extend|close NAME`（上の「期間の段と終わり方」）、`./hub auto research init NAME`（`research/CHARTER.md` の雛形、`PLAN.md`、`INBOX.md`、`weekly/` を作る。
   既にある file は上書きしない。member の AGENTS.md に研究モードの注記を足す）、`./hub auto research status NAME`、
   `./hub auto tell NAME "..."`（INBOX に日付付きの 1 行を足す）。`./hub auto status` と `usage` に研究モードの行が出ます。
-- `./hub auto enable NAME` をやり直しても `mode` は残ります。研究モードをやめるには `mode` の行を消します。
+- `./hub auto enable NAME` をやり直しても `mode` は残ります。研究モードを終えるときは `./hub auto research close NAME` を使います。
+
+### 設定と記録
 
 | file（`auto/` の下） | 中身 |
 |---|---|
@@ -382,16 +402,22 @@ at = "06:00"
 | `research/NAME.json` | 研究モードの project の状態（前の計画、週の振り返り、INBOX の hash、日ごとの agent の時間、早期点検した job、agent に見せた人の run と LOG の見出し） |
 | `reports/`、`ticks/`、`loop.log` | tick ごとの報告、tick の作業 file（`keep_tick_days` 日で消える）、ループのログ |
 
-止める・再開する command は `auto/control.json` を書くだけなので、どの ssh session・login node からでも効きます。
-`./hub auto pause` は書いたらすぐ戻り、動いている agent はそのまま最後まで動きます。`./hub auto pause --wait` は、tick と agent が
-終わり、ループが paused と答えるまで待ってから戻ります（何を待っているかを 1 行ずつ出す。Ctrl-C で待つのをやめても pause は残る）。
-charter や `auto/config.toml` を直す前、`.hub/runtime/` を入れ替える前に使います。
-`/LARGE0`・`/LARGE1` の flock は login node をまたぐため、別の node から `start` してもループは 2 つになりません。
-ループの process が別の node で固まったとき（`status` が HUNG と出す）だけは、その node で `./hub auto stop --force` が要ります。
+### ループの停止と再開
+
+`./hub auto pause` は一時停止を要求してすぐに戻ります。実行中のエージェントは処理を続けます。
+charter や `auto/config.toml` を編集する場合は、`./hub auto pause --wait` で tick とエージェントの終了を待ちます。
+Ctrl-C で待機を中断しても一時停止の要求は残ります。`./hub auto resume` は停止中のループも起動します。
+
+複数のノードから操作する場合は、全ノードで同じ `auto/` を参照し、ノード間で `flock` が機能するファイルシステムを使います。
+ループは `auto/control.json` から指示を読み、`auto/loop.lock` で多重起動を防ぎます。
+`./hub auto status` に `HUNG?` と表示されたら、表示されたノードでプロセスの状態を確認します。
+応答がなく強制停止が必要な場合は、そのノードで `./hub auto stop --force` を実行します。
 
 ## hubops の更新
 
-`./hub update` は各 project の runops の更新です。hubops の更新は次を使います。
+`./hub update` は各 project の runops の更新です。hubops 自体は以下のコマンドのどちらかで更新します。
+hub auto が稼働中なら、更新前に `./hub auto pause --wait`、`./hub auto stop` の順に実行し、停止を確認します。
+更新後は `./hub auto start` で新しいコードを読み込みます。
 
 ```bash
 uvx --refresh hubops init /path/to/hub                                              # PyPI の最新 release

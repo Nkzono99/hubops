@@ -104,7 +104,7 @@ def save_shelf(hub: Path, entries: dict[str, dict]) -> None:
 
 @contextmanager
 def shelf_lock(hub: Path):
-    """Hold .hub/shelf.lock while moving links and rewriting the notes (flock works across login nodes on /LARGE*)."""
+    """Hold .hub/shelf.lock while moving links and rewriting the notes."""
     (hub / ".hub").mkdir(parents=True, exist_ok=True)
     with open(hub / ".hub" / "shelf.lock", "w") as f:
         fcntl.flock(f, fcntl.LOCK_EX)

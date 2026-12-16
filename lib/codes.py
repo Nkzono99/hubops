@@ -22,9 +22,8 @@ of the codes already added (``worktrees/`` beside the checkout for the first cod
 clones into PATH first (by default beside the hub, like the projects of ``./hub new``).
 
 ``worktree`` fetches origin and makes ``worktrees/TOPIC`` on a new branch (TOPIC unless ``--branch``)
-from ``--base`` (origin's default branch unless given), without tracking the base, so that a push
-goes to a branch of its own name. A branch that already exists is checked out instead. It also makes
-``working/TOPIC/``.
+from ``--base`` (origin's default branch unless given), without setting an upstream branch.
+If the branch already exists, it is checked out instead. The command also makes ``working/TOPIC/``.
 
 ``remove`` drops only the links ``main`` and ``worktrees``. The directory of the code keeps its records,
 and ``add NAME PATH`` brings it back. A bare link ``codes/NAME`` to a checkout (allowed by relink) is

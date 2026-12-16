@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/hero-dark.svg">
-  <img alt="hubops: 開発・実験・論文・スライドを、1 つの入口からラインで回す。hub/ の下に codes/（worktree）、projects/（runops）、papers/（paperops）、slides/（typst）が並んでいる。" src="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/hero-light.svg" width="100%">
+  <img alt="hubops: 開発・実験・論文・スライドを 1 つの hub で管理する。hub/ の下に codes/（worktree）、projects/（runops）、papers/（paperops）、slides/（typst）が並んでいる。" src="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/hero-light.svg" width="100%">
 </picture>
 
 <p>
@@ -8,22 +8,21 @@
   <a href="https://github.com/Nkzono99/hubops/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-5b6670" alt="License"></a>
 </p>
 
-hubops は、[runops](https://github.com/Nkzono99/runops) や [paperops](https://github.com/Nkzono99/paperops) を個別に直接操作せず、
-1 つの directory から AI エージェントと一緒に研究全体を回すための入口です。人が打つコマンドは最初の
-`hubops init` だけで、実験・論文・進捗スライドと、そこで使う simulator の開発を、工場のラインのようにつなげて進められます。
-`hubops init` で作った directory を hub と呼びます（hubops は道具、hub はそれで作った作業場所）。
+hubops は、複数の研究プロジェクトを 1 か所で扱うためのツールです。
+`hubops init` で作った作業ディレクトリを **hub** と呼びます。hub で AI エージェントを開くと、
+「進行中の計算をまとめて」「論文の図に足りない実験を調べて」といった依頼ができます。
 
 ## 実験から論文・スライドまで
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/pipeline-dark.svg">
-  <img alt="1 つの hub から自然文で、01 実験・解析（projects/・runops）→ 図・結論 → 02 論文（papers/・paperops）→ 03 進捗スライド（slides/・typst）が流れ、論文から実験へ「進捗確認・課題 → 次の実験計画」のフィードバックが戻る。その下に開発の層（codes/・git worktree）があり、実験から開発へ「機能・修正の依頼」、開発から実験へ「新しい版」が行き来する。" src="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/pipeline-light.svg" width="100%">
+  <img alt="研究の流れ。01 実験・解析（projects/・runops）→ 図・結論 → 02 論文（papers/・paperops）→ 03 進捗スライド（slides/・typst）の順に進み、論文から実験へ「進捗確認・課題 → 次の実験計画」のフィードバックが戻る。その下に開発の層（codes/・git worktree）があり、実験から開発へ「機能・修正の依頼」、開発から実験へ「新しい版」が行き来する。" src="https://raw.githubusercontent.com/Nkzono99/hubops/main/.github/assets/pipeline-light.svg" width="100%">
 </picture>
 
-- **実験・解析（`projects/`）**: 複数 project の計算と解析を横断して把握し、分かった結論・図・残っている問いを各 project の記録にまとめます。simulation の [runops](https://github.com/Nkzono99/runops) project と、衛星観測データ解析の [obsops](https://github.com/Nkzono99/obsops) project を並べて扱えます。
-- **論文（`papers/`）**: 執筆や図表管理だけでなく、論文の構成と執筆状況から進捗・課題・不足している根拠を見つけて、次の実験計画へ戻します。
-- **進捗スライド（`slides/`）**: project や論文の結果を 1 枚ずつの card にして Typst で PDF と、動画や触れる図を動かせる 1 file の HTML 版にします（PDF には同じ場所に静止画）。発表後は archive し、次回は差分だけで作れます。
-- **開発（`codes/`）**: 実験に使う simulator・ライブラリ・道具の repository を、hub を開いたまま開発します。変更ごとに worktree を切って実装とテストを進め、できた版を project の側で採用します（継続中の系列は版を固定してから）。`./hub relink` が repository と worktree の置き場をエージェントの作業 directory に入れます。どこまで確認なしで進めるかなどの規則は、hub の `AGENTS.md` に書きます。
+- **実験・解析（`projects/`）** では、[runops](https://github.com/Nkzono99/runops) のシミュレーションと [obsops](https://github.com/Nkzono99/obsops) の衛星観測データ解析を一覧できます。結果や図は各プロジェクトに記録します。
+- **論文（`papers/`）** では、[paperops](https://github.com/Nkzono99/paperops) で管理する原稿と実験結果を照らし合わせ、主張を裏付けるために必要な実験を計画します。
+- **進捗スライド（`slides/`）** では、図や表に説明を添えたカードを発表ごとにまとめます。Typst で PDF と HTML を作り、HTML には動画や操作できる図も載せられます。
+- **開発（`codes/`）** では、シミュレータやライブラリの変更ごとに Git の worktree を作ってテストします。どの版を計算に使うかは、プロジェクトごとに決めます。
 
 ## はじめる
 
@@ -33,13 +32,11 @@ cd ~/work/hub
 codex  # Claude Code なら claude
 ```
 
-PyPI の release ではなく main の最新を使うときは `uvx --from git+https://github.com/Nkzono99/hubops hubops init ~/work/hub`。
+Linux で Git と [uv](https://docs.astral.sh/uv/getting-started/installation/) を用意し、使うエージェントをセットアップしておきます。
+`init` のパスを省略すると、現在のディレクトリに hub を作ります。手順は `AGENTS.md` と、Claude Code 用の `CLAUDE.md` に入ります。
+runops や obsops のインストールは、プロジェクトを追加するときにエージェントに任せられます。
 
-Linux 上で Git と [uv](https://docs.astral.sh/uv/getting-started/installation/) があれば動きます。
-`init` の path を省略すると現在の directory に作ります。repository の clone や `runops` の事前
-インストールは不要で、`AGENTS.md`（Claude Code 向けに `CLAUDE.md`）に手順が入り、必要な準備も
-エージェントが行います。hubops の更新も「hub を最新版にして」と頼めば、規則や記録を残したまま
-更新されます。
+開発中の main を使う場合は、最初の行を `uvx --from git+https://github.com/Nkzono99/hubops hubops init ~/work/hub` に替えます。
 
 ## 頼めること
 
@@ -79,12 +76,11 @@ hub/
 └── .hub/                  hubops のコード・Python path・状態
 ```
 
-`hubops init` はこれらの directory を空のまま作り、それぞれに使い方を数行書いた `README.md` を置きます。
+`hubops init` は作業用のディレクトリを作り、それぞれに使い方をまとめた `README.md` を置きます。
 
-一覧・規則・`slides/` は hub に置き、run や解析・論文の実体は各 directory に
-残します。`projects/` と `papers/` は symlink なので、それぞれを直接開いて単独で使うことも
-そのままできます。hubops のコードは `.hub/runtime/` に保存するため、`uvx` のキャッシュを削除
-しても `./hub` は動きます。
+プロジェクトと論文は、`projects/` と `papers/` の中にシンボリックリンクで登録します。
+実験データや原稿は元の場所に残り、各ディレクトリを直接開いて作業できます。
+hubops のコードは `.hub/runtime/` に保存されるため、`uvx` のキャッシュを削除しても `./hub` は動きます。
 
 ## 変更と fork
 
