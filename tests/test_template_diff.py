@@ -54,6 +54,26 @@ class TemplateDiffTest(unittest.TestCase):
         self.assertEqual(mod.compare(old, new, True), "added: A / three. | changed: A / one. | removed: A / two.")
         self.assertEqual(mod.compare("a\nb\nz\n", "a\nc\nd\nb\nz\n", False), "2 line(s) added or removed")
 
+    def test_a_paragraph_after_a_rule_is_the_headings(self) -> None:
+        mod = load("template_diff", self.hub)
+        old = ("## A\n\nintro\n\n- **one.** first\n  more\n\n  - sub\n\nafter one\n- plain\n\n"
+               "```bash\n# not a heading\n```\n")
+        self.assertEqual(mod.units(old), {
+            "A": "## A\n\nintro\n\nafter one\n- plain\n\n```bash\n# not a heading\n```",
+            "A / one.": "- **one.** first\n  more\n\n  - sub",
+        })
+        new = old.replace("after one", "after one, changed")
+        self.assertEqual(mod.compare(old, new, True), "changed: A")
+
+    def test_a_reworded_lead_is_one_change(self) -> None:
+        mod = load("template_diff", self.hub)
+        old = "## A\n\n- **who picks the projects.** `enable NAME` / `disable NAME`.\n- **two.** other\n"
+        new = ("## A\n\n- **people pick.** `enable NAME` / `disable NAME`. obsops needs research mode.\n"
+               "- **three.** something else entirely\n")
+        self.assertEqual(mod.compare(old, new, True),
+                         "added: A / three. | changed: A / people pick. (was: who picks the projects.) | "
+                         "removed: A / two.")
+
     def test_a_new_hub_records_its_templates_and_gets_a_gitignore(self) -> None:
         cli.initialize(self.hub)
         self.assertTrue((self.hub / ".hub/templates-seen/AGENTS.md").is_file())

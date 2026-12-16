@@ -7,7 +7,7 @@ settings) and never overwrites them: the hub edits them. A later hubops may chan
 nothing would tell the hub. So ``init`` keeps the templates the copies came from in
 ``.hub/templates-seen/`` (on an existing hub, those of the hubops it replaces), and this compares
 them with the installed ones: per file, the headings and the bold-led rules (``- **...**``) that
-were added, changed or removed. The agent then compares each with the hub's copy, takes what the
+were added, changed (a reworded lead too) or removed. The agent then compares each with the hub's copy, takes what the
 hub lacks while keeping the hub's own rules, and marks the templates seen.
 
     template_diff.py            the changes, file by file
@@ -42,20 +42,47 @@ UNIT = re.compile(r"^(#{1,6} .+|- \*\*[^*]+\*\*)")
 
 
 def units(text: str) -> dict[str, str]:
-    """A markdown file cut at its headings and bold-led bullets: {label: text}, in order."""
+    """A markdown file cut at its headings and bold-led bullets: {label: text}, in order.
+
+    A bold-led rule runs over its indented lines (continuations, sub-bullets, an indented code block) and
+    the blank lines between them. The next unindented line that starts no unit (a paragraph, a plain
+    bullet, a table, a fence) belongs to the heading again. Lines inside a fence start nothing."""
     found: dict[str, list[str]] = {}
     heading = "(top)"
     key = heading
+    fenced = False
     for line in text.splitlines():
-        m = UNIT.match(line)
-        if m and line.startswith("#"):
-            heading = key = line.lstrip("#").strip()
-        elif m:
-            key = f"{heading} / {m.group(1)[4:-2]}"
-        elif line.startswith("- "):
-            key = heading  # a plain bullet ends a bold-led rule
+        if not fenced:
+            m = UNIT.match(line)
+            if m and line.startswith("#"):
+                heading = key = line.lstrip("#").strip()
+            elif m:
+                key = f"{heading} / {m.group(1)[4:-2]}"
+            elif line[:1].strip():
+                key = heading
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
         found.setdefault(key, []).append(line)
     return {k: "\n".join(v).strip() for k, v in found.items()}
+
+
+def reworded(a: dict[str, str], b: dict[str, str]) -> dict[str, str]:
+    """{new label: old label} for the rules whose lead was reworded: one removed and one added under the same
+    heading whose texts after the lead are close (difflib ratio 0.4 or more, so a rule that also gained a
+    sentence still pairs, while two unrelated rules of one section stay apart, about 0.3 at most)."""
+    def after_lead(text: str) -> str:
+        return UNIT.sub("", text, count=1).strip()
+    gone = [k for k in a if k not in b and " / " in k]
+    pairs: dict[str, str] = {}
+    for new in (k for k in b if k not in a and " / " in k):
+        heading, body = new.split(" / ", 1)[0], after_lead(b[new])
+        scored = [(difflib.SequenceMatcher(None, after_lead(a[old]), body).ratio(), old) for old in gone
+                  if old.split(" / ", 1)[0] == heading and body and after_lead(a[old])]
+        if scored and max(scored)[0] >= 0.4:
+            old = max(scored)[1]
+            pairs[new] = old
+            gone.remove(old)
+    return pairs
 
 
 def compare(old: str, new: str, markdown: bool) -> str:
@@ -65,10 +92,12 @@ def compare(old: str, new: str, markdown: bool) -> str:
                  if line[:1] in "+-" and not line.startswith(("+++", "---"))]
         return f"{len(lines)} line(s) added or removed"
     a, b = units(old), units(new)
+    renamed = reworded(a, b)
     parts = []
-    for word, keys in (("added", [k for k in b if k not in a]),
-                       ("changed", [k for k in b if k in a and a[k] != b[k]]),
-                       ("removed", [k for k in a if k not in b])):
+    for word, keys in (("added", [k for k in b if k not in a and k not in renamed]),
+                       ("changed", [k for k in b if k in a and a[k] != b[k]]
+                        + [f"{k} (was: {renamed[k].split(' / ', 1)[1]})" for k in renamed]),
+                       ("removed", [k for k in a if k not in b and k not in renamed.values()])):
         if keys:
             parts.append(f"{word}: " + "; ".join(keys))
     return " | ".join(parts) or "whitespace only"
