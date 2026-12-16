@@ -189,7 +189,9 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 `.gitignore`、`.vscode/settings.json`）を、無いときに雛形から作るだけで、上書きしません。そのため hubops が雛形を直しても、
 写しには届かず、気づく機会もありません。`init` は写しの元になった雛形を `.hub/templates-seen/` に残します（既にある hub では、
 入れ替える前の hubops の雛形）。`./hub templates` はそれと今の雛形を比べ、file ごとに、足された・変わった・消えた見出しと
-規則（`- **…**` で始まる項目）を示します。`init` と `./hub doctor` の最後にも 1 行で出ます。
+規則（`- **…**` で始まる項目）を示します。規則は字下げした続きの行までで、その後の字下げの無い段落や普通の箇条は
+見出しの側に数えます。書き出しの太字だけを言い換えた規則は「changed: 見出し / 新しい太字 (was: 前の太字)」と出ます。
+`init` と `./hub doctor` の最後にも 1 行で出ます。
 
 agent は `diff -u .hub/templates-seen/FILE <hubops>/templates/FILE` を読み、hub の写しに無いものを取り込みます。hub で足した
 規則と hub の選択（push の扱い、投入の枠など）は残します。取り込んだら `./hub templates --seen` で、今の雛形を見直したものとして
