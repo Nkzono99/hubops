@@ -19,7 +19,8 @@ from .members import clean_env, here, list_runs, manifest, member, members, runo
 from .ledger import ledger_add
 from .claims import claimed_by_other
 from .control import running_tick
-from .readers import reader_block, reader_blocks, reader_clear, reader_table, reader_unusable
+from .roster import (
+    WRITE_ROLES, reader_block, reader_blocks, reader_clear, reader_table, reader_unusable, role_agents)
 from .research import (
     RESEARCH_DEFAULTS, parse_day, research_or_note, research_phase, research_settings, research_state,
     research_usage, save_research_state)
@@ -327,8 +328,17 @@ def cmd_research(args) -> int:
 
 
 def reader_roles(config: dict) -> dict[str, list[str]]:
-    """Which research roles name each reader: ``{"claude": ["small_body: review", …]}``."""
+    """Which roles name each agent: ``{"codex": ["experiment", …], "claude": ["small_body review", …]}``.
+
+    The writing roles come from [roles] (a role that cannot be used is left out here; role_problems says why).
+    """
     roles: dict[str, list[str]] = defaultdict(list)
+    for role in WRITE_ROLES:
+        try:
+            for agent in role_agents(config, role):
+                roles[agent].append(role)
+        except AutoError:
+            continue
     for name in sorted(config["projects"]):
         rs, _ = research_or_note(config, name)
         if rs is None:
@@ -348,7 +358,15 @@ def reader_lines(config: dict, brief: bool = False) -> list[str]:
         return [f"readers: !! {exc}"]
     roles = reader_roles(config)
     blocks = reader_blocks()
+    problems = []
+    for role in WRITE_ROLES:
+        try:
+            role_agents(config, role)
+        except AutoError as exc:
+            problems.append(f"roles: !! {exc}")
     if brief:
+        if problems:
+            return problems
         named = [r for r in table if roles.get(r)]
         if not named or (named == ["codex"] and not reader_unusable(table["codex"], blocks.get("codex"))):
             return []
@@ -359,7 +377,7 @@ def reader_lines(config: dict, brief: bool = False) -> list[str]:
         state = reader_unusable(spec, blocks.get(reader)) or "ok"
         lines.append(f"{reader} [{spec['kind']}] {' '.join(spec['command'] + spec['args'])}: {state}"
                      f"; used by: {', '.join(roles.get(reader, [])) or 'no role'}")
-    return lines
+    return lines + problems
 
 
 def cmd_readers(args) -> int:

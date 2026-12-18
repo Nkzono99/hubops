@@ -3,7 +3,8 @@
 Every ``interval_min`` the loop syncs the enabled projects (``runo sync``) and lists the runs
 that completed or failed at least ``quiet_hours`` ago and that nothing records yet (the sign
 ``./hub status`` uses). When a project has such runs, the tick claims them and starts one agent
-there (``codex exec`` in the project, sandboxed to the project and ``auto/``). The agent analyses
+there (the agent of ``[roles] experiment``: by default ``codex exec`` in the project, sandboxed to the
+project and ``auto/``; another kind of agent is in backends.py and roster.py). The agent analyses
 them, appends its conclusions to ``LOG.md``, and submits the follow-up runs that are clearly
 needed through ``hub auto submit``. That gate checks the budget, the conditions of a
 continuation and duplicates before it calls ``runo submit``; what does not pass becomes a
@@ -33,18 +34,19 @@ leads the work within the person's charter: see the "research mode" section belo
 The modules, from the bottom up (each imports only from those above it):
 
     base          auto/, time stamps, JSON files, locks, shared constants
+    backends      how each kind of agent CLI is called (codex, claude, agy)
     config        auto/config.toml
     members       the member projects, their runs and manifests (runo, obso)
     ledger        core-hours, auto/ledger.jsonl, the week's budget
     claims        claims, holds, deferrals
     control       control.json and heartbeat.json
     proposals     proposals/N.json
-    readers       the models of the read-only roles ([readers.NAME])
+    roster        the agents ([agents.NAME]), the roles' choice of them ([roles]), who is left out
     research      research mode: settings, term, budget, the gate's research checks
     triggers      what wakes a research agent; the files it must not change
     gate          the checks of ``hub auto submit``
     jobs          the sbatch and tssrun wrappers on an agent's PATH
-    agents        running an agent's or a reader's command line
+    agents        running an agent in a writing or a reading role, the next one when it fails
     worklist      what a tick hands to one project's agent
     prompts       the agents' prompts from templates/auto_*.md
     records       commits, hub auto's records, the tick report

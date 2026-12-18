@@ -16,7 +16,7 @@ from .control import control, set_control
 from .proposals import settle_proposals
 from .research import file_sha, research_or_note
 from .triggers import after_research_agent, protected_paths, restore_changed, snapshot
-from .agents import run_agent
+from .agents import run_role
 from .worklist import cancel_duplicates, reconcile, worklist
 from .prompts import build_prompt
 from .records import (
@@ -174,12 +174,27 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
                 if ids or work["proposals"] or why:
                     say(f"agent in {name} for {len(ids)} runs" + (f" (research: {why})" if why else ""))
                     beat(state="agent", project=name, tick=tick)
-                    result.update(run_agent(config, name, path, tick, tick_dir, prompt, should_stop, beat,
-                                            extra_env=shas))
-                    say(f"agent in {name} ended: exit {result['exit']} {result['reason']} ({result['minutes']} min)")
+                    mine = len([e for e in ledger() if e.get("tick") == tick and e.get("project") == name])
+
+                    def left_behind(path=path, name=name, mine=mine) -> str:
+                        """What a failed agent left, which keeps the next agent of the role from starting over."""
+                        if git_changes(path) != before:
+                            return "files in the project"
+                        now_mine = [e for e in ledger() if e.get("tick") == tick and e.get("project") == name]
+                        return "the ledger" if len(now_mine) > mine else ""
+
+                    try:
+                        result.update(run_role(config, "experiment", name, path, tick, tick_dir, prompt, should_stop,
+                                               beat, say, effect=left_behind, extra_env=shas))
+                    except AutoError as exc:   # [roles] or [agents] cannot be used: no agent, a failed tick
+                        result.update(exit=2, reason="", minutes=0, last=f"- {exc}", agent="")
+                        say(f"agent in {name}: {exc}")
+                    say(f"agent in {name} ended: exit {result['exit']} {result['reason']} ({result['minutes']} min)"
+                        + (f" [{result['agent']}]" if result.get("agent") not in ("", None, "codex") else ""))
                     ledger_add(event="agent", tick=tick, project=name, runs=len(ids), exit=result["exit"],
                                reason=result["reason"], minutes=result["minutes"],
-                               **({"research": why} if why else {}))
+                               **({"research": why} if why else {}),
+                               **({"agent": result["agent"]} if result.get("agent") not in ("", None, "codex") else {}))
                     if work.get("research") is not None:
                         after_research_agent(name, path, dict(work, tick=tick), float(result["minutes"] or 0), started)
                 else:  # only a review, the directions or the writer were due: nothing for the research agent

@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .backends import PROGRAMS
 from .base import HOST, auto_dir, hm, now, parse_time, read_json, stamp, write_json
 from .ledger import ledger_add
 
@@ -36,7 +37,7 @@ def proc_stat(pid: int) -> list[str] | None:
 
 
 def session_hint() -> dict:
-    """The agent session (a claude or codex process) this command runs under, if any."""
+    """The agent session (a claude, codex or agy process) this command runs under, if any."""
     pid = os.getppid()
     for _ in range(16):
         fields = proc_stat(pid) if pid > 1 else None
@@ -46,7 +47,7 @@ def session_hint() -> dict:
             comm = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8").strip()
         except OSError:
             break
-        if comm in ("claude", "codex"):
+        if comm in PROGRAMS:
             return {"host": HOST, "pid": pid, "agent": comm, "start": fields[19], "cwd": os.getcwd()}
         pid = int(fields[1])
     return {}

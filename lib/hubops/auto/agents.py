@@ -1,7 +1,6 @@
-"""Running an agent's command line (the runner, or a reader) to its end, a stop request or its time limit."""
+"""Running an agent (backends.py) to its end, a stop request or its time limit, in a writing or a reading role."""
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import signal
@@ -12,7 +11,8 @@ from pathlib import Path
 from ..hubdir import hub_root
 from .base import POLL, auto_dir
 from .ledger import ledger_add
-from .readers import reader_block, reader_copy, reader_table
+from . import backends
+from .roster import agent_table, pick_agents, reader_block, reader_copy, reader_table, role_agents
 from .jobs import write_shims
 
 
@@ -65,92 +65,107 @@ def run_process(command: list[str], cwd: Path, stdin: str, out: Path, err: Path,
     return {"exit": code, "reason": reason, "minutes": round((time.monotonic() - start) / 60, 1), "error": ""}
 
 
+def run_spec(config: dict, spec: dict, name: str, cwd: Path, tick: str, tick_dir: Path, prompt: str,
+             should_stop, beat, *, write: bool, label: str, timeout_min: float, add_dirs: list[Path],
+             extra_env: dict | None = None) -> dict:
+    """Run the agent SPEC (a row of roster.agent_table) on PROMPT in CWD, writing or only reading.
+
+    Its output goes to ``tick_dir/LABEL.events.jsonl`` and ``LABEL.stderr.txt``, its final message to
+    ``LABEL.last.md``. A writing agent, and codex in either mode, has the sbatch and tssrun wrappers
+    first on PATH. Returns exit, reason (a stop request or "timeout"), minutes, last and error.
+    """
+    kind = spec["kind"]
+    out, err = tick_dir / f"{label}.events.jsonl", tick_dir / f"{label}.stderr.txt"
+    task = backends.Task(cwd=cwd, prompt=prompt, write=write, add_dirs=list(add_dirs),
+                         last=tick_dir / f"{label}.last.md", copy=tick_dir / f"{label}.copy",
+                         sandbox=config["auto"]["sandbox"])
+    env = {**os.environ, "HUB_AUTO_TICK": tick, "HUB_AUTO_PROJECT": name, "RUNOPS_HUB_DIR": str(hub_root()),
+           **(extra_env or {})}
+    if write or kind == "codex":
+        env["PATH"] = f"{write_shims()}{os.pathsep}{os.environ.get('PATH', '')}"
+    call = backends.call(spec, task)
+    try:
+        if call.copy is not None:
+            shutil.rmtree(call.copy, ignore_errors=True)
+            reader_copy(cwd, call.copy)
+        result = run_process(call.argv, call.cwd, call.stdin, out, err, timeout_min, name, tick, should_stop, beat, env)
+        raw = out.read_text(encoding="utf-8", errors="replace") if out.is_file() else ""
+        text, bad = backends.answer(spec, raw, task)
+        if call.copy is not None:
+            text = text.replace(f"file://{call.copy}/", f"file://{cwd}/").replace(str(call.copy), str(cwd))
+    finally:
+        if call.copy is not None:
+            shutil.rmtree(call.copy, ignore_errors=True)
+    if kind != "codex":
+        task.last.write_text(text, encoding="utf-8")
+    return {"exit": result["exit"] or (1 if bad else 0), "reason": result["reason"], "minutes": result["minutes"],
+            "last": text, "error": result["error"] or bad}
+
+
 def run_agent(config: dict, name: str, project: Path, tick: str, tick_dir: Path, prompt: str,
-              should_stop, beat, extra_env: dict | None = None, label: str = "", sandbox: str = "",
-              runner: list[str] | None = None, runner_args: list[str] | None = None,
-              timeout_min: float | None = None, add_dirs: list[Path] | None = None) -> dict:
-    settings = config["auto"]
-    label = label or name
-    last = tick_dir / f"{label}.last.md"
-    more = [arg for folder in ([auto_dir()] if add_dirs is None else add_dirs) for arg in ("--add-dir", str(folder))]
-    command = [
-        *(runner or settings["runner"]), "--skip-git-repo-check", "--cd", str(project),
-        "--sandbox", sandbox or settings["sandbox"], *more, "--output-last-message", str(last),
-        "--json", *(settings["runner_args"] if runner_args is None else runner_args), "-",
-    ]
-    env = {
-        **os.environ, "PATH": f"{write_shims()}{os.pathsep}{os.environ.get('PATH', '')}",
-        "HUB_AUTO_TICK": tick, "HUB_AUTO_PROJECT": name, "RUNOPS_HUB_DIR": str(hub_root()), **(extra_env or {}),
-    }
-    result = run_process(command, project, prompt, tick_dir / f"{label}.events.jsonl", tick_dir / f"{label}.stderr.txt",
-                         timeout_min or settings["agent_timeout_min"], name, tick, should_stop, beat, env)
+              should_stop, beat, extra_env: dict | None = None, label: str = "", timeout_min: float | None = None,
+              add_dirs: list[Path] | None = None, agent: str = "codex") -> dict:
+    """Run AGENT in a writing role in PROJECT: it may write there and in ADD_DIRS (``auto/`` unless given)."""
+    spec = agent_table(config)[agent]
+    result = run_spec(config, spec, name, project, tick, tick_dir, prompt, should_stop, beat, write=True,
+                      label=label or name, timeout_min=timeout_min or config["auto"]["agent_timeout_min"],
+                      add_dirs=[auto_dir()] if add_dirs is None else add_dirs, extra_env=extra_env)
     if result["exit"] == 127 and result["error"]:
-        return {"exit": 127, "reason": result["error"], "minutes": 0.0, "last": ""}
-    message = last.read_text(encoding="utf-8", errors="replace") if last.is_file() else ""
-    return {"exit": result["exit"], "reason": result["reason"], "minutes": result["minutes"], "last": message}
+        return {"exit": 127, "reason": result["error"], "minutes": 0.0, "last": "", "agent": agent}
+    return {"exit": result["exit"], "reason": result["reason"], "minutes": result["minutes"], "last": result["last"],
+            "error": result["error"], "agent": agent}
 
 
-def reader_answer(kind: str, raw: str) -> tuple[str, str]:
-    """The answer in a reader's JSON output (claude: ``result``, agy: ``response``) and, if it reports one, its error."""
-    data = None
-    for text in (raw.strip(), (raw.strip().splitlines() or [""])[-1]):
-        try:
-            data = json.loads(text)
+def run_role(config: dict, role: str, name: str, cwd: Path, tick: str, tick_dir: Path, prompt: str,
+             should_stop, beat, say=print, *, effect, label: str = "", extra_env: dict | None = None,
+             timeout_min: float | None = None, add_dirs: list[Path] | None = None) -> dict:
+    """Run a writing ROLE ([roles] ROLE): the first of its agents that can be used now.
+
+    When that agent fails at once (an exit that is not 0, without a stop request or a timeout) and
+    left nothing behind (EFFECT() names what changed, "" for nothing), and another agent is named after
+    it, it is left out for reader_retry_hours and the next one runs on the same prompt. With one
+    agent, a failure is a failure, as before (the loop pauses after pause_after_failures of them).
+    """
+    names = role_agents(config, role)
+    usable, _ = pick_agents(config, names, shuffle=False, word="agent")
+    candidates = usable or names[:1]   # all left out: the first tries anyway, as a role with one agent does
+    label = label or name
+    result: dict = {}
+    for i, agent in enumerate(candidates):
+        here = label if i == 0 else f"{label}.{agent}"
+        result = run_agent(config, name, cwd, tick, tick_dir, prompt, should_stop, beat, extra_env=extra_env,
+                           label=here, timeout_min=timeout_min, add_dirs=add_dirs, agent=agent)
+        result.setdefault("agent", agent)
+        failed = result.get("exit") not in (0, None) and not (result.get("reason") and result["exit"] != 127)
+        if not failed or i == len(candidates) - 1:
             break
-        except ValueError:
-            continue
-    if not isinstance(data, dict):
-        return raw.strip(), ""
-    if kind == "claude":
-        text = str(data.get("result") or "")
-        return text, (text or "the reader reports an error") if data.get("is_error") else ""
-    text = str(data.get("response") or "")
-    status = str(data.get("status") or "SUCCESS")
-    return text, "" if status == "SUCCESS" else f"status {status}: {text or data.get('error', '')}"
+        left = effect()
+        if left:
+            say(f"{role} in {name}: {agent} failed but changed {left}; no other agent this time")
+            break
+        detail = result.get("error") or ""
+        if not detail:
+            try:
+                detail = (tick_dir / f"{here}.stderr.txt").read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                detail = ""
+        why = f"exit {result['exit']}: {' '.join(detail.split())[-200:]}".rstrip(": ")
+        reader_block(config, agent, why)
+        ledger_add(event="reader", tick=tick, project=name, reader=agent, role=role, why=why,
+                   minutes=result.get("minutes", 0))
+        say(f"{role} in {name}: {agent} left out ({why}); {candidates[i + 1]} takes it")
+    return result
 
 
 def run_reader(config: dict, reader: str, spec: dict, name: str, project: Path, tick: str, tick_dir: Path,
                prompt: str, should_stop, beat, label: str) -> dict:
     """Ask one reader, read-only. Returns exit, reason (a stop request or "timeout"), minutes, last, error."""
-    kind = spec["kind"]
-    err = tick_dir / f"{label}.stderr.txt"
-    if kind == "codex":
-        result = run_agent(config, name, project, tick, tick_dir, prompt, should_stop, beat, label=label,
-                           sandbox="read-only", runner=spec["command"], runner_args=spec["args"],
-                           timeout_min=spec["timeout_min"])
-        if result["exit"] == 127 and result["reason"].startswith("could not start"):
-            result.update(error=result["reason"], reason="")
-        result.setdefault("error", "")
-    else:
-        out = tick_dir / f"{label}.events.jsonl"
-        copy = None
-        if kind == "claude":  # only the reading tools are allowed; anything else is refused in print mode
-            command = [*spec["command"], "-p", *spec["args"], "--output-format", "json",
-                       "--allowedTools", "Read,Grep,Glob"]
-            cwd, stdin = project, prompt
-        else:  # agy has no read-only mode: it works in a copy of the records
-            copy = tick_dir / f"{label}.copy"
-            shutil.rmtree(copy, ignore_errors=True)
-            reader_copy(project, copy)
-            command = [*spec["command"], "-p", prompt.replace(str(project), str(copy)), *spec["args"],
-                       "--disable-slash-commands", "--output-format", "json"]
-            cwd, stdin = copy, ""
-        env = {**os.environ, "HUB_AUTO_TICK": tick, "HUB_AUTO_PROJECT": name, "RUNOPS_HUB_DIR": str(hub_root())}
-        try:
-            result = run_process(command, cwd, stdin, out, err, spec["timeout_min"], name, tick, should_stop, beat, env)
-            raw = out.read_text(encoding="utf-8", errors="replace") if out.is_file() else ""
-            text, bad = reader_answer(kind, raw)
-            if copy is not None:
-                text = text.replace(f"file://{copy}/", f"file://{project}/").replace(str(copy), str(project))
-        finally:
-            if copy is not None:
-                shutil.rmtree(copy, ignore_errors=True)
-        (tick_dir / f"{label}.last.md").write_text(text, encoding="utf-8")
-        result = {"exit": result["exit"] or (1 if bad else 0), "reason": result["reason"], "minutes": result["minutes"],
-                  "last": text, "error": result["error"] or bad}
+    result = run_spec(config, spec, name, project, tick, tick_dir, prompt, should_stop, beat, write=False,
+                      label=label, timeout_min=spec["timeout_min"], add_dirs=[auto_dir()])
     if result["exit"] != 0 and not result["error"]:
         try:
-            result["error"] = err.read_text(encoding="utf-8", errors="replace").strip()[-300:]
+            result["error"] = (tick_dir / f"{label}.stderr.txt").read_text(encoding="utf-8",
+                                                                          errors="replace").strip()[-300:]
         except OSError:
             pass
     result["reader"] = reader

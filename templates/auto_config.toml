@@ -13,25 +13,37 @@ give_up_after = 2            # 何回の tick で記録されなかった run �
 pause_after_failures = 3     # agent の失敗した tick がこの回数続いたら自分で pause する（認証切れなど）
 runner = ["codex", "exec"]
 runner_args = []             # 例: ["-m", "MODEL", "-c", "model_reasoning_effort=\"high\""]
-sandbox = "workspace-write"  # agent が書けるのは project と auto/ だけ
+sandbox = "workspace-write"  # codex の書く役が書けるのは project と auto/ だけ
 reader_timeout_min = 45      # 読み取りだけの役（点検・聞き役）1 回の時間上限
-reader_retry_hours = 6       # 失敗した reader（未契約、利用上限、時間切れ、形式違い）をこの時間は飛ばす
+reader_retry_hours = 6       # 失敗した agent（未契約、利用上限、時間切れ、形式違い）をこの時間は飛ばす
 keep_tick_days = 30          # auto/ticks/ を残す日数
 push_after_commit = false    # tick とメールの後の commit（project と hub の記録）を push する。upstream のある branch だけ。
                              # origin が private で、確認なしの push を決めた hub は true にし、AGENTS.md の push の文も合わせる
 
-# 読み取りだけの役（研究モードの点検と聞き役）に使うモデル。実験（解析・計画・投入）は上の runner が行う。
-# reader `codex`（runner そのもの）は書かなくても常にある。command が PATH に無い reader と、失敗した reader は飛ばす。
-# 状態は ./hub auto readers、確かめるのは ./hub auto readers --check。
-#   kind = "codex"   runner を --sandbox read-only で呼ぶ（args で別のモデルにできる）
-#   kind = "claude"  `claude -p` を Read・Grep・Glob だけ許して呼ぶ
-#   kind = "agy"     `agy -p`（Antigravity。読み取り専用にできないので、project の記録の写しの中で動かす）
-# [readers.claude]
+# agent（役を受け持つ CLI とモデル）。agent `codex`（上の runner と runner_args）は書かなくても常にある。
+# 書く役（実験、書く役、毎朝のメール）は [roles] で、読み取りだけの役（研究モードの点検と聞き役）は
+# [research.NAME] の review_readers・directions_readers で名前を並べる。command が PATH に無い agent と、
+# 失敗した agent（未契約、利用上限、時間切れ、形式違い）は reader_retry_hours の間飛ばす。
+# 状態は ./hub auto readers、確かめるのは ./hub auto readers --check。[readers.NAME] は前の名前で、同じに読む。
+#   kind = "codex"   書く役は --sandbox workspace-write（OS の sandbox）、読む役は --sandbox read-only（args で別のモデルにできる）
+#   kind = "claude"  書く役は `claude -p --permission-mode acceptEdits` で、Bash も許す。OS の sandbox は無く、
+#                    shell の command は project の外にも書けるので、書く役には allow_unconfined_write = true が要る。
+#                    読む役は Read・Grep・Glob だけ許す
+#   kind = "agy"     `agy -p`（Antigravity）。読む役だけ。読み取り専用にできないので、project の記録の写しの中で動かす
+# [agents.claude]
 # kind = "claude"
 # args = ["--model", "opus"]
-# [readers.gemini]
+# allow_unconfined_write = false   # true にすると [roles] の書く役に入れられる
+# [agents.gemini]
 # kind = "agy"
 # args = ["--model", "gemini-4-neon-xhigh"]
+
+# 書く役の agent。並べた順に、使える最初の agent が受け持つ。その agent がすぐに失敗し（終了コードが 0 でなく、
+# 停止の依頼や時間切れではない）何も残していなければ、reader_retry_hours の間飛ばして次の agent が同じ指示で受け持つ。
+# [roles]
+# experiment = ["codex"]       # tick の agent（解析・計画・投入）。予備を足すなら ["codex", "claude"]
+# writer = ["codex"]           # 研究モードの書く役（論文の BRIEF）
+# digest = ["codex"]           # 毎朝のメール
 
 # 利用先に合わせて、以下の partition 名、予算、解析 job の上限を確認する。
 [budget]
@@ -88,9 +100,9 @@ job_keys = ["walltime", "partition", "pre_commands", "memory", "job_name"]
 # early_check_min = 30          # 起動からこの分数たっても進捗が動かない run を agent に見せる
 # wake_min = 5                  # この分数ごとに queue を見て、auto の job が抜けていたらこの project だけ tick を回す（0 なら次の tick を待つ）
 # review_hours = 24             # この時間ごとに（LOG が変わっていれば）別の agent が読み取りだけで研究を点検し、研究の agent が答える（0 で止める）
-# review_readers = ["codex"]    # 点検者。複数なら利用可能な中から 1 つ選ぶ。追加の reader は [readers.NAME] に登録する
+# review_readers = ["codex"]    # 点検者。複数なら利用可能な中から 1 つ選ぶ。追加の agent は [agents.NAME] に登録する
 # directions_hours = 72         # この時間ごとに（LOG が変わっていれば）聞き役に「どこへ進むと面白い成果になるか」を聞き、研究の agent が答える（0 で止める）
-# directions_readers = ["codex"]  # 聞き役。登録した reader のうち、ここに指定した利用可能な全員に別々に聞く
+# directions_readers = ["codex"]  # 聞き役。登録した agent のうち、ここに指定した利用可能な全員に別々に聞く
 #
 # [research.NAME.fixed]          # 固定値（問いを決める値だけ）。run の入力（flat な key）と照合し、違えば投入しない。
 #                                # ほかの key は agent が決める。固定値を置かない project ではこの表を書かない

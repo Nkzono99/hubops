@@ -4,12 +4,10 @@ import contextlib
 import io
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import REPO
 
 from hubops import cli  # noqa: E402  (helpers puts lib/ on sys.path)
 

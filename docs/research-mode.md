@@ -127,6 +127,7 @@ charter や予算を変更するときは、`./hub auto pause --wait` の後で�
 - **聞き役**は、`directions_hours` ごとに記録の更新を確認し、得られた結果から次に調べる問いを提案します。
   複数の読み手を指定すると、それぞれの提案を `research/directions/` で比較できます。
 
-点検と聞き役のモデルは `[readers.NAME]` に登録します。点検結果の採否は投入の条件に含まれません。
+点検と聞き役のモデルは `[agents.NAME]`（前の名前は `[readers.NAME]`）に登録します。実験と書く役の agent は `[roles]` で選び、
+予備を並べると、最初の agent がすぐに失敗したときに次の agent が受け持ちます。点検結果の採否は投入の条件に含まれません。
 1 日にエージェントを動かせる時間は `agent_minutes_per_day`、失敗が続いたときに自動で一時停止する回数は
 `pause_after_failures` で指定します。

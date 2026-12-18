@@ -115,6 +115,19 @@ class AutoBase(unittest.TestCase):
         self.addCleanup(os.environ.pop, "FAKE_AGENT_SLEEP", None)
         self.config["auto"]["runner"] = [sys.executable, str(agent)]
 
+    def fake_cli(self, name: str, body: str) -> str:
+        """A stand-in for an agent's command line (codex, claude, agy) on PATH for this test."""
+        bin_dir = Path(self.hub.parent) / "readerbin"
+        bin_dir.mkdir(exist_ok=True)
+        path = bin_dir / name
+        path.write_text(f"#!{sys.executable}\n" + textwrap.dedent(body), encoding="utf-8")
+        path.chmod(0o755)
+        if str(bin_dir) not in os.environ["PATH"].split(os.pathsep):
+            old = os.environ["PATH"]
+            os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old}"
+            self.addCleanup(os.environ.__setitem__, "PATH", old)
+        return str(path)
+
 
 class AutoTest(AutoBase):
     # ------------------------------------------------------------ core-hours and continuations
@@ -825,6 +838,165 @@ class AutoTest(AutoBase):
 
 
 
+class AgentRoleTest(AutoBase):
+    """[agents] and [roles]: which agent takes a writing role, the claude kind, the next agent when one fails."""
+
+    CLAUDE = """
+        import json, os, shutil, sys
+        args = sys.argv[1:]
+        prompt = sys.stdin.read()
+        assert args[0] == "-p" and "acceptEdits" in args and "stream-json" in args, args
+        assert args[args.index("--add-dir") + 1] == os.path.join(os.environ["RUNOPS_HUB_DIR"], "auto"), args
+        assert shutil.which("sbatch").startswith(os.path.join(os.environ["RUNOPS_HUB_DIR"], "auto")), "no shim"
+        with open(os.path.join(os.path.dirname(sys.argv[0]), "claude.calls"), "a") as f:
+            f.write(os.getcwd() + "\\n")
+        print(json.dumps({"type": "system", "subtype": "init"}))
+        print(json.dumps({"type": "result", "is_error": False, "result": "- 解析: claude was here"}))
+    """
+
+    def add_tables(self, text: str) -> None:
+        path = self.auto.auto_dir() / "config.toml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n\n" + textwrap.dedent(text),
+                        encoding="utf-8")
+        self.config = self.auto.load_config()
+
+    def times_called(self, name: str) -> int:
+        path = Path(self.hub.parent) / "readerbin" / f"{name}.calls"
+        return len(path.read_text(encoding="utf-8").splitlines()) if path.is_file() else 0
+
+    def test_a_writing_role_takes_an_agent_without_os_sandbox_only_when_the_config_says_so(self) -> None:
+        self.add_tables("""
+            [agents.claude]
+            kind = "claude"
+            [readers.gemini]
+            kind = "agy"
+            [roles]
+            experiment = ["codex", "claude"]
+        """)
+        with self.assertRaisesRegex(self.auto.AutoError, "allow_unconfined_write = true in \\[agents.claude\\]"):
+            self.auto.role_agents(self.config, "experiment")
+        self.assertEqual(self.auto.role_agents(self.config, "writer"), ["codex"])   # a role not named: codex
+        self.config["agents"]["claude"]["allow_unconfined_write"] = True
+        self.assertEqual(self.auto.role_agents(self.config, "experiment"), ["codex", "claude"])
+        self.config["roles"]["digest"] = ["gemini"]
+        with self.assertRaisesRegex(self.auto.AutoError, "cannot take a writing role"):
+            self.auto.role_agents(self.config, "digest")
+        self.config["roles"] = {"review": ["claude"]}
+        with self.assertRaisesRegex(self.auto.AutoError, "no role review"):
+            self.auto.role_agents(self.config, "experiment")
+        self.config["roles"] = {"experiment": ["nobody"]}
+        with self.assertRaisesRegex(self.auto.AutoError, "no agent 'nobody'"):
+            self.auto.role_agents(self.config, "experiment")
+        self.config["readers"]["claude"] = {"kind": "claude"}   # [readers.NAME] is the older [agents.NAME]
+        with self.assertRaisesRegex(self.auto.AutoError, "keep one"):
+            self.auto.agent_table(self.config)
+        del self.config["readers"]["claude"]
+        self.config["agents"]["claude"]["allow_unconfined_write"] = "yes"
+        with self.assertRaisesRegex(self.auto.AutoError, "true or false"):
+            self.auto.agent_table(self.config)
+
+    def test_a_tick_refuses_an_agent_the_config_does_not_allow_and_says_so(self) -> None:
+        self.write_log()
+        self.add_run("ready", status="completed", attempts=self.finished(30))
+        self.add_tables("""
+            [agents.claude]
+            kind = "claude"
+            [roles]
+            experiment = ["claude"]
+        """)
+        self.fake_cli("claude", self.CLAUDE)
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertEqual((result["agents"], result["failures"]), (1, 1))
+        self.assertEqual(self.times_called("claude"), 0)
+        self.assertIn("allow_unconfined_write", Path(result["report"]).read_text(encoding="utf-8"))
+        self.assertIn("roles: !! auto/config.toml: [roles] experiment",
+                      "\n".join(self.auto.reader_lines(self.config, brief=True)))
+
+    def test_claude_takes_the_experiment_with_edits_the_wrappers_and_the_auto_dir(self) -> None:
+        self.write_log()
+        self.add_run("ready", status="completed", attempts=self.finished(30))
+        self.add_tables("""
+            [agents.claude]
+            kind = "claude"
+            args = ["--model", "opus"]
+            allow_unconfined_write = true
+            [roles]
+            experiment = ["claude"]
+        """)
+        self.fake_cli("claude", self.CLAUDE)
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertEqual((result["agents"], result["failures"]), (1, 0))
+        self.assertEqual(self.times_called("claude"), 1)
+        self.assertIn("claude was here", Path(result["report"]).read_text(encoding="utf-8"))
+        agent = [e for e in self.auto.ledger() if e["event"] == "agent"]
+        self.assertEqual(agent[0]["agent"], "claude")
+        self.assertIn("experiment", "\n".join(self.auto.reader_lines(self.config)))
+
+    def test_the_next_agent_takes_the_experiment_when_the_first_fails_at_once(self) -> None:
+        self.write_log()
+        self.add_run("ready", status="completed", attempts=self.finished(30))
+        self.add_tables("""
+            [agents.claude]
+            kind = "claude"
+            allow_unconfined_write = true
+            [roles]
+            experiment = ["codex", "claude"]
+        """)
+        self.config["auto"]["runner"] = [self.fake_cli("codex", """
+            import os, sys
+            with open(os.path.join(os.path.dirname(sys.argv[0]), "codex.calls"), "a") as f:
+                f.write("x\\n")
+            sys.stderr.write("You have hit your usage limit\\n")
+            sys.exit(1)
+        """)]
+        self.fake_cli("claude", self.CLAUDE)
+        said: list[str] = []
+        result = self.auto.run_tick(self.config, sync=False, say=said.append)
+        self.assertEqual((result["agents"], result["failures"]), (1, 0), said)
+        self.assertEqual((self.times_called("codex"), self.times_called("claude")), (1, 1))
+        events = self.auto.ledger()
+        self.assertEqual([(e["reader"], e["role"]) for e in events if e["event"] == "reader"],
+                         [("codex", "experiment")])
+        self.assertEqual([e.get("agent") for e in events if e["event"] == "agent"], ["claude"])
+        self.assertIn("usage limit", self.auto.reader_blocks()["codex"]["why"])
+        self.assertTrue(any("claude takes it" in line for line in said), said)
+        # while codex is left out, the role starts with claude
+        again = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertEqual((again["agents"], again["failures"]), (1, 0))
+        self.assertEqual((self.times_called("codex"), self.times_called("claude")), (1, 2))
+
+    def test_an_agent_that_failed_after_changing_the_project_is_not_followed_by_the_next(self) -> None:
+        env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        patcher = unittest.mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.write_log()
+        for args in (["init", "-q"], ["add", "LOG.md"], ["commit", "-q", "-m", "start"]):
+            subprocess.run(["git", "-C", str(self.project), *args], check=True, capture_output=True)
+        self.add_run("ready", status="completed", attempts=self.finished(30))
+        self.add_tables("""
+            [agents.claude]
+            kind = "claude"
+            allow_unconfined_write = true
+            [roles]
+            experiment = ["codex", "claude"]
+        """)
+        self.config["auto"]["runner"] = [self.fake_cli("codex", """
+            import sys
+            cwd = sys.argv[sys.argv.index("--cd") + 1]
+            open(cwd + "/LOG.md", "a").write("half a conclusion\\n")
+            sys.exit(1)
+        """)]
+        self.fake_cli("claude", self.CLAUDE)
+        said: list[str] = []
+        result = self.auto.run_tick(self.config, sync=False, say=said.append)
+        self.assertEqual((result["agents"], result["failures"]), (1, 1))
+        self.assertEqual(self.times_called("claude"), 0)
+        self.assertEqual(self.auto.reader_blocks(), {})
+        self.assertTrue(any("no other agent this time" in line for line in said), said)
+
+
 class DigestTest(AutoBase):
     def setUp(self) -> None:
         super().setUp()
@@ -1424,19 +1596,6 @@ class ResearchTest(AutoBase):
         self.assertNotIn("review", [t["kind"] for t in triggers])
 
     # ------------------------------------------------------------ readers: review and directions by other models
-
-    def fake_cli(self, name: str, body: str) -> str:
-        """A stand-in for a reader's command line (claude, agy) on PATH for this test."""
-        bin_dir = Path(self.hub.parent) / "readerbin"
-        bin_dir.mkdir(exist_ok=True)
-        path = bin_dir / name
-        path.write_text(f"#!{sys.executable}\n" + textwrap.dedent(body), encoding="utf-8")
-        path.chmod(0o755)
-        if str(bin_dir) not in os.environ["PATH"].split(os.pathsep):
-            old = os.environ["PATH"]
-            os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old}"
-            self.addCleanup(os.environ.__setitem__, "PATH", old)
-        return str(path)
 
     def readers(self, **tables) -> None:
         self.base_config = self.base_config.rstrip("\n") + "\n" + "".join(

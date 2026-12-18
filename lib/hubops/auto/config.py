@@ -21,8 +21,10 @@ DEFAULTS: dict = {
         "sandbox": "workspace-write", "keep_tick_days": 30, "push_after_commit": False,
         "reader_timeout_min": 45, "reader_retry_hours": 6,
     },
-    # [readers.NAME]: the models the read-only roles (review, directions) may use; see reader_table
+    # [agents.NAME] (and the older [readers.NAME]): the agents the roles may use; [roles]: which, in order (roster.py)
+    "agents": {},
     "readers": {},
+    "roles": {"experiment": ["codex"], "writer": ["codex"], "digest": ["codex"]},
     "budget": {
         "window_days": 7, "total": 50000, "derived_total": 10000, "derived_per_run": 500,
         "continue_per_run": 12000, "continue_parent_factor": 1.0, "max_cores": 560,

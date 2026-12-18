@@ -59,8 +59,8 @@ research mode (a project with mode = "research" and a [research.NAME] table in a
                                report moves to research/reports/ (not while a tick runs)
   research close NAME          after the final report: back to the safety net
   tell NAME TEXT               add a dated line to NAME's research/INBOX.md; the next tick reads it
-  readers [--check [NAME...]]  the models of the read-only roles (review, directions) and which are left out;
-                               --check asks each for one word and lifts or sets the leave-out
+  readers [--check [NAME...]]  the agents ([agents.NAME]), the roles that use them ([roles], review, directions)
+                               and which are left out; --check asks each for one word and lifts or sets the leave-out
 
 for the agent inside a tick (run in its project)
   submit RUN... --kind continue|derive|approved|branch|research|smoke --basis TEXT [--proposal N]

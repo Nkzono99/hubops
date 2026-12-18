@@ -18,7 +18,7 @@ from .base import (
 from .members import manifest, members
 from .ledger import ledger, outcome
 from .claims import is_tick
-from .readers import reader_table
+from .roster import reader_table
 
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")

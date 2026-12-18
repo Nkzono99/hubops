@@ -269,8 +269,9 @@ hubops が配る skill（`.hub/runtime/skills/`）は `uvx hubops init` のた�
    止まった投入を片付け、同じ入力・同じ親の継続の重複を見つけたら auto の方を取り消します。続いて、完了・失敗から
    `quiet_hours` たっても LOG・note・解析の file に run id が出てこない run を集めます（`./hub status` と同じ判定）。
    無ければここで終わり、agent は起動しません。
-2. **判断（agent）**: project ごとに run を予約（`auto/claims/`、期限付き）し、`codex exec` を project で起動します。
-   sandbox は workspace-write で、書けるのは project と `auto/` だけです。指示は `templates/auto_tick.md`
+2. **判断（agent）**: project ごとに run を予約（`auto/claims/`、期限付き）し、`[roles] experiment` の agent（既定は `codex exec`）を
+   project で起動します。codex の sandbox は workspace-write で、書けるのは project と `auto/` だけです（ほかの agent は下の「agent と役」）。
+   指示は `templates/auto_tick.md`
    （`auto/ticks/ID/PROJECT.prompt.md` に実際の文面が残ります）。
 3. **投入（gate）**: agent は `hub auto submit RUN --kind continue|derive|branch` で投入し、script が予算、継続の条件、重複、
    hold、claim、show_my_time の残りを調べてから `runo submit` します。継続の条件は、`runo new --from RUN --continue` で
@@ -406,26 +407,40 @@ at = "06:00"
     runops は安全網に戻り、obsops は以後の tick で処理されません
     （`[research.NAME]` は期間の記録として残ります。最終報告の前に閉じるなら `--force`）。どちらも tick が動いていないときだけ実行できます。
 - **論文との結び付け（`paper`、書く役）**: `[research.NAME]` に `paper = "<paperops project の絶対 path>"` と書くと、4 つ目の役
-  「書く役」が加わります。`paper_hours`（既定 72）ごとに `LOG.md` が変わっていれば、研究の agent の後に、runner を論文の directory で
-  起こします（書けるのは論文だけ。指示は `templates/auto_paper.md`）。書く役は project の記録を読み、論文の `BRIEF.md`
+  「書く役」が加わります。`paper_hours`（既定 72）ごとに `LOG.md` が変わっていれば、研究の agent の後に、`[roles] writer` の agent を
+  論文の directory で起こします（書けるのは論文だけ。指示は `templates/auto_paper.md`）。書く役は project の記録を読み、論文の `BRIEF.md`
   （主張 1 文、主要な発見、載せないもの、図の割り当て、これから要る計算）と論文の `LOG.md` を書き、hub auto が論文の repository に
   commit します。BRIEF が変わると、研究の agent は次の tick で `brief` として読み、「これから要る計算」の各行に採る・採らないを
   LOG に答えて計画に並べます（`templates/auto_research.md` の 9 節）。BRIEF の状態が `approved` なら、書く役は主張を変えず
   「未決」に案を書きます。最終報告の後にもう 1 回、書く役が BRIEF を期間の終わりの状態にします。本文と図は対話の session で作成します。
   研究の agent は毎回 `research/RESULTS.md`（いまの答えの表: 採用している値、系列の設定、使わなくなった値）も書き直します。
   時間は `agent_minutes_per_day` に数え、台帳に `paper` を残します。`paper_hours = 0` で止まります。
-- **reader（読み取りだけの役のモデル）**: 研究モードの役は、実験（解析・計画・投入）と書く役が `[auto] runner`、点検と聞き役は reader が
-  受け持ちます。reader は `auto/config.toml` の `[readers.NAME]` に書き、`review_readers`・`directions_readers` で名前を並べます
-  （省略すると runner そのものである reader `codex` だけ）。
-  - `kind = "codex"`: runner を `--sandbox read-only` で呼びます。`args` で別のモデルにできます。
-  - `kind = "claude"`: `claude -p` を Read・Grep・Glob だけ許して呼びます（`args = ["--model", "opus"]` など）。
-  - `kind = "agy"`: `agy -p`（Antigravity、Gemini）。読み取り専用にできないので、project の記録（最上位の文書、`research/`、`analysis/`、
-    `notes/`。3 MB を超える file、`.h5` などの出力、`logs/` を除く）の写しを tick の directory に作ってその中で動かし、終わったら消します。
-  - `command`（既定は `claude`、`agy`、runner）、`args`、`timeout_min`（既定は `[auto] reader_timeout_min`、45）を書けます。
-  - command が PATH に無い reader は飛ばします。失敗した reader（未契約や未ログイン、利用上限、時間切れ、答えが決めた形でない）は
-    `[auto] reader_retry_hours`（既定 6）の間飛ばし、その役は残りの reader で進めます（`auto/readers.json`、台帳に `reader`）。
-    `./hub auto readers` で reader ごとの呼び方・状態・使う役を見られ、`./hub auto readers --check [NAME...]` は各 reader に 1 語だけ
-    答えさせて、通れば飛ばす印を外します。`./hub auto status` には、飛ばしている reader があるときに `readers:` の行が出ます。
+- **agent と役**: 役を受け持つ CLI とモデルを agent と呼び、`auto/config.toml` の `[agents.NAME]` に書きます（前の名前の
+  `[readers.NAME]` も同じに読みます）。agent `codex`（`[auto] runner` と `runner_args`）は書かなくても常にあります。
+  書く役（tick の実験、研究モードの書く役、毎朝のメール）は `[roles]` の `experiment`・`writer`・`digest` に名前を並べ（省略すると
+  `["codex"]`）、読み取りだけの役（点検と聞き役）は `[research.NAME]` の `review_readers`・`directions_readers` に並べます。
+  - `kind = "codex"`: 書く役は `--sandbox workspace-write`（OS の sandbox。書けるのは作業の directory と `--add-dir` だけ）、
+    読む役は `--sandbox read-only` で呼びます。`args` で別のモデルにできます。
+  - `kind = "claude"`: 読む役は `claude -p` を Read・Grep・Glob だけ許して呼びます（`args = ["--model", "opus"]` など）。書く役は
+    `claude -p --permission-mode acceptEdits --allowedTools Bash --add-dir ...` で呼びます。file の編集は作業の directory と
+    `--add-dir` に限られますが、OS の sandbox は無く、shell の command は project の外にも書けます。そのため書く役に入れるには
+    `[agents.NAME]` に `allow_unconfined_write = true` が要り、無ければ `[roles]` の検査が拒みます（tick は失敗として残り、
+    `./hub auto status` に `roles: !!` の行が出ます）。sbatch・tssrun の wrapper、`hub auto submit` の gate、保護する file の
+    書き戻し、変わった file の commit は、どの agent でも同じに効きます。
+  - `kind = "agy"`: `agy -p`（Antigravity、Gemini）。読む役だけです。読み取り専用にできないので、project の記録（最上位の文書、`research/`、
+    `analysis/`、`notes/`。3 MB を超える file、`.h5` などの出力、`logs/` を除く）の写しを tick の directory に作ってその中で動かし、
+    終わったら消します。
+  - `command`（既定は `claude`、`agy`、runner）、`args`、`timeout_min`（読む役の時間上限。既定は `[auto] reader_timeout_min`、45）を
+    書けます。
+  - command が PATH に無い agent は飛ばします。失敗した agent（未契約や未ログイン、利用上限、時間切れ、答えが決めた形でない）は
+    `[auto] reader_retry_hours`（既定 6）の間、どの役でも飛ばし、その役は残りの agent で進めます（`auto/readers.json`、台帳に `reader`）。
+  - 書く役に 2 つ以上並べると、使える最初の agent が受け持ちます。その agent がすぐに失敗し（終了コードが 0 でなく、停止の依頼や
+    時間切れではない）、project（メールは `mail.md`、書く役は論文）にも台帳にも何も残していなければ、その agent を飛ばす印を付けて、
+    次の agent が同じ指示で受け持ちます。何か残していれば、続きを別の agent に渡さずに失敗として残します。並べた agent が
+    1 つなら、失敗は失敗として数えます（`pause_after_failures` 回続くとループが止まります）。
+  - `./hub auto readers` で agent ごとの呼び方・状態・使う役を見られ、`./hub auto readers --check [NAME...]` は各 agent に 1 語だけ
+    答えさせて、通れば飛ばす印を外します。`./hub auto status` には、飛ばしている agent か使えない `[roles]` があるときに
+    `readers:`・`roles:` の行が出ます。
 - **runops の投入前の検査（gate）** では、エージェントが `hub auto submit RUN... --kind research|smoke --basis TEXT [--smoke RUN]`
   を実行したときに次の項目を確認します。継続には `--kind continue` を使います。
   - 研究モードの project で、hub-auto が作った run であること。

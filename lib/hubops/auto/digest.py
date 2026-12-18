@@ -16,7 +16,7 @@ from .base import AutoError, auto_dir, hm, now, parse_time, read_json, stamp, wr
 from .config import enabled
 from .ledger import ledger_add
 from .research import research_settings
-from .agents import run_agent
+from .agents import run_role
 from .records import commit_hub_records
 
 
@@ -206,8 +206,12 @@ def run_digest(config: dict, should_stop, beat, say, send: bool = True, to: str 
     digest_inputs(folder, since)
     prompt = digest_prompt(config, folder, since, str(state.get("mail") or ""))
     (logs / "digest.prompt.md").write_text(prompt, encoding="utf-8")
-    result = run_agent(config, "digest", folder, label, logs, prompt, should_stop, beat, label="digest", add_dirs=[],
-                       timeout_min=float(settings["timeout_min"]))
+    try:
+        result = run_role(config, "digest", "digest", folder, label, logs, prompt, should_stop, beat, say,
+                          label="digest", add_dirs=[], timeout_min=float(settings["timeout_min"]),
+                          effect=lambda: "mail.md" if (folder / "mail.md").exists() else "")
+    except AutoError as exc:   # [roles] digest cannot be used
+        result = {"exit": 2, "reason": f"{exc}", "minutes": 0.0, "last": ""}
     problem = result["reason"] or ("" if result["exit"] == 0 else f"agent exit {result['exit']}")
     mail = folder / "mail.md"
     if not problem and not (mail.is_file() and mail.read_text(encoding="utf-8").strip()):

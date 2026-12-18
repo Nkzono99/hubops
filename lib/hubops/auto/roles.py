@@ -4,12 +4,12 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from .base import now, stamp
+from .base import AutoError, now, stamp
 from .ledger import ledger_add
-from .readers import pick_readers
+from .roster import pick_readers
 from .research import file_sha, research_settings, research_state, save_research_state
 from .triggers import REVIEW_ITEM, answer_trigger, review_open
-from .agents import ask_reader, run_agent
+from .agents import ask_reader, run_role
 from .prompts import DIRECTIONS_HEAD, REVIEW_HEAD, directions_prompt, paper_prompt, review_prompt
 from .records import commit_agent_changes, git_changes
 
@@ -155,8 +155,13 @@ def run_writer(config: dict, work: dict, tick: str, tick_dir: Path, trigger: dic
     before = git_changes(paper)
     say(f"writer in the paper of {name} ({paper.name})")
     beat(state="agent", project=name, tick=tick)
-    result = run_agent(config, name, paper, tick, tick_dir, prompt, should_stop, beat, label=f"{name}.paper",
-                       add_dirs=[])
+    try:
+        result = run_role(config, "writer", name, paper, tick, tick_dir, prompt, should_stop, beat, say,
+                          label=f"{name}.paper", add_dirs=[],
+                          effect=lambda: "files in the paper" if git_changes(paper) != before else "")
+    except AutoError as exc:   # [roles] writer cannot be used
+        say(f"writer in the paper of {name}: {exc}")
+        result = {"exit": 2, "reason": "", "minutes": 0.0, "last": f"- {exc}"}
     stopped = result["reason"] in ("pause --now", "stop --now", "signal")
     ok = result["exit"] == 0 and not result["reason"]
     at = now()
