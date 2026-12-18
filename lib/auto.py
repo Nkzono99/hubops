@@ -19,7 +19,8 @@ the same state and can pause, resume or stop the loop:
     ledger.jsonl        submissions (planned, submitted, failed), hand-overs, deferrals, releases
     claims/P/RUN.json   runs that a tick or a person holds, each with an expiry
     holds.json          projects and runs auto leaves alone
-    proposals/N.json    follow-ups beyond the automatic limits
+    proposals/N.json    follow-ups beyond the automatic limits: open until approved, rejected or superseded
+                        (by a later proposal, or because its runs went ahead without it)
     reports/YYYY-MM.md  what each tick did
     research/NAME.json  a research project's state: last plan, weekly review, INBOX hash, agent minutes,
                         people's runs and LOG entries the agent was shown
@@ -141,9 +142,10 @@ for people (any login node; the state lives in auto/ on the shared file system)
   claim PROJECT/RUN --why TEXT [--hours H] [--session TEXT]
                                hold one run for yourself until H hours (default 12) after it finishes
   release PROJECT/RUN | --all  drop claims; also lets auto try a deferred or given-up run again
-  proposals [--all]            proposals waiting for you
+  proposals [--all]            proposals waiting for you, with the state of their runs now (--all: closed ones too)
   approve N [--yes]            submit the runs of proposal N (or let the next tick make them)
   reject N [--keep-runs]       drop proposal N (and delete its created runs)
+                               (a tick closes an open proposal whose runs were all submitted or deleted without it)
   cancel [--yes]               runo cancel every simulation auto submitted that waits or runs
   report [-n N]                the last N tick reports
   digest [--no-send] [--to ADDRESS]
@@ -167,11 +169,13 @@ research mode (a project with mode = "research" and a [research.NAME] table in a
 
 for the agent inside a tick (run in its project)
   submit RUN... --kind continue|derive|approved|branch|research|smoke --basis TEXT [--proposal N]
-                [--branch-of RUN] [--smoke RUN] [--check]
+                [--branch-of RUN] [--smoke RUN] [--check] [--supersedes N]...
   cancel-own RUN... --why TEXT  stop auto's own waiting or running runs (research-mode projects)
   finish --why TEXT            research mode: the charter's way to end is met (the picture is drawn, the term's
                                core-hours are spent); nothing more is submitted and the final report follows
-  propose --kind continue|derive|other --title TEXT --why TEXT [--run RUN]... [--core-h N]
+  propose --kind continue|derive|other --title TEXT --why TEXT [--run RUN]... [--core-h N] [--supersedes N]...
+                               (--supersedes N: this proposal or submission takes the place of open proposal N,
+                               which is closed)
   defer RUN... --why TEXT      leave runs to the person (a question); release lifts it
 """
 
@@ -905,6 +909,87 @@ def proposal(number: int) -> dict:
     if not isinstance(data, dict):
         raise AutoError(f"no proposal #{number}")
     return data
+
+
+def close_proposal(item: dict, by: str, why: str, *, runs: dict[str, str] | None = None,
+                   superseded_by: int | None = None) -> None:
+    """Mark ITEM superseded: it waits for nobody any more (unlike rejected, nobody turned it down)."""
+    item.update(status="superseded", decided_at=stamp(), closed_by=by, closed_why=why)
+    if runs is not None:
+        item["run_states"] = runs
+    if superseded_by is not None:
+        item["superseded_by"] = superseded_by
+    save_proposal(item)
+    ledger_add(event="supersede", tick=by if is_tick(by) else "", project=item.get("project", ""),
+               proposal=item["id"], by=by, why=why, **({"runs": runs} if runs is not None else {}),
+               **({"superseded_by": superseded_by} if superseded_by is not None else {}))
+
+
+def settle_proposals(name: str, runs: list[dict], by: str) -> list[str]:
+    """Close NAME's open proposals whose runs all went ahead without them (submitted by a gate or a person,
+    or deleted): nothing in them waits for approval. One with some runs still created stays open."""
+    if not runs:
+        return []   # an empty list says nothing about the proposal's runs
+    known = {r["id"]: r.get("status") or "?" for r in runs}
+    notes = []
+    for item in proposals():
+        if item.get("project") != name or item.get("status") != "open" or not item.get("runs"):
+            continue
+        states = {rid: known.get(rid, "gone") for rid in item["runs"]}
+        if "created" in states.values():
+            continue
+        why = "its runs went ahead without it: " + ", ".join(f"{rid} {state}" for rid, state in states.items())
+        close_proposal(item, by, why, runs=states)
+        notes.append(f"{name}: closed proposal #{item['id']} ({item.get('title')}); {why}")
+    return notes
+
+
+def to_supersede(name: str, numbers: list[int], keep: int | None = None) -> list[dict]:
+    """The open proposals of NAME that --supersedes names; refuses anything else before a thing is done."""
+    found = []
+    for number in dict.fromkeys(numbers):
+        item = proposal(number)
+        if number == keep or item.get("project") != name or item.get("status") != "open":
+            raise AutoError(f"--supersedes {number}: proposal #{number} is {item.get('status')} in "
+                            f"{item.get('project')}; only another open proposal of {name} can be superseded")
+        found.append(item)
+    return found
+
+
+def run_states(items: list[dict]) -> dict[str, dict[str, str] | None]:
+    """{project: {run: its status now}} for the projects of ITEMS that have runs (None when runo list fails)."""
+    out: dict[str, dict[str, str] | None] = {}
+    for name in sorted({p.get("project", "") for p in items if p.get("runs")}):
+        try:
+            out[name] = {r["id"]: r.get("status") or "?" for r in list_runs(member(name))}
+        except AutoError:
+            out[name] = None
+    return out
+
+
+def went_ahead(item: dict, states: dict[str, dict[str, str] | None]) -> list[str] | None:
+    """The runs of ITEM that are no longer created (None when their state is unknown)."""
+    known = states.get(item.get("project", ""))
+    if known is None or not item.get("runs"):
+        return None
+    return [rid for rid in item["runs"] if known.get(rid, "gone") != "created"]
+
+
+def runs_line(item: dict, states: dict[str, dict[str, str] | None]) -> str:
+    """The runs of a proposal and their state now, and what that means for the person."""
+    runs = item.get("runs") or []
+    if not runs:
+        return ""
+    known = states.get(item.get("project", ""))
+    text = "runs: " + ", ".join(f"{rid} {known.get(rid, 'gone') if known is not None else '?'}" for rid in runs)
+    ahead = went_ahead(item, states)
+    if item.get("status") != "open" or not ahead:
+        return text
+    if len(ahead) == len(runs):
+        return (text + f" — none waits for approval: they went ahead without the proposal (the next tick closes it; "
+                f"./hub auto reject {item['id']} --keep-runs closes it now)")
+    return (text + f" — {len(ahead)} of {len(runs)} went ahead without the proposal; approve refuses while they are "
+            f"not created (./hub auto reject {item['id']} --keep-runs, then runo submit the rest if still wanted)")
 
 
 # ---------------------------------------------------------------- the gate
@@ -3303,6 +3388,8 @@ def describe_event(event: dict) -> str:
         return f"reader {event.get('reader')} left out ({event.get('role')}): {event.get('why', '')}"
     if kind == "propose":
         return f"proposal #{event.get('proposal')}: {event.get('title', '')}"
+    if kind == "supersede":
+        return f"closed proposal #{event.get('proposal')} (superseded): {event.get('why', '')}"
     if kind == "defer":
         return f"deferred {event.get('run')}: {event.get('why', '')}"
     if kind == "cancel":
@@ -3584,6 +3671,7 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
         if not dry_run:
             notes += reconcile(name, runs, events)
             notes += cancel_duplicates(config, name, path, runs, events)
+            notes += settle_proposals(name, runs, tick)
         works.append(worklist(config, name, path, runs, ledger() if not dry_run else events, tick, research=research))
     summary = {
         "projects": len(names), "synced": synced, "sync_failed": sync_failed, "held": on_hold,
@@ -4234,10 +4322,14 @@ def cmd_status(_args) -> int:
     for name in sorted({e.get("project", "") for e in events if e.get("event") == "defer"}):
         for rid, event in deferred(events, name).items():
             print(f"question: {name}/{rid} ({event.get('tick')}): {event.get('why')}")
-    for item in proposals():
-        if item.get("status") in ("open", "accepted"):
-            print(f"proposal #{item['id']} [{item['status']}] {item['project']} {item.get('kind')} "
-                  f"~{float(item.get('core_h') or 0):,.0f} core-h: {item.get('title')}")
+    shown = [p for p in proposals() if p.get("status") in ("open", "accepted")]
+    states = run_states(shown)
+    for item in shown:
+        print(f"proposal #{item['id']} [{item['status']}] {item['project']} {item.get('kind')} "
+              f"~{float(item.get('core_h') or 0):,.0f} core-h: {item.get('title')}")
+        line = runs_line(item, states)
+        if line:
+            print(f"  {line}")
     return 0
 
 
@@ -4262,8 +4354,12 @@ def summary_lines() -> list[str]:
     events = ledger()
     questions = sum(len(deferred(events, n)) for n in {e.get("project", "") for e in events})
     waiting = [p for p in proposals() if p.get("status") == "open"]
-    if questions or waiting:
-        lines.append(f"  waiting for you: {questions} questions, {len(waiting)} proposals (./hub auto status)")
+    states = run_states(waiting)
+    ahead = [p for p in waiting if p.get("runs") and went_ahead(p, states) == p["runs"]]   # every run went ahead
+    waiting = [p for p in waiting if p not in ahead]
+    if questions or waiting or ahead:
+        lines.append(f"  waiting for you: {questions} questions, {len(waiting)} proposals (./hub auto status)"
+                     + (f"; {len(ahead)} more whose runs went ahead without them close at the next tick" if ahead else ""))
     return lines
 
 
@@ -4534,17 +4630,21 @@ def cmd_release(args) -> int:
 
 
 def cmd_proposals(args) -> int:
-    shown = 0
-    for item in proposals():
-        if not args.all and item.get("status") not in ("open", "accepted"):
-            continue
-        shown += 1
+    shown = [p for p in proposals() if args.all or p.get("status") in ("open", "accepted")]
+    states = run_states([p for p in shown if p.get("status") in ("open", "accepted")])
+    for item in shown:
         print(f"#{item['id']} [{item.get('status')}] {item.get('project')} {item.get('kind')} "
               f"~{float(item.get('core_h') or 0):,.0f} core-h ({hm(item.get('at'))}, {item.get('tick', '-')})")
         print(f"   {item.get('title')}")
         print(f"   {item.get('why')}")
-        if item.get("runs"):
+        if item.get("status") in ("open", "accepted") and item.get("runs"):
+            print(f"   {runs_line(item, states)}")
+        elif item.get("runs"):
             print(f"   runs: {', '.join(item['runs'])}")
+        if item.get("supersedes"):
+            print(f"   supersedes {', '.join('#' + str(n) for n in item['supersedes'])}")
+        if item.get("status") == "superseded":
+            print(f"   closed {hm(item.get('decided_at'))} by {item.get('closed_by', '-')}: {item.get('closed_why', '')}")
     if not shown:
         print("no proposals waiting" if not args.all else "no proposals")
     return 0
@@ -4571,11 +4671,17 @@ def cmd_approve(args) -> int:
               f"and submits up to 1.2 × {float(item.get('core_h') or 0):,.0f} core-h")
         return 0
     by_id = {r["id"]: r for r in list_runs(path)}
+    ahead = {rid: by_id[rid].get("status") if rid in by_id else "gone" for rid in item["runs"]
+             if by_id.get(rid, {}).get("status") != "created"}
+    if ahead:
+        rest = [rid for rid in item["runs"] if rid not in ahead]
+        raise AutoError(f"{', '.join(f'{rid} is {state}' for rid, state in ahead.items())}: submitted or deleted outside "
+                        f"proposal #{args.number}, so nothing was submitted. Close the proposal with "
+                        f"./hub auto reject {args.number} --keep-runs"
+                        + (f", then submit {', '.join(rest)} with runo submit if still wanted" if rest else ""))
     total = 0.0
     for rid in item["runs"]:
-        run = by_id.get(rid)
-        if run is None or run.get("status") != "created":
-            raise AutoError(f"{rid} is {run.get('status') if run else 'gone'}; nothing submitted")
+        run = by_id[rid]
         job = manifest(path, run.get("run_dir", "")).get("job", {})
         total += reserved(job)
         print(f"  {rid} {run.get('label', '')}: {job.get('partition')} {job_cores(job)} cores × "
@@ -4869,6 +4975,7 @@ def cmd_submit(args) -> int:
     if not tick and not args.check:
         raise AutoError("hub auto submit is the door for the tick's agent; people submit with runo submit "
                         "or ./hub auto approve N (add --check to only check)")
+    replaced = to_supersede(name, args.supersedes, keep=args.proposal)
     config = load_config()
     with Locked("budget.lock"):
         plans, problems = gate(config, name, path, args.runs, args.kind, args.proposal, holder=tick,
@@ -4890,7 +4997,18 @@ def cmd_submit(args) -> int:
         save_proposal(item)
     for event in events:
         print(f"  {describe_event(event)}")
-    return 0 if all(e.get("event") == "submit" for e in events) else 1
+    ok = all(e.get("event") == "submit" for e in events)
+    for old in replaced if ok else []:
+        close_proposal(old, tick, f"superseded by the submission of {', '.join(args.runs)}: {args.basis}")
+        print(f"  closed proposal #{old['id']} (superseded)")
+    if replaced and not ok:
+        print(f"  proposals {', '.join('#' + str(o['id']) for o in replaced)} stay open: a submission failed")
+    try:   # an open proposal whose runs this submitted waits for nobody now
+        for note in settle_proposals(name, list_runs(path), tick):
+            print(f"  {note}")
+    except AutoError:
+        pass
+    return 0 if ok else 1
 
 
 def cmd_propose(args) -> int:
@@ -4911,11 +5029,20 @@ def cmd_propose(args) -> int:
         cost = cost or round(total, 1)
     elif not cost:
         raise AutoError("without --run, give --core-h with an estimate")
+    replaced = to_supersede(name, args.supersedes)
     item = add_proposal(project=name, tick=os.environ.get("HUB_AUTO_TICK", ""), kind=args.kind,
-                        title=args.title, why=args.why, runs=args.run or [], core_h=cost)
+                        title=args.title, why=args.why, runs=args.run or [], core_h=cost,
+                        **({"supersedes": [o["id"] for o in replaced]} if replaced else {}))
     ledger_add(event="propose", tick=item["tick"], project=name, proposal=item["id"], title=args.title,
                runs=item["runs"], core_h=cost)
     print(f"proposal #{item['id']} written ({cost:,.0f} core-h); the person approves it with ./hub auto approve {item['id']}")
+    for old in replaced:
+        close_proposal(old, item["tick"] or "propose", f"superseded by #{item['id']}: {args.title}",
+                       superseded_by=item["id"])
+        kept = [rid for rid in old.get("runs") or [] if rid not in item["runs"]]
+        print(f"closed #{old['id']} (superseded by #{item['id']})"
+              + (f"; its runs {', '.join(kept)} stay created (delete them with runo delete if nothing uses them)"
+                 if kept else ""))
     return 0
 
 
@@ -5483,6 +5610,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--branch-of", default="")
     p.add_argument("--project", default="")
     p.add_argument("--check", action="store_true")
+    p.add_argument("--supersedes", type=int, action="append", default=[])
     p = sub.add_parser("propose")
     p.add_argument("--kind", required=True, choices=["continue", "derive", "other"])
     p.add_argument("--title", required=True)
@@ -5490,6 +5618,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--run", action="append", default=[])
     p.add_argument("--core-h", type=float, default=0)
     p.add_argument("--project", default="")
+    p.add_argument("--supersedes", type=int, action="append", default=[])
     p = sub.add_parser("defer")
     p.add_argument("runs", nargs="+")
     p.add_argument("--why", required=True)

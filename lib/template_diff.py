@@ -2,7 +2,7 @@
 """Which templates changed since the hub's own copies were made from them, or were last reviewed.
 
 ``init`` copies some templates into the hub once (AGENTS.md, the member sections, the notes of
-projects/ papers/ codes/ slides/ deferred/ archive/, auto/config.toml, .gitignore, the VS Code
+projects/ papers/ codes/ slides/ deferred/ archive/ and .hub/rules/, auto/config.toml, .gitignore, the VS Code
 settings) and never overwrites them: the hub edits them. A later hubops may change a template, and
 nothing would tell the hub. So ``init`` keeps the templates the copies came from in
 ``.hub/templates-seen/`` (on an existing hub, those of the hubops it replaces), and this compares
@@ -37,6 +37,7 @@ COPIED = {
     "vscode-settings.json": ".vscode/settings.json",
     **{f"dirs/{place}.md": f"{place}/README.md"
        for place in ("projects", "papers", "codes", "slides", "deferred", "archive")},
+    "dirs/rules.md": ".hub/rules/README.md",
 }
 UNIT = re.compile(r"^(#{1,6} .+|- \*\*[^*]+\*\*)")
 

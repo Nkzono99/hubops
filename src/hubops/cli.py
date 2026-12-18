@@ -52,6 +52,8 @@ def initialize(directory: Path) -> None:
         shutil.copy2(source / "hub", replacement / "hub")
         (replacement / "hub").chmod(0o755)
         shutil.copy2(source / "LICENSE", replacement / "LICENSE")
+        # the version, for what reads it from the runtime (./hub rules check)
+        (replacement / "VERSION").write_text(__version__ + "\n", encoding="utf-8")
         for name in ("lib", "templates", "skills"):
             if name == "skills" and not (source / name).is_dir():
                 continue   # a source tree from before the hub shipped skills of its own

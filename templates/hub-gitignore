@@ -8,6 +8,7 @@
 /.hub/python
 /.claude/skills/
 /.agents/skills/
+/.hub/skills/
 /.claude/settings.local.json
 __pycache__/
 *.pyc

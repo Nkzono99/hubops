@@ -8,9 +8,8 @@
 | dir | simulator | 内容 |
 |---|---|---|
 
-表の「内容」は目的を 1 行で書く。経緯と現状は project の `LOG.md` に置き、いまの状態は `./hub list`・`./hub context`・
-`./hub status` で見る。project を加える・作る依頼（project がまだ無いときを含む）は `projects/README.md` の手順で
-agent が行う。人が行う準備は hub の `init` と agent の起動までである。
+表の「内容」は目的を 1 行で書く。経緯と現状は project の `LOG.md` に置く。project を加える・作る依頼
+（project がまだ無いときを含む）は `projects/README.md` の手順で agent が行う。人が行う準備は hub の `init` と agent の起動までである。
 
 ## 作業の進め方
 
@@ -26,6 +25,8 @@ agent が行う。人が行う準備は hub の `init` と agent の起動まで
   確認なしの push を決めた hub は、この文と `auto/config.toml` の `push_after_commit` を替える）。
 - **覚えておくことは file に書く。** ユーザーの指摘と決めたことは理由と日付を添えてその場所（hub・project・論文）の `LOG.md` に、
   毎回効く規則はこの file に書く。agent の memory 機能は Codex と Claude で共有されないので使わない。
+- **hubops の skill に足りない手順は、ローカルルール（`./hub rules add`、`.hub/rules/README.md`）に書く。** agent が作るのは
+  回避（workaround）だけで、作ったら報告する。聞くこと・枠・承認にかかるものは、ユーザーの言葉があるときだけ作る。
 - **外したもの（`archive/`・`deferred/`、`./hub shelf`）は名指しされたときだけ扱う。** 読むのはその場所のままでよい。
   run を投入・継続するなら先に `./hub restore` する（外したままだと sync・status・auto に出ない）。
 - **hub の file から project・論文の中の file を指すときは、実体の絶対 path で書く。** `projects/<name>/…` の
@@ -47,8 +48,7 @@ agent が行う。人が行う準備は hub の `init` と agent の起動まで
   （解析 script、記録の下書き、依頼の独立した部分）に着手する。走っている job が読む file と CI 中の branch は
   変えず、依頼に無い作業は足さない。進めるものが無ければ待つだけでよい。
 
-run を変える `runo`・`obso` は対象 project の中で実行する。全体の進捗は
-`./hub sync` → `./hub status` で答える（途中経過は `./hub status --peek` で確認する）。
+全体の進捗は `./hub sync` → `./hub status` で答える（途中経過は `./hub status --peek` で確認する）。
 一覧は `./hub list`、各 project の入口は `./hub context`、コマンドは `./hub help` と `./hub auto help` で確認する。
 
 ## 論文
@@ -59,8 +59,8 @@ run を変える `runo`・`obso` は対象 project の中で実行する。全�
 | dir | source | 内容 |
 |---|---|---|
 
-表は手で更新し、「内容」は「区分: 投稿。」か「区分: 進捗。」で始まる 1 行にする。区分・題目・source の正本は論文の `paper.toml` で、
-`./hub list`・`./hub context` の最後に出る。論文を加える・外す手順は `papers/README.md`。
+表は手で更新し、「内容」は「区分: 投稿。」か「区分: 進捗。」で始まる 1 行にする。区分・題目・source の正本は論文の `paper.toml`。
+論文を加える・外す手順は `papers/README.md`。
 
 - **論文の作業は論文の中で行う。** `cd papers/<name>` し、その `AGENTS.md` と `pops context` に従う。主張・図・本文の
   決定は論文の `LOG.md` と `BRIEF.md` に書く。
@@ -90,7 +90,7 @@ run を変える `runo`・`obso` は対象 project の中で実行する。全�
 ## 自動運用（hub auto）
 
 hub auto は対象 project を定期的に同期し、未記録の run を解析する。通常は runops の継続・小規模な派生・
-承認済みの分岐を週の予算内で投入する。履歴は `./hub auto usage`、状態は `./hub auto status` で見る。
+承認済みの分岐を週の予算内で投入する。
 
 - **対象は人が決める。** `./hub auto enable NAME` / `disable NAME`。obsops は研究モード専用で、先に
   `mode = "research"` と `[research.NAME]` を設定する。人が作る obsops の run の `why` は `[research` で始めない。

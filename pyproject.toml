@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hubops"
-version = "0.18.0"
+version = "0.19.0"
 description = "An agent workspace for running research projects (runops simulations, obsops analyses) and their papers"
 readme = "README.md"
 license = "Apache-2.0"
@@ -39,6 +39,7 @@ packages = ["src/hubops"]
 "lib/logs.py" = "hubops/_runtime/lib/logs.py"
 "lib/projects.py" = "hubops/_runtime/lib/projects.py"
 "lib/relink.py" = "hubops/_runtime/lib/relink.py"
+"lib/rules.py" = "hubops/_runtime/lib/rules.py"
 "lib/sections.py" = "hubops/_runtime/lib/sections.py"
 "lib/sessions.py" = "hubops/_runtime/lib/sessions.py"
 "lib/shelf.py" = "hubops/_runtime/lib/shelf.py"
