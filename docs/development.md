@@ -17,6 +17,9 @@ cd hubops
   `hubops init` は `hub`・`lib/`・`templates/`・`skills/` を hub の `.hub/runtime/` に写します。
 - hub directory は `RUNOPS_HUB_DIR`（`./hub` が設定する。無ければ cwd）で、各 module は import のときではなく使うときに
   `hubops.hubdir.hub_root()` で読みます。試験は `tests/helpers.py` の `load` が `use_hub` で一時 hub を指し、module を読み込み直します。
+- 計算機の場所に依る処理（Slurm の引数の読み取り、squeue・sacct、割当の command、メールの command）は `hubops.site` に集め、
+  `auto/config.toml` の `[site]` で選びます。profile は `templates/sites/NAME.toml`（`hubops init --site NAME`）。
+  agent の CLI ごとの呼び方は `hubops.auto.backends`、どの役にどの agent を使うかは `hubops.auto.roster`（`[agents]`・`[roles]`）。
 - `lib/slidestyle/` は slides の card の作図（`make_fig.py`）が path で読むので、package の外に置きます。
 - Python は `uvx` 仮想環境への symlink を解決して `.hub/python` に記録し、通常の Python 3.11 以上も利用できます。
 - `vscode/` は hub を VS Code で見るための拡張の試作です（project の一覧、hub auto の対象と設定、エクスプローラーの印、

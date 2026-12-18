@@ -7,9 +7,10 @@ import shutil
 import tomllib
 from pathlib import Path
 
+from .. import site
 from ..hubdir import TEMPLATES, hub_root
 from ..projects import shelved_projects
-from .base import auto_dir
+from .base import AutoError, auto_dir
 
 
 DEFAULTS: dict = {
@@ -28,10 +29,12 @@ DEFAULTS: dict = {
     "budget": {
         "window_days": 7, "total": 50000, "derived_total": 10000, "derived_per_run": 500,
         "continue_per_run": 12000, "continue_parent_factor": 1.0, "max_cores": 560,
-        "floor_fraction": 0.10, "floor_partitions": ["gr20001a"],
-        "partition": {"gr20001a": 20000, "hpa": 30000, "gr10451a": 30000},
+        "floor_fraction": 0.10, "floor_partitions": [],
+        "partition": {},   # the partitions auto may use and their totals: none until the hub names them
     },
-    "analysis": {"partitions": ["gr10451a"], "max_cores": 32, "max_hours": 1.0},
+    "analysis": {"partitions": [], "max_cores": 32, "max_hours": 1.0},
+    # [site]: the scheduler, how a job asks for cores, the submit tools, the allocation, the mail (hubops.site)
+    "site": {},
     "research": {},  # [research.NAME]: the limits of a project with mode = "research" (see research_settings)
     # The input keys a continuation may change come from each adapter (runops >= 2.13 records
     # origin.continued and origin.continue_extra); the hub says only which job keys may change.
@@ -66,6 +69,14 @@ def load_config() -> dict:
         given = data.get(section, {})
         config[section] = {**default, **given} if isinstance(given, dict) else default
     return config
+
+
+def site_settings(config: dict) -> dict:
+    """[site] of CONFIG, checked (hubops.site.settings): scheduler, resource_style, submit_tools, allocation, mailer."""
+    try:
+        return site.settings(config.get("site") or None)
+    except site.SiteError as exc:
+        raise AutoError(f"auto/config.toml: {exc}") from None
 
 
 def project_settings(config: dict, name: str) -> dict | None:

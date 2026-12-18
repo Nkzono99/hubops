@@ -335,5 +335,6 @@ if [ "$cmd" = doctor ]; then
   "$PY" "$code/lib/hubcmd.py" instructions || status=1
   "$PY" "$code/lib/hubcmd.py" template_diff --brief || status=1
   "$PY" "$code/lib/hubcmd.py" rules brief || status=1
+  "$PY" "$code/lib/hubcmd.py" site || status=1
 fi
 exit $status

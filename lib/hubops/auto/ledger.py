@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from collections import defaultdict
 from datetime import timedelta
 from pathlib import Path
 
-from .base import ACTIVE, AUTONOMOUS_KINDS, Locked, auto_dir, now, parse_time, read_json, stamp, write_json
-from .config import project_settings
+from ..site import allocation as site_allocation
+from .base import ACTIVE, AUTONOMOUS_KINDS, AutoError, Locked, auto_dir, now, parse_time, read_json, stamp, write_json
+from .config import load_config, project_settings, site_settings
 from .members import manifest, members
 
 
@@ -147,18 +147,16 @@ def usage(config: dict, events: list[dict] | None = None) -> dict:
 
 
 def allocation(fresh: bool = True) -> dict | None:
-    """``show_my_time``'s allocated and remaining time, cached in auto/allocation.json."""
+    """The group's allocated and remaining time ([site] allocation: show_my_time at KUDPC), cached in
+    auto/allocation.json; None when the site has no such command or it did not answer for 6 hours."""
     cache = auto_dir() / "allocation.json"
     if fresh:
         try:
-            res = subprocess.run(["show_my_time"], capture_output=True, text=True, timeout=60)
-            text = res.stdout
-        except (OSError, subprocess.TimeoutExpired):
-            text = ""
-        given = re.search(r"Allocated time\s*:\s*([\d.]+)", text)
-        left = re.search(r"Remaining time\s*:\s*(-?[\d.]+)", text)
-        if given and left and float(given.group(1)) > 0:
-            data = {"at": stamp(), "allocated": float(given.group(1)), "remaining": float(left.group(1))}
+            answer = site_allocation(site_settings(load_config()))
+        except AutoError:
+            answer = None
+        if answer:
+            data = {"at": stamp(), "allocated": answer[0], "remaining": answer[1]}
             try:
                 write_json(cache, data)
             except OSError:

@@ -34,6 +34,7 @@ codex  # Claude Code なら claude
 
 Linux で Git と [uv](https://docs.astral.sh/uv/getting-started/installation/) を用意し、使うエージェントをセットアップしておきます。
 `init` のパスを省略すると、現在のディレクトリに hub を作ります。手順は `AGENTS.md` と、Claude Code 用の `CLAUDE.md` に入ります。
+定期実行の agent（hub auto）で job を出すなら、計算機の場所を `--site NAME` で選べます（いまは `kudpc`。`templates/sites/` にあります）。
 runops や obsops のインストールは、プロジェクトを追加するときにエージェントに任せられます。
 
 開発中の main を使う場合は、最初の行を `uvx --from git+https://github.com/Nkzono99/hubops hubops init ~/work/hub` に替えます。

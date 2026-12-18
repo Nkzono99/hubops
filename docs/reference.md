@@ -260,7 +260,20 @@ hubops が配る skill（`.hub/runtime/skills/`）は `uvx hubops init` のた�
 
 `./hub auto enable NAME` は対象の project を登録し、`auto/config.toml` がなければ[雛形](../templates/auto_config.toml)から作成します。
 ループが稼働中なら、登録前に `./hub auto pause --wait` で一時停止します。
-自動投入を始める前に `[budget]`、`[budget.partition]`、`[analysis]` の上限とパーティション名を確認してください。
+自動投入を始める前に、計算機の場所（下の「site」）と、`[budget]`、`[budget.partition]`、`[analysis]` の上限とパーティション名を書いてください。
+雛形は partition を名指ししないので、書くまで auto は投入せず、agent の解析 job も拒否します（`./hub doctor` が知らせます）。
+
+- **site（`[site]`）**: job の scheduler、job がコアを求める書き方、agent の PATH で見張る投入の command、group の割当を出す command、
+  メールを送る command を書きます。`hubops init --site NAME` は `templates/sites/NAME.toml` の表を `auto/config.toml` に入れます
+  （新しい config なら雛形から作り、`[site]` の無い config には足し、`[site]` のある config はそのままにします）。
+  - `scheduler`: `slurm`、または `none`（job を出さない hub。見張る command も無くなります）。PBS はまだありません。
+  - `resource_style`: `standard`（`-n`・`--ntasks` × `-c`・`--cpus-per-task` でコアを数える）か `rsc`（`--rsc p=:t=:c=` の p × c）。
+  - `submit_tools`: tick の間 `auto/bin/` に wrapper を置く command（例: `["sbatch"]`。KUDPC は `tssrun` も）。
+  - `allocation`: group の割当と残りを `Allocated time : N`・`Remaining time : N` の形で出す command（KUDPC は `show_my_time`）。
+    空なら `floor_partitions` への投入は止まります（残りが分からないので）。
+  - `mailer`: 毎朝のメールを送る command。空なら `[digest] sendmail`（既定 `/usr/sbin/sendmail -t -i`）。
+  - profile は `kudpc`（京都大学のスパコン: Slurm、`--rsc`、sbatch と tssrun、show_my_time）。partition 名は group ごとに違うので、
+    profile は partition を書きません。`[site]` の無い config は、この表ができる前と同じ（kudpc と同じ値）として読みます。
 `./hub auto start` でループを起動し、`./hub auto status` で状態を確認します。
 
 安全網では 1 回の定期処理（tick）を次の順に進めます。
@@ -274,7 +287,7 @@ hubops が配る skill（`.hub/runtime/skills/`）は `uvx hubops init` のた�
    指示は `templates/auto_tick.md`
    （`auto/ticks/ID/PROJECT.prompt.md` に実際の文面が残ります）。
 3. **投入（gate）**: agent は `hub auto submit RUN --kind continue|derive|branch` で投入し、script が予算、継続の条件、重複、
-   hold、claim、show_my_time の残りを調べてから `runo submit` します。継続の条件は、`runo new --from RUN --continue` で
+   hold、claim、`[site] allocation`（KUDPC は show_my_time）の残りを調べてから `runo submit` します。継続の条件は、`runo new --from RUN --continue` で
    作られ（runops 2.13 以降。manifest の `origin.continued`）、adapter が継続用に挙げる key（終了時刻、checkpoint）の
    ほかに親から変えた入力が無く（`origin.continue_extra` が空）、MPI・thread の配置が親と同じで、`[continue].job_keys`
    のほかに job の設定を変えていないことです。入力どうしの食い違い（EMSES の `[meta.physical]` と換算済みの値など）は
@@ -282,7 +295,7 @@ hubops が配る skill（`.hub/runtime/skills/`）は `uvx hubops init` のた�
    `分岐（承認 YYYY-MM-DD、上限 N core-h）: …`（英語なら `branch (approved YYYY-MM-DD, cap N core-h): …`）と書いた分岐で、
    上限（cores × walltime の合計。同じ承認で auto が前に投入した分も数える）と週の枠の中なら通ります。人が作って
    created のまま置いた run も、その承認を持つか、承認のある run（`--branch-of`）が名指ししていれば投入できます。通らないものは `hub auto propose` で提案になり、
-   人が `./hub auto approve N` で投入します。tick の間は `auto/bin/sbatch`・`tssrun` が PATH の先頭にあり、
+   人が `./hub auto approve N` で投入します。tick の間は `[site] submit_tools` の wrapper（`auto/bin/sbatch` など）が PATH の先頭にあり、
    解析 job の枠（`[analysis]`）を超える直接の投入を拒否します。
 4. **後処理（script）**: 予約を外し、agent の最後のメッセージと台帳の出来事を `auto/reports/YYYY-MM.md` に追記します。
    tick の要約（同期できた project、hold、agent に渡した run、見送った run の理由別の数）は台帳と `loop.log` の終了行に残ります。
@@ -337,7 +350,7 @@ at = "06:00"
 - **仕組み**: hub auto が `./hub status --peek`・`./hub auto status`・前回からの tick の報告を `auto/digest/DATE/input/` に
   置き、agent は `auto/digest/DATE/` 直下の `mail.md` と `figures/` だけを書きます。`mail.md` の `![caption](figures/NAME.png)` の行が
   図の位置で、メールは本文（text）と、図を文中に並べた HTML の両方を持ちます。送るのは hub auto で、宛先は設定から読みます（手動実行では `--to ADDRESS` で指定可能）
-  （`sendmail` の command は `[digest] sendmail` で替えられます。既定は `/usr/sbin/sendmail -t -i`）。
+  （送る command は `[site] mailer`、それが空なら `[digest] sendmail` です。既定は `/usr/sbin/sendmail -t -i`）。
 - **試す**: `./hub auto digest --no-send` は `mail.md` と `mail.eml` を書くだけ、`./hub auto digest` はいま書いて送ります。
 - **記録**: 書いた `mail.md` は tick と同じく hub に commit します（`input/`・`log/`・`figures/`・`mail.eml` は入れません）。
 - 失敗した日は `retry_hours`（既定 2）時間おきにやり直します。pause の間は送りません。状態は `./hub auto status` の `digest:` の行。
@@ -425,7 +438,7 @@ at = "06:00"
     `claude -p --permission-mode acceptEdits --allowedTools Bash --add-dir ...` で呼びます。file の編集は作業の directory と
     `--add-dir` に限られますが、OS の sandbox は無く、shell の command は project の外にも書けます。そのため書く役に入れるには
     `[agents.NAME]` に `allow_unconfined_write = true` が要り、無ければ `[roles]` の検査が拒みます（tick は失敗として残り、
-    `./hub auto status` に `roles: !!` の行が出ます）。sbatch・tssrun の wrapper、`hub auto submit` の gate、保護する file の
+    `./hub auto status` に `roles: !!` の行が出ます）。投入の command の wrapper、`hub auto submit` の gate、保護する file の
     書き戻し、変わった file の commit は、どの agent でも同じに効きます。
   - `kind = "agy"`: `agy -p`（Antigravity、Gemini）。読む役だけです。読み取り専用にできないので、project の記録（最上位の文書、`research/`、
     `analysis/`、`notes/`。3 MB を超える file、`.h5` などの出力、`logs/` を除く）の写しを tick の directory に作ってその中で動かし、
@@ -454,7 +467,7 @@ at = "06:00"
   - 自律の枠: auto 自身の投入（continue・derive・branch・research・smoke）は、直近 `window_days` 日で `autonomy × week_core_h`、
     期間で `autonomy × term_core_h` まで。超える分は `hub auto propose --run RUN` で提案になり、人が `./hub auto approve N` で投入します。
     承認した提案は自律の枠には数えず、project の `week_core_h`・`term_core_h` には数えます。
-  - auto 全体の週の合計・partition・同時コア・show_my_time の下限も適用されます。安全網の「auto の継続は `max_auto_chain` 回まで」は
+  - auto 全体の週の合計・partition・同時コア・割当の残り（`[site] allocation`）の下限も適用されます。安全網の「auto の継続は `max_auto_chain` 回まで」は
     研究モードの project にはかけません（継続を重ねるのが普通で、週・期間・1 本の枠が量を抑えます）。
 - **取り消し**: `hub auto cancel-own RUN... --why TEXT` は、hub-auto が作って待機・実行中の run だけを止めます（台帳に残る）。
 - **charter と枠の保護**: 研究モードの agent の前後で `auto/config.toml` と charter を比べ、変わっていれば元に戻して hub auto を
@@ -469,7 +482,7 @@ at = "06:00"
 
 | file（`auto/` の下） | 中身 |
 |---|---|
-| `config.toml` | 間隔、予算、解析 job の枠、継続で変えてよい job の key、対象の project（`enable`・`disable` が書き換える） |
+| `config.toml` | 間隔、agent と役、site、予算、解析 job の枠、継続で変えてよい job の key、対象の project（`enable`・`disable` が書き換える） |
 | `control.json` | 人の指示（run・paused・stopped、`now`、`kick`）。ループは `POLL`（10 秒）ごとに読む |
 | `heartbeat.json` | ループの host・pid・状態。`status` はこれと `loop.lock` の flock から生死を判断する |
 | `ledger.jsonl` | 投入（planned → submit / submit-failed）、解析 job、提案、defer、release、取り消し、tick と agent の要約、人の claim・hold とその期限切れ |

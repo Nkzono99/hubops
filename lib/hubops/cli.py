@@ -87,6 +87,25 @@ def initialize(directory: Path) -> None:
         interpreter.replace(state / "python")
 
 
+def write_site(root: Path, name: str, templates: Path) -> str:
+    """Profile NAME's [site] in the hub's auto/config.toml: a new config from the template, or the table
+    added to a config that has none. A config with a [site] of its own is left alone."""
+    import tomllib
+    from . import site
+    path = root / "auto" / "config.toml"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = (templates / "auto_config.toml").read_text(encoding="utf-8")
+        path.write_text(site.apply_profile(text, name, templates / "sites"), encoding="utf-8")
+        return f"auto/config.toml: made with the [site] of {name}; name the partitions in it before ./hub auto start"
+    text = path.read_text(encoding="utf-8")
+    if "site" in tomllib.loads(text):
+        return (f"auto/config.toml has a [site] table already; left alone "
+                f"(the profile is {templates / 'sites' / (name + '.toml')})")
+    path.write_text(site.apply_profile(text, name, templates / "sites"), encoding="utf-8")
+    return f"auto/config.toml: added the [site] of {name}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="hubops",
@@ -96,9 +115,18 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init", help="create or refresh a hub directory; preserve its instructions and state")
     init.add_argument("directory", type=Path, nargs="?", default=Path("."), help="workspace directory (default: .)")
+    init.add_argument("--site", metavar="NAME",
+                      help="the computing site's profile for hub auto (templates/sites/NAME.toml, e.g. kudpc): "
+                           "its [site] table goes into auto/config.toml")
     args = parser.parse_args(argv)
+    templates = runtime_source() / "templates"
     try:
+        if args.site:
+            from . import site
+            site.profile_block(args.site, templates / "sites")   # a wrong name stops before anything changes
         initialize(args.directory)
+        if args.site:
+            print(write_site(args.directory.expanduser().resolve(), args.site, templates))
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"hubops: {exc}", file=sys.stderr)
         return 2

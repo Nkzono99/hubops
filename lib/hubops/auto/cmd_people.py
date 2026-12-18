@@ -18,7 +18,7 @@ from ..sections import MEMBER_NOTE_MARK, member_note, note_insert_at, block as s
 from .base import (
     AutoError, CREATOR, HOST, Locked, POLL, auto_dir, hm, now, parse_time, read_json, stamp, tmux_session,
     write_json)
-from .config import enabled, ensure_config, load_config, project_settings, set_project_table
+from .config import enabled, ensure_config, load_config, project_settings, set_project_table, site_settings
 from .members import clean_env, list_runs, manifest, member, members, runo, split_target
 from .ledger import allocation, job_cores, ledger, ledger_add, reserved, usage, walltime_hours
 from .claims import (
@@ -83,7 +83,9 @@ def cmd_status(_args) -> int:
           + (f"; approved by you {spent['approved']:,.0f}" if spent["approved"] else ""))
     left = allocation(fresh=False)
     if left:
-        print(f"  show_my_time ({hm(left['at'])}): {left['remaining']:,.0f} of {left['allocated']:,.0f} days left "
+        asked = site_settings(config)["allocation"]
+        print(f"  {asked[0] if asked else 'allocation'} ({hm(left['at'])}): {left['remaining']:,.0f} of "
+              f"{left['allocated']:,.0f} days left "
               f"({left['remaining'] / left['allocated']:.0%}; auto stops below {budget['floor_fraction']:.0%})")
     for event in spent["active"]:
         print(f"  running: {event['project']}/{event['run']} {event.get('kind')} job {event.get('job_id')} "

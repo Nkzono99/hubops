@@ -1,7 +1,6 @@
 """The loop: a tick every interval_min, wake ticks when a project's jobs end, the daily mail."""
 from __future__ import annotations
 
-import getpass
 import os
 import shlex
 import shutil
@@ -14,10 +13,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..hubdir import command as hub_command, hub_root
+from ..site import queue_ids
 from .base import (
     ACTIVE, AutoError, CREATOR, HOST, POLL, auto_dir, log, now, parse_time, read_json, stamp, tmux_session, try_lock,
     unlock, write_json)
-from .config import enabled, load_config
+from .config import enabled, load_config, site_settings
 from .members import list_runs, manifest, members
 from .ledger import ledger_add
 from .claims import held
@@ -42,15 +42,11 @@ WAKE_TRIES = 3  # wake ticks for one job; after that the next full tick takes th
 
 
 def queue_jobs() -> set[str] | None:
-    """The ids of this user's jobs in the queue (waiting or running); None when squeue did not answer."""
+    """The ids of this user's jobs in the queue (waiting or running); None when the queue did not answer."""
     try:
-        res = subprocess.run(["squeue", "-h", "-u", getpass.getuser(), "-o", "%A"], capture_output=True, text=True,
-                             timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
+        return queue_ids(site_settings(load_config()))
+    except AutoError:
         return None
-    if res.returncode != 0:
-        return None
-    return set(res.stdout.split())
 
 
 def own_active_jobs(project: Path, runs: list[dict]) -> dict[str, str]:

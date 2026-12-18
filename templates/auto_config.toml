@@ -45,7 +45,17 @@ push_after_commit = false    # tick とメールの後の commit（project と h
 # writer = ["codex"]           # 研究モードの書く役（論文の BRIEF）
 # digest = ["codex"]           # 毎朝のメール
 
-# 利用先に合わせて、以下の partition 名、予算、解析 job の上限を確認する。
+# 計算機の場所（site）。hubops init --site NAME は、この表を templates/sites/NAME.toml の表に置き換える
+# （kudpc: 京都大学のスパコン）。この表が無い config は、前と同じ Slurm・--rsc・sbatch と tssrun・show_my_time として読む。
+[site]
+scheduler = "slurm"          # slurm | none（job を出さない hub）
+resource_style = "standard"  # standard（-n・-c でコアを数える）| rsc（--rsc p=:t=:c=:m=）
+submit_tools = ["sbatch"]    # agent の PATH で見張る投入の command
+allocation = []              # group の割当と残りを "Allocated time : N" と "Remaining time : N" で出す command
+mailer = []                  # 毎朝のメールを送る command。空なら [digest] sendmail（既定 /usr/sbin/sendmail -t -i）
+
+# 利用先に合わせて、以下の partition 名、予算、解析 job の上限を書く。partition を書くまで auto は投入しない
+# （./hub doctor が知らせる）。
 [budget]
 window_days = 7              # 直近この日数に投入した分を数える（終わった job は実績、他は cores × walltime）
 total = 50000                # 合計（継続・派生・解析 job）
@@ -54,16 +64,14 @@ derived_per_run = 500        # 派生 1 本
 continue_per_run = 12000     # 継続 1 本（さらに親 run の実績 × continue_parent_factor まで）
 continue_parent_factor = 1.0
 max_cores = 560              # auto が投入して待機・実行中の job のコア数の合計
-floor_fraction = 0.10        # show_my_time の残りが割当のこの割合を切ったら、floor_partitions への投入を止める
-floor_partitions = ["gr20001a"]
+floor_fraction = 0.10        # [site] allocation の残りが割当のこの割合を切ったら、floor_partitions への投入を止める
+floor_partitions = []        # 割当を使い切ると困る partition。例: ["gr20001a"]
 
 [budget.partition]           # partition ごとの合計。ここに無い partition には auto は投入しない
-gr20001a = 20000
-hpa = 30000
-gr10451a = 30000
+# gr20001a = 20000           # 例
 
-[analysis]                   # agent が直接 sbatch / tssrun できる解析 job の上限（超えるものは拒否する）
-partitions = ["gr10451a"]
+[analysis]                   # agent が直接投入できる解析 job（submit_tools）の上限（超えるものは拒否する）
+partitions = []              # 例: ["gr10451a"]
 max_cores = 32
 max_hours = 1.0
 

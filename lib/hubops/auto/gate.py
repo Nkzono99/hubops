@@ -12,7 +12,7 @@ from .. import status as hubstatus
 from ..hubdir import hub_root
 from ..projects import shelved_projects
 from .base import ACTIVE, AUTONOMOUS_KINDS, CREATOR, LAYOUT_KEYS, RESEARCH_KINDS, SUBMIT_KINDS, hm, now, parse_time
-from .config import project_settings
+from .config import project_settings, site_settings
 from .members import clean_env, list_runs, manifest, runo
 from .ledger import allocation, job_cores, ledger, ledger_add, reserved, usage, used, walltime_hours
 from .claims import claimed_by_other, finish_time, held, is_tick, tick_time
@@ -338,11 +338,13 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
                             f"of max_cores {budget['max_cores']} cores")
     floors = {p["partition"] for p in plans} & set(budget["floor_partitions"])
     if floors:
+        asked = site_settings(config)["allocation"]
+        what = asked[0] if asked else "[site] allocation (not set)"
         left = allocation(fresh=True) or allocation(fresh=False)
         if left is None:
-            problems.append(f"show_my_time gave no remaining time; nothing goes to {', '.join(sorted(floors))}")
+            problems.append(f"{what} gave no remaining time; nothing goes to {', '.join(sorted(floors))}")
         elif left["remaining"] < float(budget["floor_fraction"]) * left["allocated"]:
-            problems.append(f"show_my_time: {left['remaining']:,.0f} of {left['allocated']:,.0f} days left "
+            problems.append(f"{what}: {left['remaining']:,.0f} of {left['allocated']:,.0f} days left "
                             f"(below floor_fraction {budget['floor_fraction']})")
     return plans, problems
 

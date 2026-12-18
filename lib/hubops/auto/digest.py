@@ -13,7 +13,7 @@ from string import Template
 from ..hubdir import TEMPLATES, hub_root
 from ..projects import member_paths
 from .base import AutoError, auto_dir, hm, now, parse_time, read_json, stamp, write_json
-from .config import enabled
+from .config import enabled, site_settings
 from .ledger import ledger_add
 from .research import research_settings
 from .agents import run_role
@@ -222,13 +222,14 @@ def run_digest(config: dict, should_stop, beat, say, send: bool = True, to: str 
         message, notes = build_mail(config, folder, to or "nobody@localhost")
         (folder / "mail.eml").write_bytes(message.as_bytes())
         if send and to:
-            try:
-                res = subprocess.run([str(x) for x in settings["sendmail"]], input=message.as_bytes(),
+            try:   # [site] mailer, or else [digest] sendmail (the older place)
+                mailer = site_settings(config)["mailer"] or settings["sendmail"]
+                res = subprocess.run([str(x) for x in mailer], input=message.as_bytes(),
                                      capture_output=True, timeout=120)
                 if res.returncode != 0:
                     problem = f"sendmail exit {res.returncode}: {res.stderr.decode(errors='replace').strip()[:200]}"
                 sent = res.returncode == 0
-            except (OSError, subprocess.TimeoutExpired) as exc:
+            except (OSError, subprocess.TimeoutExpired, AutoError) as exc:
                 problem = f"sendmail: {exc}"
     done = now()
     state = {**state, "tried_at": stamp(done)}

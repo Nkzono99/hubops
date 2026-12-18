@@ -15,7 +15,7 @@ import unittest.mock
 from datetime import timedelta
 from pathlib import Path
 
-from helpers import REPO, load, member
+from helpers import REPO, kudpc_site, load, member
 
 
 def inline(value) -> str:
@@ -68,6 +68,7 @@ class AutoBase(unittest.TestCase):
         self.auto.list_runs = lambda path: self.runs
         self.auto.allocation = lambda fresh=True: {"at": "x", "allocated": 100.0, "remaining": 50.0}
         self.auto.set_project_table("demo", {"analyze": True, "continue": True, "derive": True})
+        kudpc_site(self.auto)
         self.config = self.auto.load_config()
 
     def add_run(self, rid: str, status: str = "created", parent: str = "", by: str = "hub-auto",
@@ -564,6 +565,20 @@ class AutoTest(AutoBase):
         notes = self.auto.cancel_duplicates(self.config, "demo", self.project, self.runs, events)
         self.assertEqual(calls[0][:2], ("cancel", "A"))
         self.assertIn("another continuation of P", notes[0])
+
+    def test_the_wrappers_follow_the_sites_submit_tools(self) -> None:
+        directory = self.auto.write_shims(self.config)
+        self.assertEqual(sorted(p.name for p in directory.iterdir()), ["sbatch", "tssrun"])
+        (directory / "mine").write_text("#!/bin/sh\n", encoding="utf-8")   # not a wrapper of hub auto: it stays
+        self.config["site"] = {"scheduler": "slurm", "resource_style": "standard", "submit_tools": ["sbatch"]}
+        self.auto.write_shims(self.config)
+        self.assertEqual(sorted(p.name for p in directory.iterdir()), ["mine", "sbatch"])
+        self.config["site"] = {"scheduler": "none"}
+        self.auto.write_shims(self.config)
+        self.assertEqual(sorted(p.name for p in directory.iterdir()), ["mine"])
+        self.config["site"] = {"scheduler": "pbs"}
+        with self.assertRaisesRegex(self.auto.AutoError, "not supported yet"):
+            self.auto.write_shims(self.config)
 
     def test_an_agent_is_stopped_at_its_time_limit_or_on_pause_now(self) -> None:
         self.configure_fake_agent(sleep=30)
@@ -1080,6 +1095,22 @@ class DigestTest(AutoBase):
         self.assertFalse(self.auto.digest_due(self.config))
         self.assertEqual([e["sent"] for e in self.auto.ledger() if e["event"] == "digest"], [True])
         self.assertIn("digest: daily mail at 06:00", self.auto.digest_line(self.config))
+
+    def test_the_sites_mailer_sends_the_mail_before_the_older_sendmail(self) -> None:
+        box = self.hub.parent / "site.eml"
+        mailer = self.hub.parent / "mailer.py"
+        mailer.write_text(f"import sys\nopen({str(box)!r}, 'wb').write(sys.stdin.buffer.read())\n", encoding="utf-8")
+        self.config["site"] = {**self.config["site"], "mailer": [sys.executable, str(mailer)]}
+
+        def agent(config, name, folder, tick, logs, prompt, *rest, **kw):
+            (folder / "mail.md").write_text("件名: 朝\n\n本文\n", encoding="utf-8")
+            return {"exit": 0, "reason": "", "minutes": 0.1, "last": ""}
+
+        self.auto.run_agent = agent
+        result = self.auto.run_digest(self.config, lambda: "", lambda **_: None, lambda _: None)
+        self.assertTrue(result["sent"], result)
+        self.assertTrue(box.is_file())
+        self.assertFalse(self.box.exists())          # [digest] sendmail was not used
 
     def test_no_mail_is_sent_when_the_agent_writes_none(self) -> None:
         self.auto.run_agent = lambda *a, **kw: {"exit": 0, "reason": "", "minutes": 0.1, "last": ""}

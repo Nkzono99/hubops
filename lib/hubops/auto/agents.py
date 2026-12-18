@@ -82,7 +82,7 @@ def run_spec(config: dict, spec: dict, name: str, cwd: Path, tick: str, tick_dir
     env = {**os.environ, "HUB_AUTO_TICK": tick, "HUB_AUTO_PROJECT": name, "RUNOPS_HUB_DIR": str(hub_root()),
            **(extra_env or {})}
     if write or kind == "codex":
-        env["PATH"] = f"{write_shims()}{os.pathsep}{os.environ.get('PATH', '')}"
+        env["PATH"] = f"{write_shims(config)}{os.pathsep}{os.environ.get('PATH', '')}"
     call = backends.call(spec, task)
     try:
         if call.copy is not None:

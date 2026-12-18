@@ -1,0 +1,8 @@
+# 京都大学のスパコン（KUDPC: camphor・laurel・cinnamon・gardenia）。hubops init --site kudpc が auto/config.toml の [site] にする。
+# partition 名（gr<group>a など）は group ごとに違うので、[budget.partition]・floor_partitions・[analysis] partitions は hub で書く。
+[site]
+scheduler = "slurm"
+resource_style = "rsc"                 # --rsc p=:t=:c=:m=（コアは p × c）
+submit_tools = ["sbatch", "tssrun"]    # tssrun: 対話の job（-t は H:M）
+allocation = ["show_my_time"]          # group の割当と残り（floor_fraction の判断に使う）
+mailer = []                            # [digest] sendmail（/usr/sbin/sendmail -t -i）

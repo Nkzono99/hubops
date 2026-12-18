@@ -71,6 +71,22 @@ def load(name: str, hub: Path):
     return AutoModules(modules + [importlib.import_module("hubops.sections")])
 
 
+def kudpc_site(auto) -> None:
+    """auto/config.toml as the tests know it: the KUDPC profile's [site] and the partitions these tests use
+    (gr20001a with a floor, hpa, gr10451a for analysis jobs), which the template leaves to the hub."""
+    import re
+    from hubops import site
+    path = auto.ensure_config()
+    text = site.apply_profile(path.read_text(encoding="utf-8"), "kudpc")
+    for pattern, value in ((r"^floor_partitions = \[\][^\n]*$", 'floor_partitions = ["gr20001a"]'),
+                           (r"^\[budget\.partition\][^\n]*\n(?:#[^\n]*\n)*",
+                            "[budget.partition]\ngr20001a = 20000\nhpa = 30000\ngr10451a = 30000\n"),
+                           (r"^partitions = \[\][^\n]*$", 'partitions = ["gr10451a"]')):
+        text, count = re.subn(pattern, value, text, count=1, flags=re.M)
+        assert count == 1, f"the template has no {pattern}"
+    path.write_text(text, encoding="utf-8")
+
+
 def member(hub: Path, name: str, marker: str = "runops.toml") -> Path:
     """A member project: a real directory beside the hub, linked into it.
 
