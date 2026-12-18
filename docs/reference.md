@@ -29,6 +29,7 @@ project が増えたら `projects/` の下をグループに分けられます�
 | `./hub logs [DIR [--apply]]` | hub・各 project・論文のジョブログを場所別に数え、`--apply` で `logs/` に集める |
 | `./hub relink [--check] [-v]` | hub 自身の skill の link と、project・論文の実体 directory に対する Claude Code 設定を揃え、各 project の `AGENTS.md` の hub 節を hub の写しから書き直す（下の「`./hub relink` と旧形式の互換」） |
 | `./hub templates [--seen]` | hub が持つ写し（`AGENTS.md`、member section、各置き場の README、`auto/config.toml`、`.gitignore`）の元の雛形のうち、写しを作った・見直した後に変わったものを、見出しと規則の単位で示す（下の「雛形が変わったとき」） |
+| `./hub rules [list] [--all]` / `add` / `check [--seen]` / `retire` | hubops が配る skill への、その hub のローカルルール（`.hub/rules/`）を一覧する・作る・上乗せ先の変化と照合する・退役させる（下の「ローカルルール」） |
 | `./hub sessions` | この node で各 project に開いている tmux・claude・codex |
 | `./hub term NAME` | project の tmux session に入る |
 | `./hub auto [status\|start\|pause\|resume\|stop\|tick\|enable\|...]` | 定期実行の agent（下の「定期実行の agent」）。`./hub auto help` で command 一覧 |
@@ -184,7 +185,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 ## `./hub relink` と旧形式の互換
 
-- `relink` が hub の `.claude/skills/`・`.agents/skills/` に張るのは hub 自身の skill（`skills/` の `hub-slides`）だけです。project と論文の skill はそれぞれの directory に置いたままにします（session は link した skill の説明を毎回すべて読み込み、project の skill は `cd` してから使うため）。以前の `relink` が張った member の skill への link は外します。member の `.runops/skills.lock` は見比べて、古い version の skill を持つ member を知らせます。
+- `relink` が hub の `.claude/skills/`・`.agents/skills/` に張るのは hub 自身の skill（`skills/` の `hub-slides`）だけです。project と論文の skill はそれぞれの directory に置いたままにします（session は link した skill の説明を毎回すべて読み込み、project の skill は `cd` してから使うため）。ローカルルールのある skill は、公式でなく `.hub/skills/NAME/` の写しへ張ります（下の「ローカルルール」）。以前の `relink` が張った member の skill への link は外します。member の `.runops/skills.lock` は見比べて、古い version の skill を持つ member を知らせます。
 - member と `papers/*` の実体 directory、`codes/` の下の link が指す directory（`codes/NAME` 自身が link ならその先、directory ならその中の link の先。`codes/GROUP/NAME` のようにグループに分けてもよい。開発する repository と worktree の置き場で、`working/` の中は見ない）、hub のコードの場所は `.claude/settings.json` の `permissions.additionalDirectories` に加えます。他の設定と手で足した directory は残し、外れた member の分だけ消します。管理する一覧は `.hub/permission_dirs.json` に保存します。
 - 各 project（外したものを除く）の `AGENTS.md` の hub 節（`## runops hub`）を、hub の写し（runops project は `.hub/member_section.md`、
   obsops project は `.hub/member_section_obsops.md`。無ければ雛形から作る）と hub auto の注記の今の文から書き直します。節は
@@ -209,6 +210,34 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 agent は `diff -u .hub/templates-seen/FILE <hubops>/templates/FILE` を読み、hub の写しに無いものを取り込みます。hub で足した
 規則と hub の選択（push の扱い、投入の枠など）は残します。取り込んだら `./hub templates --seen` で、今の雛形を見直したものとして
 記録します。member section の写しを直したら、次の `./hub relink` で各 project に届きます。
+
+## ローカルルール（`./hub rules`）
+
+hubops が配る skill（`.hub/runtime/skills/`）は `uvx hubops init` のたびに入れ替わるので、hub はその本文を直せません。
+ローカルルールは、その skill にその hub が足す規則を 1 ルール 1 file で `.hub/rules/<slug>.md` に置くものです。公式の足りない所を
+直るまで補う回避（`workaround`）、公式に入れてほしい規則（`addition`）、その hub だけの選択（`local`）があります。
+`.hub/rules/` は `.hub/runtime/` の外なので `init` で消えず、hub の git に入ります。hub 全体にかかる規則は今までどおり hub の
+`AGENTS.md` に書きます。
+
+- **書式**: 先頭を `---` で囲んだ `key: value` の行（`target`、`section`、`kind`、`state`、`since`、`hubops`、`base`、`source`、
+  `upstream`）と、見出し 1 行・規則 1〜3 行・理由 1 行の本文。`target` は `skill:NAME` だけが届きます（command や hub auto の
+  指示への上乗せは、この版では届かず、`./hub rules` と `relink` が「届かない」と示します）。`section` は上乗せ先の公式の見出し、
+  `base` はその節の本文の hash、`hubops` は書いた・見直した時の版です。`state` は `active`、`proposed`（公式に出した。
+  `upstream` に issue・PR か入った版）、`retired`。雛形は `.hub/rules/README.md`（`init` が置く）。
+- **届け方**: `./hub relink` が、ルールのある skill の写し `.hub/skills/NAME/` を作り、`.claude/skills/NAME`・`.agents/skills/NAME` を
+  そこへ向けます。写しの `SKILL.md` は、公式の frontmatter（description は変えない）、ルールの件数と「同じ事柄では公式の本文より
+  優先する」の 1 行、公式の本文、末尾の「この hub のローカルルール」の節（ルールごとに見出し、本文、上乗せ先の節の名前）で、
+  ほかの file は公式への link です。ルールが無くなると link は公式へ戻り、写しは消えます。`init`（runtime を入れ替えた後）と
+  `rules add`・`retire` も写しを作り直します。`relink --check` と `./hub doctor` は、ルールか公式の skill より古い写しを知らせます。
+  `.hub/skills/` は作り直せるので `.gitignore` に入れます（雛形の `hub-gitignore` に入っています）。
+- **作る**: `./hub rules add SLUG --target skill:NAME [--section 見出し] [--kind workaround|addition|local] --title TEXT [--source TEXT]`
+  が file を作り（`since`・`hubops`・`base` を書く）、写しを作り直します。本文は agent が見出しの下に書き、`./hub relink` します。
+- **照合する**: `./hub rules check` は、`active`・`proposed` のルールのうち、上乗せ先の節の hash が `base` と違うもの、見出しが消えたもの、
+  skill が配られなくなったもの、hubops の版が上がったものを並べます。agent は公式の新しい本文を読み、まだ要るなら
+  `./hub rules check --seen SLUG`（`base` と `hubops` を今のものにする。SLUG を省くと全部）、要らなくなったら
+  `./hub rules retire SLUG --why TEXT`（`retired/` へ移し、`retired`・`retired_why` を足す。`./hub rules --all` で見られる）。
+  `init` と `./hub doctor` の最後に `rules: N active (…)` の 1 行が出ます。
+- **公式へ出す**: 時期は利用者が決めます。hubops への issue か PR にし、出したら `state: proposed` と `upstream` を書きます。
 
 ## ジョブログの整理（`./hub logs`）
 
@@ -438,5 +467,7 @@ hub auto が稼働中なら、更新前に `./hub auto pause --wait`、`./hub au
 uvx --refresh hubops init /path/to/hub                                              # PyPI の最新 release
 uvx --refresh --from git+https://github.com/Nkzono99/hubops hubops init /path/to/hub   # main の最新
 ```
+
+入れ替えた後は `./hub templates` で雛形の変化を、`./hub rules check` でローカルルールの上乗せ先の変化を見ます。
 
 この再初期化は `uvx` 方式で作った hub が対象です。clone 方式は、その repository で `git pull` します。どちらの方式でも、既存の `AGENTS.md`・`CLAUDE.md`・member 用の規則・追加済み project・論文・記録は上書きしません。新しいテンプレートの規則が必要なときは、エージェントが利用者の規則と照合して反映します。

@@ -31,6 +31,8 @@ def check(artifact: Path, uv: str, base: Path) -> dict:
     assert (workspace / ".hub/runtime/lib/codes.py").is_file()
     assert (workspace / ".hub/runtime/lib/sections.py").is_file()
     assert (workspace / ".hub/runtime/lib/template_diff.py").is_file()
+    assert (workspace / ".hub/runtime/lib/rules.py").is_file()
+    assert (workspace / ".hub/rules/README.md").is_file()
     assert (workspace / ".gitignore").is_file()
     assert (workspace / ".hub/templates-seen/AGENTS.md").is_file()
     assert (workspace / ".hub/runtime/lib/slides_viewer.html").is_file()
@@ -56,6 +58,7 @@ def check(artifact: Path, uv: str, base: Path) -> dict:
     (project / "AGENTS.md").write_text("# Existing project\n")
     run("bash", str(workspace / "hub"), "attach", "example", str(project), "generic", "--desc", "existing project")
     run("bash", str(workspace / "hub"), "relink", "--check")
+    assert "no local rules" in run("bash", str(workspace / "hub"), "rules").stdout
     run("bash", str(workspace / "hub"), "auto", "enable", "example", "--no-continue", "--no-derive")
     assert "[projects.example]" in (workspace / "auto/config.toml").read_text()
     assert "hub auto" in (project / "AGENTS.md").read_text()

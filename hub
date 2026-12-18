@@ -16,6 +16,11 @@
 #       from .hub/member_section*.md (lib/sections.py)
 #   ./hub templates [--seen] the templates changed since the hub's own copies (AGENTS.md, member sections, the
 #       places' READMEs, auto/config.toml, .gitignore) were made or reviewed; --seen marks them reviewed
+#   ./hub rules [list] [--all]   the hub's local rules on the skills hubops ships (.hub/rules/; --all: retired too)
+#   ./hub rules add SLUG --target skill:NAME [--section S] [--kind workaround|addition|local] --title TEXT [--source TEXT]
+#       write .hub/rules/SLUG.md (the agent writes the body), then relink puts it at the end of the skill's copy
+#   ./hub rules check [--seen [SLUG...]]   the rules whose official section changed (or hubops's version);
+#       --seen marks them reviewed      ./hub rules retire SLUG --why TEXT   move it to .hub/rules/retired/ (lib/rules.py)
 #   ./hub codes [list]       the repositories developed from the hub (codes/): checkout, branch, worktrees
 #   ./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] --desc TEXT
 #       add a checkout as codes/NAME: links main and worktrees, working/, AGENTS.md, LOG.md, then relink
@@ -46,7 +51,7 @@
 set -u
 code=$(dirname "$(readlink -f "$0")")
 cmd=${1:-}
-usage='usage: ./hub {help|list|context|sync|doctor|update|status|relink|templates|codes|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
+usage='usage: ./hub {help|list|context|sync|doctor|update|status|relink|templates|rules|codes|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
        <repo>/hub init DIR'
 
 # lib/*.py need Python >= 3.11. Prefer the interpreter recorded by uvx init, then
@@ -104,11 +109,16 @@ if [ "$cmd" = init ]; then
   for place in projects papers codes slides deferred archive; do
     [ -e "$hub/$place/README.md" ] || cp "$code/templates/dirs/$place.md" "$hub/$place/README.md" || exit 1
   done
+  # the hub's local rules on the skills hubops ships (./hub rules); kept in .hub/, outside the runtime init replaces
+  mkdir -p "$hub/.hub/rules" || exit 1
+  [ -e "$hub/.hub/rules/README.md" ] || cp "$code/templates/dirs/rules.md" "$hub/.hub/rules/README.md" || exit 1
   # the templates these copies come from, so that ./hub templates can tell when a later hubops changes one
   # (hubops init records the replaced hubops's templates first, on a hub that already had copies)
   if PY=$(hubpy 2>/dev/null); then
     RUNOPS_HUB_DIR=$hub "$PY" "$code/lib/template_diff.py" --seed "$code/templates"
     RUNOPS_HUB_DIR=$hub "$PY" "$code/lib/template_diff.py" --brief | grep -v 'reviewed against'
+    # the skills' copies with the local rules, made again from the skills just installed
+    RUNOPS_HUB_DIR=$hub "$PY" "$code/lib/rules.py" refresh
   fi
   echo "hub directory ready: $hub"
   echo "open Codex or Claude Code in this directory; AGENTS.md explains how the agent attaches or creates projects"
@@ -171,6 +181,7 @@ case "$cmd" in
   list|context|sync|doctor|update) ;;
   relink) shift; relink "$@"; exit $? ;;
   templates) shift; "$PY" "$code/lib/template_diff.py" "$@"; exit $? ;;
+  rules) shift; "$PY" "$code/lib/rules.py" "$@"; exit $? ;;
   sessions) "$PY" "$code/lib/sessions.py"; exit $? ;;
   status) shift; "$PY" "$code/lib/status.py" "$@"; exit $? ;;
   logs) shift; "$PY" "$code/lib/logs.py" "$@"; exit $? ;;
@@ -323,5 +334,6 @@ if [ "$cmd" = doctor ]; then
   echo "===== instructions every session carries (AGENTS.md and skill descriptions)"
   "$PY" "$code/lib/instructions.py" || status=1
   "$PY" "$code/lib/template_diff.py" --brief || status=1
+  "$PY" "$code/lib/rules.py" brief || status=1
 fi
 exit $status

@@ -23,6 +23,11 @@ directory counts. Other keys
 and directories added by hand stay; a directory relink added earlier is removed once
 it is no longer a member (the list relink manages is kept in .hub/permission_dirs.json).
 
+Local rules: a skill the hub has rules for (.hub/rules/, lib/rules.py) is linked to its copy
+.hub/skills/NAME/ (the official SKILL.md with the rules at the end, links to its other files), which
+relink builds first; without rules the link points at the runtime's skill again. --check reports a copy
+older than the rules or the installed skill.
+
 Hub sections: the `## runops hub` section of each member's AGENTS.md (in use, not set aside) is
 rewritten from the hub's copy (.hub/member_section*.md) and the current text of hub auto's notes, and
 added where a member has none (lib/sections.py). A section without the hub:begin/end marks, from an
@@ -39,6 +44,7 @@ import os
 import sys
 from pathlib import Path
 
+import rules as local_rules
 from projects import code_paths, duplicates, member_paths, member_tool, paper_paths
 from sections import refresh_all
 
@@ -113,7 +119,8 @@ def plan() -> tuple[list[tuple], list[str]]:
     for kind in KINDS:
         skills_dir = HUB / kind / "skills"
         skills_dir.mkdir(parents=True, exist_ok=True)
-        wanted = {src.name: os.path.relpath(src, skills_dir) for src in own_skills()}
+        # a skill with local rules (.hub/rules/) is linked to its copy with the rules (lib/rules.py)
+        wanted = {src.name: os.path.relpath(local_rules.skill_source(src.name), skills_dir) for src in own_skills()}
         for name, target in wanted.items():
             link = skills_dir / name
             if link.is_symlink():
@@ -201,6 +208,7 @@ def main(argv: list[str]) -> int:
     check = "--check" in argv
     mems = members()
     chosen, notes = choose(mems)
+    copies = local_rules.copies(apply=not check)   # before plan(): the links may point at a copy made here
     changes, warnings = plan()
     wanted = work_dirs(member_paths(HUB, shelved=True))
     new_settings, added, removed, dirs_error = plan_dirs(wanted)
@@ -227,6 +235,16 @@ def main(argv: list[str]) -> int:
     own = [p.name for p in own_skills()]
     print(f"skills linked into the hub: {len(own)} ({', '.join(own) or 'none'}) from {REPO / 'skills'}; "
           "member and paper skills stay in their own directories")
+    ruled = local_rules.by_skill(local_rules.load())
+    redo = copies["built"] + copies["stale"]
+    if ruled or copies["removed"]:
+        print("skill copies with the hub's local rules (.hub/skills/, ./hub rules): "
+              + (", ".join(f"{s} ({len(r)} rules)" for s, r in sorted(ruled.items())) or "none")
+              + (f"; {'would rebuild' if check else 'rebuilt'} {', '.join(redo)}" if redo else "")
+              + (f"; {'would remove' if check else 'removed'} {', '.join(copies['removed'])}" if copies["removed"] else ""))
+    for rule in local_rules.load():
+        if rule.problems:
+            warnings.append(f".hub/rules/{rule.path.name} is not delivered: {'; '.join(rule.problems)}")
     for (source, version, member), names in sorted(groups.items()) if verbose else []:
         print(f"  newest {source} {version} in {member} ({len(names)} skills, not linked): {', '.join(sorted(names))}")
     if notes:
@@ -260,7 +278,7 @@ def main(argv: list[str]) -> int:
               "then relink again")
     if sections.get("broken"):
         print(f"!! hub sections with a begin mark but no `<!-- hub:end -->`, left alone: {', '.join(sections['broken'])}")
-    return 1 if (check and (changes or added or removed or edited)) else 0
+    return 1 if (check and (changes or added or removed or edited or redo or copies["removed"])) else 0
 
 
 if __name__ == "__main__":

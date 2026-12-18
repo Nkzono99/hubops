@@ -39,6 +39,7 @@ packages = ["src/hubops"]
 "lib/logs.py" = "hubops/_runtime/lib/logs.py"
 "lib/projects.py" = "hubops/_runtime/lib/projects.py"
 "lib/relink.py" = "hubops/_runtime/lib/relink.py"
+"lib/rules.py" = "hubops/_runtime/lib/rules.py"
 "lib/sections.py" = "hubops/_runtime/lib/sections.py"
 "lib/sessions.py" = "hubops/_runtime/lib/sessions.py"
 "lib/shelf.py" = "hubops/_runtime/lib/shelf.py"
