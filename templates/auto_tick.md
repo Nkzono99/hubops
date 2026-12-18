@@ -82,7 +82,8 @@ run は `runo new ... --created-by hub-auto --tag auto --why "[auto $tick] <根�
 
 提案は `$hub_auto propose --kind continue|derive|other --title "<短い題>" --why "<根拠と、答える問い>" [--run RUN ...] [--core-h N]`。
 run を作れるなら未投入のまま作って `--run` で添える（承認されるとそのまま投入される）。run を添えないときは
-`--core-h` に見積もりを書く。
+`--core-h` に見積もりを書く。前の提案を新しい提案か投入で置き換えるときは、`propose`・`submit` に `--supersedes N` を付けて
+N を閉じる（番号は `$hub_auto proposals`）。
 
 ## 予算（直近 $window_days 日、物理コア × walltime の core-h）
 

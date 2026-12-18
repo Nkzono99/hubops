@@ -185,6 +185,7 @@ charter の範囲の中で、次を決めて進める。決めたことと採ら
   gate が通さなければ理由を読み、条件に合うよう作り直すか、提案に回す。
 - 自律の枠を超える計画は、run を未投入のまま作って
   `$hub_auto propose --kind other --title "<短い題>" --why "<根拠と、答える問い>" --run RUN ...` で人に回す。
+- 前の提案を新しい提案か投入で置き換えるときは、`propose`・`submit` に `--supersedes N` を付けて N を閉じる（番号は `$hub_auto proposals`）。
 - 1 回の tick で枠を使い切らない。結果を見てから決められる run は次の tick に回す。
 <!-- /tool -->
 <!-- tool:obso -->
@@ -201,6 +202,7 @@ charter の範囲の中で、次を決めて進める。決めたことと採ら
 - 判定の条件・標本・対照は、結果を読む前に決めて why と LOG に書く。結果を見てから条件を足したら、そう書く。
 - charter が人に回すと決めている計算（新しい全期間 fit や新しいデータの取得など）と、枠を超える計画は、
   `$hub_auto propose --kind other --title "<短い題>" --why "<根拠と、答える問い>" --core-h <見積もり>` で人に回す。
+- 前の提案を新しい提案で置き換えるときは、`propose` に `--supersedes N` を付けて N を閉じる（番号は `$hub_auto proposals`）。
 - 1 回の tick で枠を使い切らない。結果を見てから決められる解析は次の tick に回す。
 <!-- /tool -->
 

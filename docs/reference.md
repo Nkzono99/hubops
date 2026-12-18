@@ -293,6 +293,22 @@ hubops が配る skill（`.hub/runtime/skills/`）は `uvx hubops init` のた�
    `[auto] push_after_commit = true` なら upstream のある branch へ push します（雛形では `false`。origin が private で確認なしの
    push を決めた hub は `true` にし、hub の `AGENTS.md` の push の文も合わせます）。
 
+### 提案
+
+枠を超える投入と人の判断が要る計算は、agent が `hub auto propose` で提案（`auto/proposals/N.json`）にします。状態は `open`
+（人の判断待ち）、`accepted`（承認したが run が無い。次の tick の agent が作って `--kind approved --proposal N` で投入）、
+`approved`（投入した）、`rejected`（人が却下した）、`superseded`（もう誰も待っていない）です。`./hub auto status` と
+`./hub auto proposals` は、`open`・`accepted` の提案に、添えた run の今の状態（`runo list` の created・submitted・running・
+completed など。一覧に無い run は gone）を並べます。
+
+- **提案の外で進んだもの**: 研究の gate や人の `runo submit` で、添えた run が提案を通らずに投入・削除されることがあります。
+  tick は同期の後、添えた run が 1 本も created でなくなった `open` の提案を `superseded` にし、理由と各 run の状態を提案の json
+  （`closed_why`・`run_states`）と台帳（`supersede`）に残します。`hub auto submit` も、投入した run を持つ提案をその場で閉じます。
+  一部の run だけが進んだ提案は閉じず、一覧にその旨を出します（`approve` は created でない run があると何も投入しないので、
+  `./hub auto reject N --keep-runs` で閉じ、残りは必要なら手で投入します）。
+- **差し替え**: 新しい提案や投入が前の提案に代わるとき、agent は `propose`・`submit` に `--supersedes N` を付けます。N は同じ
+  project の `open` の提案に限り、`superseded`（`superseded_by` に新しい番号）になります。N に添えた run は消さずに残します。
+
 ### 予約と hold
 
 - `./hub auto claim PROJECT/RUN --why TEXT [--hours H]` は、この session で自分が記録する run だけに使います。

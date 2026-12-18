@@ -279,6 +279,85 @@ class AutoTest(AutoBase):
         work = self.auto.worklist(self.config, "demo", self.project, [], [], "T2")
         self.assertEqual([p["id"] for p in work["proposals"]], [1])
 
+    def propose(self, *args: str) -> int:
+        with unittest.mock.patch("sys.stdout", io.StringIO()):
+            return self.auto.main(["propose", "--kind", "derive", "--title", "t", "--why", "w", *args])
+
+    def test_a_proposal_whose_runs_went_ahead_without_it_is_shown_so_and_closed_by_the_tick(self) -> None:
+        os.environ.update(HUB_AUTO_PROJECT="demo", HUB_AUTO_TICK="T1")
+        self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("HUB_AUTO_PROJECT", "HUB_AUTO_TICK")])
+        for rid in ("A", "B", "C", "D"):
+            self.add_run(rid)
+        self.assertEqual(self.propose("--run", "A", "--run", "B"), 0)   # 1: both go ahead below
+        self.assertEqual(self.propose("--run", "C", "--run", "D"), 0)   # 2: one of two goes ahead
+        self.assertEqual(self.propose("--core-h", "100"), 0)            # 3: no runs to look at
+        os.environ.pop("HUB_AUTO_TICK")
+        for run, state in zip(self.runs, ("running", "submitted", "running")):
+            run["status"] = state                  # submitted by a research gate or a person, not by approve
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):
+            self.assertEqual(self.auto.main(["status"]), 0)
+            self.assertEqual(self.auto.main(["proposals"]), 0)
+        self.assertIn("runs: A running, B submitted — none waits for approval", out.getvalue())
+        self.assertIn("runs: C running, D created — 1 of 2 went ahead without the proposal", out.getvalue())
+        summary = "\n".join(self.auto.summary_lines())
+        self.assertIn("2 proposals (./hub auto status); 1 more whose runs went ahead", summary)
+        err = io.StringIO()
+        with unittest.mock.patch("sys.stderr", err):
+            self.assertEqual(self.auto.main(["approve", "1", "--yes"]), 2)
+            self.assertEqual(self.auto.main(["approve", "2", "--yes"]), 2)
+        self.assertIn("A is running, B is submitted: submitted or deleted outside proposal #1", err.getvalue())
+        self.assertIn("./hub auto reject 1 --keep-runs", err.getvalue())
+        self.assertIn("then submit D with runo submit", err.getvalue())
+
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        closed = self.auto.proposal(1)
+        self.assertEqual((closed["status"], closed["run_states"]), ("superseded", {"A": "running", "B": "submitted"}))
+        self.assertEqual([self.auto.proposal(n)["status"] for n in (2, 3)], ["open", "open"])
+        self.assertIn("closed proposal #1", Path(result["report"]).read_text(encoding="utf-8"))
+        event = [e for e in self.auto.ledger() if e["event"] == "supersede"]
+        self.assertEqual((len(event), event[0]["proposal"], event[0]["tick"]), (1, 1, result["tick"]))
+        self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertEqual(len([e for e in self.auto.ledger() if e["event"] == "supersede"]), 1)
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):
+            self.auto.main(["proposals", "--all"])
+        self.assertIn("#1 [superseded]", out.getvalue())
+        self.assertIn("its runs went ahead without it: A running, B submitted", out.getvalue())
+
+    def test_a_new_proposal_or_a_submission_supersedes_an_open_one(self) -> None:
+        os.environ.update(HUB_AUTO_PROJECT="demo", HUB_AUTO_TICK="T20260101-000000")
+        self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("HUB_AUTO_PROJECT", "HUB_AUTO_TICK")])
+        self.add_run("R1")
+        self.assertEqual(self.propose("--core-h", "100"), 0)                       # 1
+        self.assertEqual(self.propose("--core-h", "120", "--supersedes", "1"), 0)  # 2 takes its place
+        self.assertEqual((self.auto.proposal(1)["status"], self.auto.proposal(1)["superseded_by"]), ("superseded", 2))
+        self.assertEqual(self.auto.proposal(2)["supersedes"], [1])
+        err = io.StringIO()
+        with unittest.mock.patch("sys.stderr", err):
+            self.assertEqual(self.propose("--core-h", "1", "--supersedes", "1"), 2)  # closed already
+        self.assertIn("only another open proposal of demo", err.getvalue())
+        self.assertEqual(len(self.auto.proposals()), 2)                            # nothing written
+        self.assertEqual(self.propose("--run", "R1"), 0)                            # 3
+        self.assertEqual(self.propose("--core-h", "50"), 0)                         # 4
+
+        def fake_submit(name, project, plans, tick, basis, number=None):
+            self.runs[0]["status"] = "submitted"
+            return [{"event": "submit", "run": "R1", "job_id": "5", "kind": "derive", "basis": basis}]
+
+        self.auto.gate = lambda *a, **k: ([{"run": "R1", "kind": "derive", "partition": "p", "cores": 1,
+                                            "walltime_h": 1, "reserved_core_h": 1}], [])
+        self.auto.submit_plans = fake_submit
+        with unittest.mock.patch("sys.stdout", io.StringIO()):
+            self.assertEqual(self.auto.main(["submit", "R1", "--kind", "derive", "--basis", "b", "--supersedes", "4"]), 0)
+        self.assertEqual(self.auto.proposal(4)["status"], "superseded")
+        self.assertEqual((self.auto.proposal(3)["status"], self.auto.proposal(3)["run_states"]),
+                         ("superseded", {"R1": "submitted"}))      # its run went ahead in this submission
+        self.assertEqual(self.auto.proposal(2)["status"], "open")
+        events = [e for e in self.auto.ledger() if e["event"] == "supersede"]
+        self.assertEqual(sorted(e["proposal"] for e in events), [1, 3, 4])
+        self.assertTrue(all(e["tick"] == "T20260101-000000" for e in events))
+
     # ------------------------------------------------------------ the budget
 
     def test_the_week_counts_finished_jobs_by_use_and_the_rest_by_walltime(self) -> None:
