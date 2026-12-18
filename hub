@@ -8,25 +8,25 @@
 #       run the same runo (obso in an obsops project) command in every member project
 #       (update is for runops projects only, and also relinks; list and context end with the
 #       papers: track, title and sources from each paper.toml; doctor ends with the hub's skill
-#       links and how much instruction text every session carries, lib/instructions.py)
+#       links and how much instruction text every session carries, lib/hubops/instructions.py)
 #   ./hub status [--peek]    run counts, active runs, changes since the last look, unwritten results
 #   ./hub relink [--check]   link the hub's own skills into .claude/.agents (member skills stay in the members), keep the
 #       real paths of members, papers/* and the repositories linked under codes/ in .claude/settings.json
 #       permissions.additionalDirectories, and write each member's hub section (## runops hub in its AGENTS.md)
-#       from .hub/member_section*.md (lib/sections.py)
+#       from .hub/member_section*.md (lib/hubops/sections.py)
 #   ./hub templates [--seen] the templates changed since the hub's own copies (AGENTS.md, member sections, the
 #       places' READMEs, auto/config.toml, .gitignore) were made or reviewed; --seen marks them reviewed
 #   ./hub rules [list] [--all]   the hub's local rules on the skills hubops ships (.hub/rules/; --all: retired too)
 #   ./hub rules add SLUG --target skill:NAME [--section S] [--kind workaround|addition|local] --title TEXT [--source TEXT]
 #       write .hub/rules/SLUG.md (the agent writes the body), then relink puts it at the end of the skill's copy
 #   ./hub rules check [--seen [SLUG...]]   the rules whose official section changed (or hubops's version);
-#       --seen marks them reviewed      ./hub rules retire SLUG --why TEXT   move it to .hub/rules/retired/ (lib/rules.py)
+#       --seen marks them reviewed      ./hub rules retire SLUG --why TEXT   move it to .hub/rules/retired/ (lib/hubops/rules.py)
 #   ./hub codes [list]       the repositories developed from the hub (codes/): checkout, branch, worktrees
 #   ./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] --desc TEXT
 #       add a checkout as codes/NAME: links main and worktrees, working/, AGENTS.md, LOG.md, then relink
 #       (again on a code already added: make what is missing)
 #   ./hub codes worktree NAME TOPIC [--branch B] [--base REF]   a worktree for one change, and working/TOPIC/
-#   ./hub codes remove NAME  drop its links and relink; the checkout, worktrees and records stay (lib/codes.py)
+#   ./hub codes remove NAME  drop its links and relink; the checkout, worktrees and records stay (lib/hubops/codes.py)
 #   ./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]   which worktrees can go (merged, clean, named by
 #       no project, idle); --apply removes them and their branches and notes it in LOG.md
 #   ./hub new NAME SIM... [--group G] --desc TEXT          create ../project_NAME with runo init and add it
@@ -34,18 +34,18 @@
 #   ./hub attach NAME PATH SIM... [--group G] --desc TEXT  add an existing runops or obsops project
 #       (SIM may be left out for an obsops project)
 #       --group G puts the link in projects/G/NAME (a group; nested as a/b). NAME stays unique in the hub.
-#   ./hub move NAME GROUP    put a member's link in projects/GROUP/ (. for projects/ itself; lib/shelf.py)
+#   ./hub move NAME GROUP    put a member's link in projects/GROUP/ (. for projects/ itself; lib/hubops/shelf.py)
 #   ./hub detach NAME        drop a finished project from the hub (symlink only)
 #   ./hub defer TARGET [--why TEXT] [--until DATE]   move a project or paper's link to deferred/ (back later)
 #   ./hub archive TARGET [--why TEXT]   move it to archive/ (done or stopped; the data stays where it is)
-#   ./hub restore TARGET     move it back      ./hub shelf     list what is set aside (lib/shelf.py)
+#   ./hub restore TARGET     move it back      ./hub shelf     list what is set aside (lib/hubops/shelf.py)
 #   ./hub term NAME          open (or re-attach) the tmux session for one project
 #   ./hub sessions           show direct tmux/claude/codex sessions per project (this node)
 #   ./hub logs [DIR [--apply]]  list job log locations or collect loose logs in DIR/logs/
 #   ./hub slides [status|new|add|build|archive] ...  progress slides under slides/: one card per
-#       result, one deck per presentation (lib/slides.py)
+#       result, one deck per presentation (lib/hubops/slides.py)
 #   ./hub auto [status|start|pause|resume|stop|tick|enable|...]  a periodic agent that analyses
-#       finished runs and submits clearly needed follow-ups within a budget (lib/auto.py)
+#       finished runs and submits clearly needed follow-ups within a budget (lib/hubops/auto.py)
 # Run-changing runo commands (runo new, submit, cancel, tidy --apply, ...) are not run here:
 # cd into one project and run them there.
 set -u
@@ -54,7 +54,7 @@ cmd=${1:-}
 usage='usage: ./hub {help|list|context|sync|doctor|update|status|relink|templates|rules|codes|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
        <repo>/hub init DIR'
 
-# lib/*.py need Python >= 3.11. Prefer the interpreter recorded by uvx init, then
+# lib/hubops (run through lib/hubcmd.py) needs Python >= 3.11. Prefer the interpreter recorded by uvx init, then
 # runo's interpreter and python3 (the system python3 on KUDPC login nodes is 3.6).
 hubpy() {
   local cand saved=""
@@ -70,7 +70,7 @@ hubpy() {
 
 # The hub's copies of the section a member's AGENTS.md carries (KIND runops or obsops):
 # .hub/member_section.md and .hub/member_section_obsops.md. relink writes the section into each
-# member from them (lib/sections.py), so editing a copy reaches every member at the next relink.
+# member from them (lib/hubops/sections.py), so editing a copy reaches every member at the next relink.
 member_section() {
   local file=member_section.md
   [ "${1:-runops}" = runops ] || file="member_section_$1.md"
@@ -115,10 +115,10 @@ if [ "$cmd" = init ]; then
   # the templates these copies come from, so that ./hub templates can tell when a later hubops changes one
   # (hubops init records the replaced hubops's templates first, on a hub that already had copies)
   if PY=$(hubpy 2>/dev/null); then
-    RUNOPS_HUB_DIR=$hub "$PY" "$code/lib/template_diff.py" --seed "$code/templates"
-    RUNOPS_HUB_DIR=$hub "$PY" "$code/lib/template_diff.py" --brief | grep -v 'reviewed against'
+    RUNOPS_HUB_DIR=$hub "$PY" "$code/lib/hubcmd.py" template_diff --seed "$code/templates"
+    RUNOPS_HUB_DIR=$hub "$PY" "$code/lib/hubcmd.py" template_diff --brief | grep -v 'reviewed against'
     # the skills' copies with the local rules, made again from the skills just installed
-    RUNOPS_HUB_DIR=$hub "$PY" "$code/lib/rules.py" refresh
+    RUNOPS_HUB_DIR=$hub "$PY" "$code/lib/hubcmd.py" rules refresh
   fi
   echo "hub directory ready: $hub"
   echo "open Codex or Claude Code in this directory; AGENTS.md explains how the agent attaches or creates projects"
@@ -134,9 +134,9 @@ fi
 export RUNOPS_HUB_DIR=$hub
 mkdir -p "$hub/.hub"
 PY=$(hubpy) || exit 1
-relink() { "$PY" "$code/lib/relink.py" "$@"; }
-sessions() { "$PY" "$code/lib/sessions.py" || { echo "!! session listing failed (exit $?)"; return 1; }; }
-projects() { "$PY" "$code/lib/projects.py" "$@"; }
+relink() { "$PY" "$code/lib/hubcmd.py" relink "$@"; }
+sessions() { "$PY" "$code/lib/hubcmd.py" sessions || { echo "!! session listing failed (exit $?)"; return 1; }; }
+projects() { "$PY" "$code/lib/hubcmd.py" projects "$@"; }
 
 # Whether NAME is used by a member (in use in any group, or set aside), or its link's place is taken.
 taken() {
@@ -180,18 +180,18 @@ group_ok() {
 case "$cmd" in
   list|context|sync|doctor|update) ;;
   relink) shift; relink "$@"; exit $? ;;
-  templates) shift; "$PY" "$code/lib/template_diff.py" "$@"; exit $? ;;
-  rules) shift; "$PY" "$code/lib/rules.py" "$@"; exit $? ;;
-  sessions) "$PY" "$code/lib/sessions.py"; exit $? ;;
-  status) shift; "$PY" "$code/lib/status.py" "$@"; exit $? ;;
-  logs) shift; "$PY" "$code/lib/logs.py" "$@"; exit $? ;;
-  slides) shift; "$PY" "$code/lib/slides.py" "$@"; exit $? ;;
-  auto) shift; "$PY" "$code/lib/auto.py" "$@"; exit $? ;;
-  shelf) shift; "$PY" "$code/lib/shelf.py" list "$@"; exit $? ;;
-  defer|archive|restore|move) "$PY" "$code/lib/shelf.py" "$@" && relink; exit $? ;;
+  templates) shift; "$PY" "$code/lib/hubcmd.py" template_diff "$@"; exit $? ;;
+  rules) shift; "$PY" "$code/lib/hubcmd.py" rules "$@"; exit $? ;;
+  sessions) "$PY" "$code/lib/hubcmd.py" sessions; exit $? ;;
+  status) shift; "$PY" "$code/lib/hubcmd.py" status "$@"; exit $? ;;
+  logs) shift; "$PY" "$code/lib/hubcmd.py" logs "$@"; exit $? ;;
+  slides) shift; "$PY" "$code/lib/hubcmd.py" slides "$@"; exit $? ;;
+  auto) shift; "$PY" "$code/lib/hubcmd.py" auto "$@"; exit $? ;;
+  shelf) shift; "$PY" "$code/lib/hubcmd.py" shelf list "$@"; exit $? ;;
+  defer|archive|restore|move) "$PY" "$code/lib/hubcmd.py" shelf "$@" && relink; exit $? ;;
   codes)
     shift
-    "$PY" "$code/lib/codes.py" "$@" || exit $?
+    "$PY" "$code/lib/hubcmd.py" codes "$@" || exit $?
     case " $* " in *" -h "*|*" --help "*) exit 0 ;; esac
     case "${1:-}" in add|remove) relink ;; esac
     exit $? ;;
@@ -332,8 +332,9 @@ if [ "$cmd" = doctor ]; then
   echo "===== hub skill links"
   relink --check || status=1
   echo "===== instructions every session carries (AGENTS.md and skill descriptions)"
-  "$PY" "$code/lib/instructions.py" || status=1
-  "$PY" "$code/lib/template_diff.py" --brief || status=1
-  "$PY" "$code/lib/rules.py" brief || status=1
+  "$PY" "$code/lib/hubcmd.py" instructions || status=1
+  "$PY" "$code/lib/hubcmd.py" template_diff --brief || status=1
+  "$PY" "$code/lib/hubcmd.py" rules brief || status=1
+  "$PY" "$code/lib/hubcmd.py" site || status=1
 fi
 exit $status

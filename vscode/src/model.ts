@@ -12,7 +12,7 @@ import { parse as parseToml } from "smol-toml";
 export type Table = Record<string, unknown>;
 
 export interface AutoSettings {
-  /** The four things auto may do in the project (lib/auto.py project_settings). */
+  /** The four things auto may do in the project (lib/hubops/auto/config.py project_settings). */
   analyze: boolean;
   continue: boolean;
   derive: boolean;
@@ -167,7 +167,7 @@ export interface Detail {
   files: { label: string; file: string }[];
 }
 
-/** A heartbeat older than this means the loop is gone or hung (STALE in lib/auto.py). */
+/** A heartbeat older than this means the loop is gone or hung (STALE in lib/hubops/auto/base.py). */
 export const STALE_SECONDS = 120;
 const ACTIVE = new Set(["submitted", "running"]);
 /** [paper] track of paperops, in the words the hub's table uses. */
@@ -361,7 +361,7 @@ async function loadAuto(hub: string): Promise<Auto | undefined> {
 
 const ledgerCache = new Map<string, { stamp: string; questions: Question[] }>();
 
-/** Runs an agent left to the person and nobody released since (deferred() in lib/auto.py). */
+/** Runs an agent left to the person and nobody released since (deferred() in lib/hubops/auto/claims.py). */
 async function openQuestions(file: string): Promise<Question[]> {
   let stamp: string;
   try {
@@ -405,7 +405,7 @@ export async function loadHub(root: string): Promise<Hub> {
   try {
     shelf = shelfText ? (parseToml(shelfText) as Table) : {};
   } catch {
-    /* unreadable notes read as none, as in lib/projects.py */
+    /* unreadable notes read as none, as in lib/hubops/projects.py */
   }
   for (const [top, state] of [["deferred", "deferred"], ["archive", "archived"]] as const) {
     for (const name of await names(path.join(root, top, "projects"))) {

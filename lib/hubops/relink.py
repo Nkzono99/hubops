@@ -23,14 +23,14 @@ directory counts. Other keys
 and directories added by hand stay; a directory relink added earlier is removed once
 it is no longer a member (the list relink manages is kept in .hub/permission_dirs.json).
 
-Local rules: a skill the hub has rules for (.hub/rules/, lib/rules.py) is linked to its copy
+Local rules: a skill the hub has rules for (.hub/rules/, lib/hubops/rules.py) is linked to its copy
 .hub/skills/NAME/ (the official SKILL.md with the rules at the end, links to its other files), which
 relink builds first; without rules the link points at the runtime's skill again. --check reports a copy
 older than the rules or the installed skill.
 
 Hub sections: the `## runops hub` section of each member's AGENTS.md (in use, not set aside) is
 rewritten from the hub's copy (.hub/member_section*.md) and the current text of hub auto's notes, and
-added where a member has none (lib/sections.py). A section without the hub:begin/end marks, from an
+added where a member has none (lib/hubops/sections.py). A section without the hub:begin/end marks, from an
 older hub, is left alone and reported.
 
     relink.py          apply: create/replace/remove symlinks, update the settings, then report
@@ -44,21 +44,26 @@ import os
 import sys
 from pathlib import Path
 
-import rules as local_rules
-from projects import code_paths, duplicates, member_paths, member_tool, paper_paths
-from sections import refresh_all
+from . import rules as local_rules
+from .projects import code_paths, duplicates, member_paths, member_type, paper_paths
+from .sections import refresh_all
+from .hubdir import CODE, hub_root
 
 try:
     import tomllib
 except ModuleNotFoundError:  # pragma: no cover
     sys.exit("relink.py needs Python >= 3.11 (tomllib)")
 
-# The hub directory (members, AGENTS.md, .hub/ state). ./hub exports it; run by hand, it is the cwd.
-HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
 KINDS = (".claude", ".agents")
-REPO = Path(__file__).resolve().parents[1]
-SETTINGS = HUB / ".claude" / "settings.json"
-DIRS_STATE = HUB / ".hub" / "permission_dirs.json"
+REPO = CODE   # the hubops tree: hub, lib/, templates/, skills/
+
+
+def settings_file() -> Path:
+    return hub_root() / ".claude" / "settings.json"
+
+
+def dirs_state_file() -> Path:
+    return hub_root() / ".hub" / "permission_dirs.json"
 
 
 def version_key(v: str) -> tuple:
@@ -68,11 +73,12 @@ def version_key(v: str) -> tuple:
 
 
 def members() -> list[Path]:
-    return member_paths(HUB)
+    return member_paths(hub_root())
 
 
 def load_lock(member: Path) -> list[dict]:
-    if member_tool(member) == "obso":
+    kind = member_type(member)
+    if kind is not None and not kind.deploys_skills:
         return []  # obsops does not deploy skills yet; its rules are in the project's AGENTS.md
     lock = member / ".runops" / "skills.lock"
     if not lock.is_file():
@@ -117,9 +123,9 @@ def plan() -> tuple[list[tuple], list[str]]:
     changes: list[tuple] = []
     warnings: list[str] = []
     for kind in KINDS:
-        skills_dir = HUB / kind / "skills"
+        skills_dir = hub_root() / kind / "skills"
         skills_dir.mkdir(parents=True, exist_ok=True)
-        # a skill with local rules (.hub/rules/) is linked to its copy with the rules (lib/rules.py)
+        # a skill with local rules (.hub/rules/) is linked to its copy with the rules (lib/hubops/rules.py)
         wanted = {src.name: os.path.relpath(local_rules.skill_source(src.name), skills_dir) for src in own_skills()}
         for name, target in wanted.items():
             link = skills_dir / name
@@ -156,12 +162,12 @@ def work_dirs(mems: list[Path]) -> list[str]:
     A path inside the hub is already part of the working directory and is left out.
     """
     paths = [m.resolve() for m in mems]
-    paths += [p.resolve() for p in paper_paths(HUB, shelved=True)]
-    paths += [p.resolve() for p in code_paths(HUB)]
+    paths += [p.resolve() for p in paper_paths(hub_root(), shelved=True)]
+    paths += [p.resolve() for p in code_paths(hub_root())]
     paths.append(REPO)
     out: list[str] = []
     for p in paths:
-        if p == HUB or HUB in p.parents or str(p) in out:
+        if p == hub_root() or hub_root() in p.parents or str(p) in out:
             continue
         out.append(str(p))
     return out
@@ -170,9 +176,9 @@ def work_dirs(mems: list[Path]) -> list[str]:
 def plan_dirs(wanted: list[str]) -> tuple[dict | None, list[str], list[str], str | None]:
     """Return (settings to write or None when unchanged, added, removed, error)."""
     settings: dict = {}
-    if SETTINGS.exists():
+    if settings_file().exists():
         try:
-            settings = json.loads(SETTINGS.read_text(encoding="utf-8"))
+            settings = json.loads(settings_file().read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             return None, [], [], f".claude/settings.json is not readable JSON ({exc}); working directories left alone"
     perms = settings.get("permissions", {}) if isinstance(settings, dict) else None
@@ -180,9 +186,9 @@ def plan_dirs(wanted: list[str]) -> tuple[dict | None, list[str], list[str], str
     if not isinstance(current, list):
         return None, [], [], ".claude/settings.json has an unexpected shape; working directories left alone"
     managed: list[str] = []
-    if DIRS_STATE.is_file():
+    if dirs_state_file().is_file():
         try:
-            managed = json.loads(DIRS_STATE.read_text(encoding="utf-8")).get("dirs", [])
+            managed = json.loads(dirs_state_file().read_text(encoding="utf-8")).get("dirs", [])
         except (OSError, json.JSONDecodeError, AttributeError):
             managed = []
     removed = [d for d in current if d in managed and d not in wanted]
@@ -196,12 +202,12 @@ def plan_dirs(wanted: list[str]) -> tuple[dict | None, list[str], list[str], str
 
 def apply_dirs(new_settings: dict | None, wanted: list[str]) -> None:
     if new_settings is not None:
-        SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-        tmp = SETTINGS.with_name(SETTINGS.name + ".tmp")
+        settings_file().parent.mkdir(parents=True, exist_ok=True)
+        tmp = settings_file().with_name(settings_file().name + ".tmp")
         tmp.write_text(json.dumps(new_settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        tmp.replace(SETTINGS)
-    DIRS_STATE.parent.mkdir(parents=True, exist_ok=True)
-    DIRS_STATE.write_text(json.dumps({"dirs": wanted}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.replace(settings_file())
+    dirs_state_file().parent.mkdir(parents=True, exist_ok=True)
+    dirs_state_file().write_text(json.dumps({"dirs": wanted}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def main(argv: list[str]) -> int:
@@ -210,26 +216,26 @@ def main(argv: list[str]) -> int:
     chosen, notes = choose(mems)
     copies = local_rules.copies(apply=not check)   # before plan(): the links may point at a copy made here
     changes, warnings = plan()
-    wanted = work_dirs(member_paths(HUB, shelved=True))
+    wanted = work_dirs(member_paths(hub_root(), shelved=True))
     new_settings, added, removed, dirs_error = plan_dirs(wanted)
     if dirs_error:
         warnings.append(dirs_error)
-    for name, links in sorted(duplicates(HUB).items()):  # the hub, auto and term know a member by its name alone
-        warnings.append(f"{name} is held by {len(links)} links ({', '.join(str(p.relative_to(HUB)) for p in links)}); "
+    for name, links in sorted(duplicates(hub_root()).items()):  # the hub, auto and term know a member by its name alone
+        warnings.append(f"{name} is held by {len(links)} links ({', '.join(str(p.relative_to(hub_root())) for p in links)}); "
                         "the hub knows a member by its name alone, so keep one (detach the other or attach it under another name)")
     if not check:
         apply(changes)
         if not dirs_error:
             apply_dirs(new_settings, wanted)
-    sections = refresh_all(HUB, mems, check)
+    sections = refresh_all(hub_root(), mems, check)
 
     verbose = "-v" in argv
     groups: dict[tuple, list[str]] = {}
     for e in chosen.values():
         groups.setdefault((e["source"], e["version"], e["member"]), []).append(e["name"])
     print(f"members: {', '.join(m.name for m in mems)}")
-    aside = sorted({m.name for m in member_paths(HUB, shelved=True)} - {m.name for m in mems})
-    aside += [f"papers/{p.name}" for p in paper_paths(HUB, shelved=True) if p not in paper_paths(HUB)]
+    aside = sorted({m.name for m in member_paths(hub_root(), shelved=True)} - {m.name for m in mems})
+    aside += [f"papers/{p.name}" for p in paper_paths(hub_root(), shelved=True) if p not in paper_paths(hub_root())]
     if aside:
         print(f"  set aside (working directories kept): {', '.join(aside)}")
     own = [p.name for p in own_skills()]
@@ -256,7 +262,7 @@ def main(argv: list[str]) -> int:
     verb = "would change" if check else "changed"
     print(f"{verb}: {len(changes)} link(s)")
     for action, link, target in changes if verbose or len(changes) <= 8 else []:
-        rel = link.relative_to(HUB)
+        rel = link.relative_to(hub_root())
         print(f"  {action:<7} {rel}" + (f" -> {target}" if target else ""))
     print(f"working directories (.claude/settings.json permissions.additionalDirectories): {len(wanted)}, "
           f"{verb} {len(added) + len(removed)}")
@@ -273,7 +279,7 @@ def main(argv: list[str]) -> int:
                                      f" ({', '.join(edited)})" if edited else ""))
     if sections.get("unmarked"):
         print(f"!! hub sections without the hub:begin/end marks, left alone: {', '.join(sections['unmarked'])}. "
-              f"Compare each with {HUB / '.hub'}/member_section*.md, put `<!-- hub:begin -->` before "
+              f"Compare each with {hub_root() / '.hub'}/member_section*.md, put `<!-- hub:begin -->` before "
               "`## runops hub` and `<!-- hub:end -->` after the hub's lines (the project's own lines go after it), "
               "then relink again")
     if sections.get("broken"):

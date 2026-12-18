@@ -104,5 +104,5 @@ HUBOPS_SMOKE_HUB=/path/to/hub node --test test/smoke.test.cjs   # 実際の hub 
 ```
 
 `src/model.ts` が hub の file を読み（VS Code の API を使わない）、`src/extension.ts` が view にします。
-`auto/config.toml` の読み方（書いていない key の扱い、後回しの project を skip すること）は `lib/auto.py` の
+`auto/config.toml` の読み方（書いていない key の扱い、後回しの project を skip すること）は `lib/hubops/auto/config.py` の
 `project_settings` に合わせてあります。hub auto の file の形を変えたら、ここも合わせます。

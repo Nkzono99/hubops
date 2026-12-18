@@ -54,12 +54,15 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from projects import GROUP_RE, MARKERS, member_paths  # noqa: E402
+from .projects import GROUP_RE, MARKERS, member_paths
+from .hubdir import hub_root
 
-# The hub directory. ./hub exports it; run by hand, it is the cwd.
-HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
-CODES = HUB / "codes"
+
+
+def codes_dir() -> Path:
+    return hub_root() / "codes"
+
+
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 RESERVED = {"main", "worktrees", "working"}   # the places inside a code; relink skips working/
 RECORDS = ("AGENTS.md", "LOG.md")
@@ -94,8 +97,8 @@ def entries() -> list[Path]:
                 elif depth < MAX_DEPTH:
                     walk(path, depth + 1)
 
-    if CODES.is_dir():
-        walk(CODES, 1)
+    if codes_dir().is_dir():
+        walk(codes_dir(), 1)
     return out
 
 
@@ -107,7 +110,7 @@ def find(name: str) -> Path | None:
 
 
 def rel(path: Path) -> str:
-    return str(path.relative_to(HUB))
+    return str(path.relative_to(hub_root()))
 
 
 def link_target(link: Path) -> Path | None:
@@ -219,13 +222,13 @@ def cmd_add(args: argparse.Namespace) -> int:
     existing = find(name)
     if existing is not None and existing.is_symlink():
         raise CodeError(f"{rel(existing)} is a bare link to a checkout; remove it first (./hub codes remove {name})")
-    code = existing or CODES.joinpath(*(group.split("/") if group else []), name)
-    if existing is not None and group and existing.parent != CODES.joinpath(*group.split("/")):
+    code = existing or codes_dir().joinpath(*(group.split("/") if group else []), name)
+    if existing is not None and group and existing.parent != codes_dir().joinpath(*group.split("/")):
         raise CodeError(f"{name} is already {rel(existing)}, not in group {group}")
     if existing is None and (code.exists() or code.is_symlink()):
         raise CodeError(f"{rel(code)} exists and is not a code (a group or a file)")
-    at = CODES
-    for part in code.relative_to(CODES).parts[:-1]:
+    at = codes_dir()
+    for part in code.relative_to(codes_dir()).parts[:-1]:
         at = at / part
         if at.is_symlink() or (at.is_dir() and is_code_dir(at)) or (at.exists() and not at.is_dir()):
             raise CodeError(f"{rel(at)} is a code or a file, not a group")
@@ -235,7 +238,7 @@ def cmd_add(args: argparse.Namespace) -> int:
     if args.clone:
         if linked is not None:
             raise CodeError(f"{rel(code)} already has its checkout ({linked}); leave out --clone")
-        path = path or HUB.parent / name
+        path = path or hub_root().parent / name
         if path.exists():
             raise CodeError(f"{path} exists; add it without --clone, or say another PATH")
         res = subprocess.run(["git", "clone", "--quiet", args.clone, str(path)], capture_output=True, text=True)
@@ -449,7 +452,7 @@ def named_paths(project: Path, data: dict) -> list[Path]:
 def member_refs() -> list[tuple[str, Path, str, list[Path]]]:
     """(name, real root, text of its config files, paths they name) of every member, set-aside ones too."""
     refs = []
-    for link in member_paths(HUB, shelved=True):
+    for link in member_paths(hub_root(), shelved=True):
         root = link.resolve()
         texts, paths = [], []
         for f in config_files(root):

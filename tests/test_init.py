@@ -12,8 +12,7 @@ from unittest.mock import patch
 
 from helpers import REPO
 
-sys.path.insert(0, str(REPO / "src"))
-from hubops import cli  # noqa: E402
+from hubops import cli  # noqa: E402  (helpers puts lib/ on sys.path)
 
 
 class InitTest(unittest.TestCase):
@@ -27,7 +26,7 @@ class InitTest(unittest.TestCase):
         cli.initialize(self.hub)
         self.assertEqual(os.readlink(self.hub / "hub"), ".hub/runtime/hub")
         self.assertEqual((self.hub / "hub").resolve(), self.hub / ".hub/runtime/hub")
-        self.assertFalse((self.hub / ".hub/runtime/lib/board.py").exists())
+        self.assertFalse((self.hub / ".hub/runtime/lib/hubops/board.py").exists())
         self.assertTrue((self.hub / ".hub/runtime/LICENSE").is_file())
         self.assertIn("人が行う準備は hub の `init`", (self.hub / "AGENTS.md").read_text())
         # the steps for adding a project are read when needed, not in every session

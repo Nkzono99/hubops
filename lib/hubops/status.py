@@ -25,13 +25,17 @@ from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
 
-from projects import member_group, member_paths, member_tool, shelf_line, shelved_projects
+from .projects import MEMBER_TYPES, RUNOPS, member_group, member_paths, member_tool, member_type, shelf_line, shelved_projects
+from .hubdir import hub_root
 
-# The hub directory (members, AGENTS.md, .hub/ state). ./hub exports it; run by hand, it is the cwd.
-HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
 STATES = ["--status", "submitted", "--status", "running"]
-RUNOPS_LIST_FLAGS = {"--all", "--scratch"}
-SEEN = HUB / ".hub" / "status_seen.json"
+LIST_FLAGS = {flag for kind in MEMBER_TYPES for flag in kind.list_flags}  # not every tool knows them
+
+
+def seen_file() -> Path:
+    return hub_root() / ".hub" / "status_seen.json"
+
+
 SHOWN_IDS = 3
 RECORD_SUFFIXES = {".md", ".csv", ".json"}
 RECORD_LIMIT = 5_000_000  # bytes; large tables and data-URI reports hold no run ids to find
@@ -53,7 +57,7 @@ BLAME_HEADER_RE = re.compile(r"^[0-9a-f]{40} \d+ \d+")  # git blame --line-porce
 
 
 def members() -> list[Path]:
-    return member_paths(HUB)
+    return member_paths(hub_root())
 
 
 def runo_json(member: Path, args: list[str]) -> tuple[int, object]:
@@ -63,11 +67,10 @@ def runo_json(member: Path, args: list[str]) -> tuple[int, object]:
     list (``--all``, ``--scratch``) are left out there. Its rows carry the same keys the hub reads
     (id, status, run_dir, label, case, job_id, elapsed).
     """
-    tool = member_tool(member) or "runo"
-    if tool == "obso":
-        args = [a for a in args if a not in RUNOPS_LIST_FLAGS]
+    kind = member_type(member) or RUNOPS
+    args = [a for a in args if a not in LIST_FLAGS or a in kind.list_flags]
     res = subprocess.run(
-        [tool, *args, "--json"], cwd=member, capture_output=True, text=True,
+        [kind.tool, *args, "--json"], cwd=member, capture_output=True, text=True,
         env={**os.environ, "COLUMNS": "200"},
     )
     if res.returncode != 0:
@@ -349,16 +352,16 @@ def some_ids(ids: list[str]) -> str:
 
 def load_seen() -> dict:
     try:
-        return json.loads(SEEN.read_text(encoding="utf-8"))
+        return json.loads(seen_file().read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
 
 
 def save_seen(statuses: dict[str, dict[str, str]]) -> None:
     now = datetime.now().astimezone().isoformat(timespec="minutes")
-    temporary = SEEN.with_suffix(f".{os.getpid()}.tmp")
+    temporary = seen_file().with_suffix(f".{os.getpid()}.tmp")
     temporary.write_text(json.dumps({"at": now, "runs": statuses}, indent=0), encoding="utf-8")
-    temporary.replace(SEEN)
+    temporary.replace(seen_file())
 
 
 def print_changes(seen: dict, statuses: dict[str, dict[str, str]]) -> None:
@@ -396,8 +399,8 @@ def print_unconcluded(unwritten: dict[str, list[tuple[str, str]]]) -> None:
 def print_auto() -> None:
     """hub auto's state, its claims (runs to leave alone) and what waits for the person."""
     try:
-        import auto  # lib/auto.py imports this module, so it is loaded only here
-        lines = auto.summary_lines()
+        from .auto.cmd_people import summary_lines  # hub auto imports this module, so it is loaded only here
+        lines = summary_lines()
     except Exception as exc:  # the status view must not fail because of auto
         lines = [f"hub auto: !! could not read auto/ ({exc})"]
     if lines:
@@ -424,7 +427,7 @@ def main() -> int:
         if problem:
             counts += f"  !! {problem}"
             status = 1
-        group = member_group(HUB, member)
+        group = member_group(hub_root(), member)
         print(f"===== {group + '/' if group else ''}{name}: {counts}")
         everything = all_runs(member)
         statuses[name] = {r["id"]: r["status"] for r in everything}
@@ -449,13 +452,13 @@ def main() -> int:
         print("\nno active runs")
     print_changes(load_seen(), statuses)
     print_unconcluded(unwritten)
-    shelf = shelf_line(HUB)
+    shelf = shelf_line(hub_root())
     if shelf:
         print("\n" + shelf)
     print_auto()
     if mark and status == 0:
         seen = load_seen().get("runs", {})
-        kept = {name: seen[name] for name in shelved_projects(HUB) if name in seen and name not in statuses}
+        kept = {name: seen[name] for name in shelved_projects(hub_root()) if name in seen and name not in statuses}
         save_seen({**kept, **statuses})
     return status
 

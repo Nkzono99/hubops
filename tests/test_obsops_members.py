@@ -29,6 +29,31 @@ fi
 """
 
 
+class MemberTypeTest(unittest.TestCase):
+    """The table of member types: what differs between a runops and an obsops project is named once."""
+
+    def test_the_marker_names_the_type_and_the_type_its_tool_and_ways(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        hub = Path(tmp.name).resolve() / "hub"
+        hub.mkdir()
+        projects = load("projects", hub)
+        runs, data = member(hub, "sim"), member(hub, "sat", marker="obsops.toml")
+        self.assertEqual((projects.member_type(runs).name, projects.member_type(data).name), ("runops", "obsops"))
+        self.assertEqual((projects.member_tool(runs), projects.member_tool(data)), ("runo", "obso"))
+        self.assertIsNone(projects.member_type(hub))
+        self.assertEqual(projects.MARKERS, {"runops.toml": "runo", "obsops.toml": "obso"})
+        self.assertIs(projects.type_of_tool("obso"), projects.OBSOPS)
+        self.assertIs(projects.type_of_tool(None), projects.RUNOPS)       # a member of unknown type: as runops
+        runops, obsops = projects.RUNOPS, projects.OBSOPS
+        self.assertTrue(runops.simulation_runs and runops.safety_net and runops.deploys_skills and runops.has_origin)
+        self.assertFalse(obsops.simulation_runs or obsops.safety_net or obsops.deploys_skills or obsops.has_origin)
+        self.assertEqual((runops.list_flags, obsops.list_flags), (("--all", "--scratch"), ()))
+        self.assertEqual((runops.run_job, obsops.run_job), ("submit/job.sh", "log/job.sh"))
+        for kind in projects.MEMBER_TYPES:
+            self.assertTrue((REPO / "templates" / kind.section_file).is_file(), kind.section_file)
+
+
 class ObsopsMemberTest(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -129,7 +154,7 @@ class ObsopsMemberTest(unittest.TestCase):
                  "partitions": ["gr10451a"], "autonomy": 1.0, "week_core_h": 10, "term_core_h": 40,
                  "per_run_core_h": 5, "review_hours": 0, "directions_hours": 0, **changes}
         body = "".join(f"{k} = {json.dumps(v)}\n" for k, v in table.items())
-        config = auto.AUTO / "config.toml"
+        config = auto.auto_dir() / "config.toml"
         config.write_text(config.read_text(encoding="utf-8").rstrip("\n") + "\n\n[research.obs]\n" + body,
                           encoding="utf-8")
 
@@ -224,7 +249,7 @@ class ObsopsMemberTest(unittest.TestCase):
         self.assertEqual(auto.research_analysis_problems(config, "obs", 2.7), [])
         refused = auto.research_analysis_problems(config, "obs", 5.4)
         self.assertTrue(refused and "left" in refused[0], refused)
-        auto.write_json(auto.AUTO / "holds.json", {"obs": {"scope": "submits", "why": "見直し"}})
+        auto.write_json(auto.auto_dir() / "holds.json", {"obs": {"scope": "submits", "why": "見直し"}})
         self.assertTrue(any("submissions on hold" in p for p in auto.research_analysis_problems(config, "obs", 0.1)))
         self.assertEqual(auto.research_analysis_problems(config, "elsewhere", 100), [])
 

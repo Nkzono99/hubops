@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Show which hub members have a direct session on this login node.
 
-Looks at (a) tmux panes whose cwd is inside a member and (b) claude/codex
+Looks at (a) tmux panes whose cwd is inside a member and (b) claude, codex or agy
 processes of this user whose cwd is inside a member. Only this node is visible:
 tmux servers and processes on other login nodes are not.
 """
@@ -12,15 +12,15 @@ import socket
 import subprocess
 from pathlib import Path
 
-from projects import member_paths
+from .auto.backends import PROGRAMS
+from .projects import member_paths
+from .hubdir import hub_root
 
-# The hub directory (members, AGENTS.md, .hub/ state). ./hub exports it; run by hand, it is the cwd.
-HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
-AGENTS = {"claude", "codex"}
+AGENTS = PROGRAMS   # the agent CLIs hub auto knows (auto/backends.py)
 
 
 def members() -> dict[str, Path]:
-    return {p.name: p.resolve() for p in member_paths(HUB)}
+    return {p.name: p.resolve() for p in member_paths(hub_root())}
 
 
 def owner(path: str, mems: dict[str, Path]) -> str | None:

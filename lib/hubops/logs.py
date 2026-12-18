@@ -4,33 +4,19 @@ import fcntl
 import os
 from pathlib import Path
 
-from projects import member_paths, paper_paths
 import re
 import subprocess
 import sys
 
+from .hubdir import hub_root
+from .projects import member_paths, paper_paths
+from .site import finished_jobs as site_finished, hub_settings
+
 
 JOB_LOG = re.compile(r".+[-.](?P<job>[0-9]+(?:_[0-9]+)?)\.(?:out|err|log)")
-FINISHED = {"BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED",
-            "NODE_FAIL", "OUT_OF_MEMORY", "TIMEOUT"}
-
-
 def finished_jobs(job_ids):
-    finished = set()
-    unconfirmed = set()
-    for start in range(0, len(job_ids), 200):
-        ids = ",".join(job_ids[start:start + 200])
-        result = subprocess.run(
-            ["sacct", "-X", "-n", "-P", "-j", ids, "-o", "JobID%64,State%40"],
-            check=True, stdout=subprocess.PIPE, text=True,
-        )
-        for line in result.stdout.splitlines():
-            job_id, _, state = line.partition("|")
-            if state.partition(" ")[0] in FINISHED:
-                finished.add(job_id)
-            else:
-                unconfirmed.add(job_id)
-    return finished - unconfirmed
+    """Of JOB_IDS, those the hub's scheduler reports ended ([site] in auto/config.toml; sacct with Slurm)."""
+    return site_finished(hub_settings(), job_ids)
 
 
 def project_roots(hub):
@@ -130,7 +116,7 @@ def main():
     parser.add_argument("--all-dirs", action="store_true", help="also list organized and unnumbered log locations")
     parser.add_argument("--apply", action="store_true", help="move the listed logs")
     args = parser.parse_args()
-    hub = Path(os.environ["RUNOPS_HUB_DIR"]).resolve()
+    hub = hub_root()
     roots = project_roots(hub)
     try:
         if args.directory is None:

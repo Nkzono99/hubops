@@ -40,19 +40,17 @@ import sys
 from datetime import date
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from projects import (  # noqa: E402
-    GROUP_RE, KINDS, SHELVES, in_projects, is_due, load_shelf, member_group, member_tool, put_row, save_shelf,
-    set_row_path, shelf_lock, shelved, take_row,
+from .projects import (
+    GROUP_RE, KINDS, SHELVES, in_projects, is_due, load_shelf, member_group, member_tool, member_type, put_row,
+    save_shelf, set_row_path, shelf_lock, shelved, take_row,
 )
+from .hubdir import hub_root
 
 try:
     import tomllib
 except ModuleNotFoundError:  # pragma: no cover
     sys.exit("shelf.py needs Python >= 3.11 (tomllib)")
 
-# The hub directory. ./hub exports it; run by hand, it is the cwd.
-HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 MEANING = {"deferred": "back later", "archived": "done or stopped"}
 # Files under slides/ that may name a file of a member or a paper (card.toml, tables, notes).
@@ -68,14 +66,14 @@ def places(kind: str, name: str) -> list[tuple[str, Path]]:
     """(state, link) for every place KIND/NAME may sit: in use first (in any group), then the older layout,
     then set aside."""
     if kind == "projects":
-        grouped = [p for p in in_projects(HUB) if p.name == name]
+        grouped = [p for p in in_projects(hub_root()) if p.name == name]
         if len(grouped) > 1:
-            raise ShelfError(f"{name} sits in more than one group ({', '.join(str(p.relative_to(HUB)) for p in grouped)}); "
+            raise ShelfError(f"{name} sits in more than one group ({', '.join(str(p.relative_to(hub_root())) for p in grouped)}); "
                              "keep one by hand")
-        found = [("active", grouped[0] if grouped else HUB / kind / name), ("active", HUB / name)]
+        found = [("active", grouped[0] if grouped else hub_root() / kind / name), ("active", hub_root() / name)]
     else:
-        found = [("active", HUB / kind / name)]
-    return found + [(state, HUB / top / kind / name) for state, top in SHELVES.items()]
+        found = [("active", hub_root() / kind / name)]
+    return found + [(state, hub_root() / top / kind / name) for state, top in SHELVES.items()]
 
 
 def present(kind: str, state: str, link: Path) -> bool:
@@ -98,13 +96,13 @@ def resolve(target: str) -> dict:
     for kind in ([parts[0]] if len(parts) == 2 else KINDS):
         here = [(state, link) for state, link in places(kind, name) if present(kind, state, link)]
         if len({state for state, _ in here}) > 1:
-            raise ShelfError(f"{kind}/{name} sits in more than one place ({', '.join(str(link.relative_to(HUB)) for _, link in here)}); "
+            raise ShelfError(f"{kind}/{name} sits in more than one place ({', '.join(str(link.relative_to(hub_root())) for _, link in here)}); "
                              "keep one by hand")
         if here:
             state, link = here[0]
             found.append({"kind": kind, "name": name, "key": f"{kind}/{name}", "state": state, "link": link})
     if not found:
-        raise ShelfError(f"{target!r} is neither a member project nor a paper of {HUB}")
+        raise ShelfError(f"{target!r} is neither a member project nor a paper of {hub_root()}")
     if len(found) > 1:
         raise ShelfError(f"{name} is both projects/{name} and papers/{name}; say which")
     return found[0]
@@ -113,7 +111,7 @@ def resolve(target: str) -> dict:
 def move_link(src: Path, dst: Path) -> None:
     """Move the link SRC to DST, keeping a relative target relative (it is one level deeper or shallower)."""
     if dst.exists() or dst.is_symlink():
-        raise ShelfError(f"{dst.relative_to(HUB)} already exists; move it away first")
+        raise ShelfError(f"{dst.relative_to(hub_root())} already exists; move it away first")
     dst.parent.mkdir(parents=True, exist_ok=True)
     if src.is_symlink():
         raw = os.readlink(src)
@@ -131,10 +129,10 @@ def prune(parent: Path) -> None:
     projects/ and papers/ themselves stay, and so do the places ./hub init makes (deferred/ and archive/
     with their projects/ and papers/).
     """
-    keep = {HUB, HUB / "projects", HUB / "papers"}
+    keep = {hub_root(), hub_root() / "projects", hub_root() / "papers"}
     for top in SHELVES.values():
-        keep |= {HUB / top, HUB / top / "projects", HUB / top / "papers"}
-    while parent not in keep and HUB in parent.parents:
+        keep |= {hub_root() / top, hub_root() / top / "projects", hub_root() / top / "papers"}
+    while parent not in keep and hub_root() in parent.parents:
         try:
             parent.rmdir()
         except OSError:
@@ -157,7 +155,7 @@ def slide_sources(hub: Path) -> list[Path]:
 
 
 def absolutize(hub: Path, key: str, real: Path) -> list[Path]:
-    """Rewrite KEY (``projects/NAME``) and HUB/KEY where they start a path in the slides' sources to REAL."""
+    """Rewrite KEY (``projects/NAME``) and hub_root()/KEY where they start a path in the slides' sources to REAL."""
     pattern = re.compile(rf"(?<![\w./-])(?:{re.escape(str(hub))}/)?{re.escape(key)}(?![\w.-])")
     changed = []
     for path in slide_sources(hub):
@@ -180,7 +178,7 @@ def through(link: Path, key: str) -> str:
 
     A member in the older layout (the hub itself) is looked for as KEY, never as its bare name.
     """
-    rel = link.relative_to(HUB)
+    rel = link.relative_to(hub_root())
     return rel.as_posix() if len(rel.parts) > 1 else key
 
 
@@ -200,7 +198,7 @@ def active_runs(project: Path) -> tuple[list[str], str]:
 
 def auto_enabled(name: str) -> bool:
     try:
-        config = tomllib.loads((HUB / "auto" / "config.toml").read_text(encoding="utf-8"))
+        config = tomllib.loads((hub_root() / "auto" / "config.toml").read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
         return False
     table = config.get("projects", {}).get(name)
@@ -212,7 +210,7 @@ def by() -> str:
 
 
 def cmd_list(_args) -> int:
-    items, notes = shelved(HUB), load_shelf(HUB)
+    items, notes = shelved(hub_root()), load_shelf(hub_root())
     if not items:
         print("nothing is set aside (./hub defer NAME / ./hub archive NAME move a project or paper to deferred/ or archive/)")
     for state, top in SHELVES.items():
@@ -245,9 +243,9 @@ def cmd_set(state: str, args) -> int:
         except ValueError:
             raise ShelfError(f"--until {args.until!r}: give a date as YYYY-MM-DD")
     warnings: list[str] = []
-    with shelf_lock(HUB):
+    with shelf_lock(hub_root()):
         item = resolve(args.target)  # again, under the lock
-        entries = load_shelf(HUB)
+        entries = load_shelf(hub_root())
         old = entries.get(key, {}) if item["state"] != "active" else {}
         real = item["link"].resolve()
         if kind == "projects" and item["state"] == "active":
@@ -260,26 +258,26 @@ def cmd_set(state: str, args) -> int:
                                  "./hub status and sync. Let them finish, cancel them in the project, or pass --force")
             elif ids:
                 warnings.append(f"{key}: {len(ids)} waiting or running runs; ./hub sync and status skip them until restored")
-        dst = HUB / SHELVES[state] / kind / name
-        group = member_group(HUB, item["link"]) if item["state"] == "active" else old.get("group", "")
-        rewritten = absolutize(HUB, through(item["link"], key), real) if item["state"] == "active" else []
+        dst = hub_root() / SHELVES[state] / kind / name
+        group = member_group(hub_root(), item["link"]) if item["state"] == "active" else old.get("group", "")
+        rewritten = absolutize(hub_root(), through(item["link"], key), real) if item["state"] == "active" else []
         if item["link"] != dst:
             move_link(item["link"], dst)
         row = old.get("row", "")
         if item["state"] == "active":
-            row, note = take_row(HUB, key)
+            row, note = take_row(hub_root(), key)
             if note:
                 warnings.append(note)
         entries[key] = {"since": old.get("since") if item["state"] == state else date.today().isoformat(),
                         "until": (args.until or old.get("until", "")) if state == "deferred" else "",
                         "why": args.why or old.get("why", ""), "by": by(), "group": group, "row": row}
-        save_shelf(HUB, entries)
+        save_shelf(hub_root(), entries)
     entry = entries[key]
     verb = "kept" if item["state"] == state else ("moved" if item["state"] != "active" else "set aside")
     print(f"{verb} {key} as {state} ({MEANING[state]}) since {entry['since']}"
           + (f" until {entry['until']}" if entry["until"] else "") + (f": {entry['why']}" if entry["why"] else ""))
     if item["link"] != dst:
-        print(f"  link: {item['link'].relative_to(HUB)} -> {dst.relative_to(HUB)} (the data stays at {real})")
+        print(f"  link: {item['link'].relative_to(hub_root())} -> {dst.relative_to(hub_root())} (the data stays at {real})")
     if item["state"] == "active":
         skipped = ("./hub list, sync, status, sessions, logs, the skill links and hub auto skip it"
                    if kind == "projects" else "./hub logs skips it")
@@ -288,7 +286,7 @@ def cmd_set(state: str, args) -> int:
             print(f"  its row left the table in AGENTS.md (kept in .hub/shelf.toml for ./hub restore {key})")
         if rewritten:
             print(f"  wrote the real path for {key}/ in {len(rewritten)} slide file(s): "
-                  + ", ".join(str(p.relative_to(HUB)) for p in rewritten[:4]) + (", ..." if len(rewritten) > 4 else ""))
+                  + ", ".join(str(p.relative_to(hub_root())) for p in rewritten[:4]) + (", ..." if len(rewritten) > 4 else ""))
     if kind == "projects" and auto_enabled(name):
         print(f"  hub auto: {name} stays in auto/config.toml; ticks and hub auto submit skip it while it is set aside")
     for w in warnings:
@@ -297,29 +295,30 @@ def cmd_set(state: str, args) -> int:
 
 
 def cmd_restore(args) -> int:
-    with shelf_lock(HUB):
+    with shelf_lock(hub_root()):
         item = resolve(args.target)
         key = item["key"]
         if item["state"] == "active":
             raise ShelfError(f"{key} is in use, not set aside (./hub shelf lists what is)")
-        entries = load_shelf(HUB)
+        entries = load_shelf(hub_root())
         entry = entries.pop(key, {})
         group = entry.get("group", "") if item["kind"] == "projects" else ""
-        dst = HUB / item["kind"] / group / item["name"] if group else HUB / item["kind"] / item["name"]
+        dst = hub_root() / item["kind"] / group / item["name"] if group else hub_root() / item["kind"] / item["name"]
         move_link(item["link"], dst)
-        save_shelf(HUB, entries)
-    note = put_row(HUB, key, entry["row"]) if entry.get("row") else ""
+        save_shelf(hub_root(), entries)
+    note = put_row(hub_root(), key, entry["row"]) if entry.get("row") else ""
     if not note and entry.get("row") and item["kind"] == "projects":
-        note = set_row_path(HUB, item["name"], group)  # the group may have changed while set aside (./hub move)
+        note = set_row_path(hub_root(), item["name"], group)  # the group may have changed while set aside (./hub move)
     print(f"restored {key} (it was {item['state']} since {entry.get('since', '?')}); "
-          f"link: {item['link'].relative_to(HUB)} -> {dst.relative_to(HUB)}")
+          f"link: {item['link'].relative_to(hub_root())} -> {dst.relative_to(hub_root())}")
     if note:
         print(f"!! {note}")
     if item["kind"] == "projects" and not entry.get("row"):
         print(f"!! no table row was kept for {key}; add one to AGENTS.md by hand")
-    if item["kind"] == "projects" and member_tool(HUB / key) == "runo":
+    kind = member_type(hub_root() / key) if item["kind"] == "projects" else None
+    if kind is not None and kind.deploys_skills:
         print(f"  ./hub update skipped it while it was set aside; if skills are reported behind below, "
-              f"run `runo update` in {key}")
+              f"run `{kind.tool} update` in {key}")
         if auto_enabled(item["name"]):
             print(f"  hub auto: enabled in auto/config.toml, so the next tick looks at {item['name']} again")
     return 0
@@ -330,37 +329,37 @@ def cmd_move(args) -> int:
     group = "" if group in ("", ".", "projects") else group.removeprefix("projects/")
     if group and not GROUP_RE.fullmatch(group):
         raise ShelfError(f"group {args.group!r}: lower_snake_case, nested as a/b (or . for projects/ itself)")
-    with shelf_lock(HUB):
+    with shelf_lock(hub_root()):
         item = resolve(args.name if "/" in args.name else f"projects/{args.name}")
         name, key = item["name"], item["key"]
         if item["kind"] != "projects":
             raise ShelfError(f"{key}: only member projects sit in groups")
-        here = HUB / "projects"
+        here = hub_root() / "projects"
         for part in group.split("/") if group else ():
             here = here / part
             if here.is_symlink() or member_tool(here) or (here.exists() and not here.is_dir()):
-                raise ShelfError(f"projects/{here.relative_to(HUB / 'projects')} is a member or a file, not a group")
+                raise ShelfError(f"projects/{here.relative_to(hub_root() / 'projects')} is a member or a file, not a group")
         if item["state"] != "active":  # set aside: restore puts it in the new group
-            entries = load_shelf(HUB)
+            entries = load_shelf(hub_root())
             entries.setdefault(key, {})["group"] = group
-            save_shelf(HUB, entries)
+            save_shelf(hub_root(), entries)
             print(f"{key} is {item['state']}; ./hub restore {name} puts it in projects/{group + '/' if group else ''}{name}")
             return 0
-        dst = HUB / "projects" / group / name if group else HUB / "projects" / name
+        dst = hub_root() / "projects" / group / name if group else hub_root() / "projects" / name
         if item["link"] == dst:
-            note = set_row_path(HUB, name, group)
-            print(f"{key} is already at {dst.relative_to(HUB)}" + (f"\n!! {note}" if note else ""))
+            note = set_row_path(hub_root(), name, group)
+            print(f"{key} is already at {dst.relative_to(hub_root())}" + (f"\n!! {note}" if note else ""))
             return 0
-        old = item["link"].relative_to(HUB)
+        old = item["link"].relative_to(hub_root())
         real = item["link"].resolve()
-        rewritten = absolutize(HUB, through(item["link"], key), real)
+        rewritten = absolutize(hub_root(), through(item["link"], key), real)
         move_link(item["link"], dst)
-        note = set_row_path(HUB, name, group)
-    print(f"moved {name}: {old} -> {dst.relative_to(HUB)} (the data stays at {real}; "
+        note = set_row_path(hub_root(), name, group)
+    print(f"moved {name}: {old} -> {dst.relative_to(hub_root())} (the data stays at {real}; "
           "its name, auto/config.toml and its runs are unchanged)")
     if rewritten:
         print(f"  wrote the real path for {old}/ in {len(rewritten)} slide file(s): "
-              + ", ".join(str(p.relative_to(HUB)) for p in rewritten[:4]) + (", ..." if len(rewritten) > 4 else ""))
+              + ", ".join(str(p.relative_to(hub_root())) for p in rewritten[:4]) + (", ..." if len(rewritten) > 4 else ""))
     if note:
         print(f"!! {note}")
     return 0

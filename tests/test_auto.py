@@ -15,7 +15,7 @@ import unittest.mock
 from datetime import timedelta
 from pathlib import Path
 
-from helpers import REPO, load, member
+from helpers import REPO, kudpc_site, load, member
 
 
 def inline(value) -> str:
@@ -68,6 +68,7 @@ class AutoBase(unittest.TestCase):
         self.auto.list_runs = lambda path: self.runs
         self.auto.allocation = lambda fresh=True: {"at": "x", "allocated": 100.0, "remaining": 50.0}
         self.auto.set_project_table("demo", {"analyze": True, "continue": True, "derive": True})
+        kudpc_site(self.auto)
         self.config = self.auto.load_config()
 
     def add_run(self, rid: str, status: str = "created", parent: str = "", by: str = "hub-auto",
@@ -114,6 +115,19 @@ class AutoBase(unittest.TestCase):
         os.environ["FAKE_AGENT_SLEEP"] = str(sleep)
         self.addCleanup(os.environ.pop, "FAKE_AGENT_SLEEP", None)
         self.config["auto"]["runner"] = [sys.executable, str(agent)]
+
+    def fake_cli(self, name: str, body: str) -> str:
+        """A stand-in for an agent's command line (codex, claude, agy) on PATH for this test."""
+        bin_dir = Path(self.hub.parent) / "readerbin"
+        bin_dir.mkdir(exist_ok=True)
+        path = bin_dir / name
+        path.write_text(f"#!{sys.executable}\n" + textwrap.dedent(body), encoding="utf-8")
+        path.chmod(0o755)
+        if str(bin_dir) not in os.environ["PATH"].split(os.pathsep):
+            old = os.environ["PATH"]
+            os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old}"
+            self.addCleanup(os.environ.__setitem__, "PATH", old)
+        return str(path)
 
 
 class AutoTest(AutoBase):
@@ -208,7 +222,7 @@ class AutoTest(AutoBase):
         self.auto.set_project_table("demo", {"mode": "research", "analyze": True, "continue": True})
         table = ('\n[research.demo]\nstart = "2026-01-01"\nend = "2099-01-01"\npartitions = ["gr20001a"]\n'
                  'autonomy = 1.0\nweek_core_h = 100000\nterm_core_h = 100000\nper_run_core_h = 100000\n')
-        with open(self.auto.AUTO / "config.toml", "a", encoding="utf-8") as handle:
+        with open(self.auto.auto_dir() / "config.toml", "a", encoding="utf-8") as handle:
             handle.write(table)
         _, problems = self.auto.gate(self.auto.load_config(), "demo", self.project, ["A3"], "continue")
         self.assertFalse(any("max_auto_chain" in p for p in problems), problems)
@@ -237,7 +251,7 @@ class AutoTest(AutoBase):
         _, problems = self.auto.gate(self.config, "demo", self.project, ["R1"], "derive")
         self.assertIn("hub auto is paused", problems)
         self.auto.set_control(want="run")
-        self.auto.write_json(self.auto.AUTO / "holds.json", {"demo": {"why": "rethinking"}})
+        self.auto.write_json(self.auto.auto_dir() / "holds.json", {"demo": {"why": "rethinking"}})
         _, problems = self.auto.gate(self.config, "demo", self.project, ["R1"], "derive")
         self.assertTrue(any("rethinking" in p for p in problems), problems)
 
@@ -460,7 +474,7 @@ class AutoTest(AutoBase):
     def test_pause_wait_returns_only_when_no_tick_runs_and_the_loop_says_paused(self) -> None:
         self.assertEqual(self.auto.pause_settled(), (True, ""))  # no loop, no tick
         tick = self.auto.try_lock("tick.lock")
-        self.auto.write_json(self.auto.AUTO / "current_tick.json", {"tick": "T1", "project": "demo", "state": "agent"})
+        self.auto.write_json(self.auto.auto_dir() / "current_tick.json", {"tick": "T1", "project": "demo", "state": "agent"})
         settled, doing = self.auto.pause_settled()
         self.assertFalse(settled)
         self.assertIn("tick T1 running", doing)
@@ -473,9 +487,9 @@ class AutoTest(AutoBase):
         self.assertGreaterEqual(time.monotonic() - started, 0.25)
         self.assertEqual(len(said), 1)  # one line for one thing waited for
         loop = self.auto.try_lock("loop.lock")  # a live loop that has not answered the pause yet
-        self.auto.write_json(self.auto.AUTO / "heartbeat.json", {"at": self.auto.stamp(), "host": "n1", "state": "waiting"})
+        self.auto.write_json(self.auto.auto_dir() / "heartbeat.json", {"at": self.auto.stamp(), "host": "n1", "state": "waiting"})
         self.assertFalse(self.auto.pause_settled()[0])
-        self.auto.write_json(self.auto.AUTO / "heartbeat.json", {"at": self.auto.stamp(), "host": "n1", "state": "paused"})
+        self.auto.write_json(self.auto.auto_dir() / "heartbeat.json", {"at": self.auto.stamp(), "host": "n1", "state": "paused"})
         self.assertEqual(self.auto.pause_settled(), (True, ""))
         self.auto.unlock(loop)
 
@@ -490,7 +504,7 @@ class AutoTest(AutoBase):
         config = self.auto.load_config()
         self.assertEqual(self.auto.enabled(config), ["other"])
         self.assertEqual(config["budget"]["total"], 50000)
-        self.assertIn("# 対象の project", (self.auto.AUTO / "config.toml").read_text(encoding="utf-8"))
+        self.assertIn("# 対象の project", (self.auto.auto_dir() / "config.toml").read_text(encoding="utf-8"))
 
     def test_the_member_note_goes_into_the_hub_section(self) -> None:
         agents = self.project / "AGENTS.md"
@@ -519,7 +533,7 @@ class AutoTest(AutoBase):
             {"event": "work", "project": "demo", "runs": ["tried"]},
             {"event": "work", "project": "demo", "runs": ["tried"]},
         ]
-        self.auto.write_json(self.auto.AUTO / "holds.json", {"demo/kept": {"why": "mine"}})
+        self.auto.write_json(self.auto.auto_dir() / "holds.json", {"demo/kept": {"why": "mine"}})
         self.auto.claim("demo", "busy", "someone", hours=1)
         work = self.auto.worklist(self.config, "demo", self.project, self.runs, events, "T1")
         self.assertEqual([r["id"] for r in work["runs"]], ["ready", "retry"])
@@ -552,10 +566,24 @@ class AutoTest(AutoBase):
         self.assertEqual(calls[0][:2], ("cancel", "A"))
         self.assertIn("another continuation of P", notes[0])
 
+    def test_the_wrappers_follow_the_sites_submit_tools(self) -> None:
+        directory = self.auto.write_shims(self.config)
+        self.assertEqual(sorted(p.name for p in directory.iterdir()), ["sbatch", "tssrun"])
+        (directory / "mine").write_text("#!/bin/sh\n", encoding="utf-8")   # not a wrapper of hub auto: it stays
+        self.config["site"] = {"scheduler": "slurm", "resource_style": "standard", "submit_tools": ["sbatch"]}
+        self.auto.write_shims(self.config)
+        self.assertEqual(sorted(p.name for p in directory.iterdir()), ["mine", "sbatch"])
+        self.config["site"] = {"scheduler": "none"}
+        self.auto.write_shims(self.config)
+        self.assertEqual(sorted(p.name for p in directory.iterdir()), ["mine"])
+        self.config["site"] = {"scheduler": "pbs"}
+        with self.assertRaisesRegex(self.auto.AutoError, "not supported yet"):
+            self.auto.write_shims(self.config)
+
     def test_an_agent_is_stopped_at_its_time_limit_or_on_pause_now(self) -> None:
         self.configure_fake_agent(sleep=30)
         self.config["auto"]["agent_timeout_min"] = 0.01
-        tick_dir = self.auto.AUTO / "ticks" / "T1"
+        tick_dir = self.auto.auto_dir() / "ticks" / "T1"
         tick_dir.mkdir(parents=True)
         started = time.monotonic()
         result = self.auto.run_agent(self.config, "demo", self.project, "T1", tick_dir, "prompt",
@@ -577,7 +605,7 @@ class AutoTest(AutoBase):
         self.assertIn("### demo — agent exit 0", report)
         self.assertIn("fake agent was here", report)
         self.assertEqual(self.auto.claims(), [])
-        prompt = next((self.auto.AUTO / "ticks").glob("T*/demo.prompt.md")).read_text(encoding="utf-8")
+        prompt = next((self.auto.auto_dir() / "ticks").glob("T*/demo.prompt.md")).read_text(encoding="utf-8")
         self.assertIn('"id": "ready"', prompt)
         self.assertNotIn("$worklist", prompt)
         again = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
@@ -589,7 +617,7 @@ class AutoTest(AutoBase):
         self.auto.set_project_table("demo", None)  # an empty tick; the loop itself is under test
         env = {**os.environ, "RUNOPS_HUB_DIR": str(self.hub), "HUB_AUTO_POLL": "0.1"}
         env.pop("TMUX", None)
-        loop = subprocess.Popen([sys.executable, str(REPO / "lib" / "auto.py"), "loop"], env=env,
+        loop = subprocess.Popen([sys.executable, str(REPO / "lib" / "hubcmd.py"), "auto", "loop"], env=env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: loop.poll() is None and loop.kill())
 
@@ -602,7 +630,7 @@ class AutoTest(AutoBase):
             self.fail(f"loop never reached {state}: {self.auto.heartbeat()}")
 
         wait_for("waiting")
-        second = subprocess.run([sys.executable, str(REPO / "lib" / "auto.py"), "loop"], env=env,
+        second = subprocess.run([sys.executable, str(REPO / "lib" / "hubcmd.py"), "auto", "loop"], env=env,
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(second.returncode, 1)
         self.auto.set_control(want="paused")
@@ -689,7 +717,7 @@ class AutoTest(AutoBase):
         self.write_log()
         self.add_run("done", status="completed", attempts=self.finished(30))
         self.add_run("R1")
-        self.auto.write_json(self.auto.AUTO / "holds.json", {"demo": {"why": "old inputs", "scope": "submits"}})
+        self.auto.write_json(self.auto.auto_dir() / "holds.json", {"demo": {"why": "old inputs", "scope": "submits"}})
         self.assertEqual(self.auto.held("demo"), "")
         work = self.auto.worklist(self.config, "demo", self.project, self.runs, [], "T1")
         self.assertEqual([r["id"] for r in work["runs"]], ["done"])
@@ -736,7 +764,7 @@ class AutoTest(AutoBase):
         self.add_run("check", status="completed", attempts=self.finished(30), by="agent",
                      notes=[{"at": "2026-01-01T00:00:00+09:00", "by": "agent", "text": self.approval()}])
         self.add_run("next", by="agent", why=f"check の結果を見てから（{self.approval('上限 900 core-h')}）。R1-placeholder")
-        self.auto.write_json(self.auto.AUTO / "holds.json", {})
+        self.auto.write_json(self.auto.auto_dir() / "holds.json", {})
         # the waiting run names check by its id
         data = (self.project / "runs/next/manifest.toml").read_text(encoding="utf-8")
         (self.project / "runs/next/manifest.toml").write_text(data.replace("R1-placeholder", "R20990101-0001"),
@@ -751,14 +779,14 @@ class AutoTest(AutoBase):
 
     def test_a_tick_records_its_summary_and_a_held_project_makes_no_report(self) -> None:
         self.write_log()
-        self.auto.write_json(self.auto.AUTO / "holds.json", {"demo": {"why": "mine"}})
+        self.auto.write_json(self.auto.auto_dir() / "holds.json", {"demo": {"why": "mine"}})
         result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
         self.assertNotIn("report", result)
         self.assertEqual(result["summary"]["held"], ["demo"])
         tick = [e for e in self.auto.ledger() if e["event"] == "tick"]
         self.assertEqual((len(tick), tick[0]["held"], tick[0]["agents"]), (1, ["demo"], 0))
         self.assertIn("held: demo", self.auto.describe_summary(result["summary"]))
-        self.auto.write_json(self.auto.AUTO / "holds.json", {})
+        self.auto.write_json(self.auto.auto_dir() / "holds.json", {})
         self.add_run("ready", status="completed", attempts=self.finished(30))
         self.add_run("fresh", status="completed", attempts=self.finished(1))
         self.configure_fake_agent(sleep=0)
@@ -779,7 +807,7 @@ class AutoTest(AutoBase):
             git("add", "README.md")
             git("commit", "-q", "-m", "start")
             self.write_log()
-            self.auto.write_json(self.auto.AUTO / "holds.json", {"demo": {"why": "mine"}})
+            self.auto.write_json(self.auto.auto_dir() / "holds.json", {"demo": {"why": "mine"}})
             said: list[str] = []
             result = self.auto.run_tick(self.config, sync=False, say=said.append)
             self.assertEqual(git("log", "-1", "--format=%s").strip(), f"[auto] {result['tick']} の台帳")
@@ -825,6 +853,165 @@ class AutoTest(AutoBase):
 
 
 
+class AgentRoleTest(AutoBase):
+    """[agents] and [roles]: which agent takes a writing role, the claude kind, the next agent when one fails."""
+
+    CLAUDE = """
+        import json, os, shutil, sys
+        args = sys.argv[1:]
+        prompt = sys.stdin.read()
+        assert args[0] == "-p" and "acceptEdits" in args and "stream-json" in args, args
+        assert args[args.index("--add-dir") + 1] == os.path.join(os.environ["RUNOPS_HUB_DIR"], "auto"), args
+        assert shutil.which("sbatch").startswith(os.path.join(os.environ["RUNOPS_HUB_DIR"], "auto")), "no shim"
+        with open(os.path.join(os.path.dirname(sys.argv[0]), "claude.calls"), "a") as f:
+            f.write(os.getcwd() + "\\n")
+        print(json.dumps({"type": "system", "subtype": "init"}))
+        print(json.dumps({"type": "result", "is_error": False, "result": "- 解析: claude was here"}))
+    """
+
+    def add_tables(self, text: str) -> None:
+        path = self.auto.auto_dir() / "config.toml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n\n" + textwrap.dedent(text),
+                        encoding="utf-8")
+        self.config = self.auto.load_config()
+
+    def times_called(self, name: str) -> int:
+        path = Path(self.hub.parent) / "readerbin" / f"{name}.calls"
+        return len(path.read_text(encoding="utf-8").splitlines()) if path.is_file() else 0
+
+    def test_a_writing_role_takes_an_agent_without_os_sandbox_only_when_the_config_says_so(self) -> None:
+        self.add_tables("""
+            [agents.claude]
+            kind = "claude"
+            [readers.gemini]
+            kind = "agy"
+            [roles]
+            experiment = ["codex", "claude"]
+        """)
+        with self.assertRaisesRegex(self.auto.AutoError, "allow_unconfined_write = true in \\[agents.claude\\]"):
+            self.auto.role_agents(self.config, "experiment")
+        self.assertEqual(self.auto.role_agents(self.config, "writer"), ["codex"])   # a role not named: codex
+        self.config["agents"]["claude"]["allow_unconfined_write"] = True
+        self.assertEqual(self.auto.role_agents(self.config, "experiment"), ["codex", "claude"])
+        self.config["roles"]["digest"] = ["gemini"]
+        with self.assertRaisesRegex(self.auto.AutoError, "cannot take a writing role"):
+            self.auto.role_agents(self.config, "digest")
+        self.config["roles"] = {"review": ["claude"]}
+        with self.assertRaisesRegex(self.auto.AutoError, "no role review"):
+            self.auto.role_agents(self.config, "experiment")
+        self.config["roles"] = {"experiment": ["nobody"]}
+        with self.assertRaisesRegex(self.auto.AutoError, "no agent 'nobody'"):
+            self.auto.role_agents(self.config, "experiment")
+        self.config["readers"]["claude"] = {"kind": "claude"}   # [readers.NAME] is the older [agents.NAME]
+        with self.assertRaisesRegex(self.auto.AutoError, "keep one"):
+            self.auto.agent_table(self.config)
+        del self.config["readers"]["claude"]
+        self.config["agents"]["claude"]["allow_unconfined_write"] = "yes"
+        with self.assertRaisesRegex(self.auto.AutoError, "true or false"):
+            self.auto.agent_table(self.config)
+
+    def test_a_tick_refuses_an_agent_the_config_does_not_allow_and_says_so(self) -> None:
+        self.write_log()
+        self.add_run("ready", status="completed", attempts=self.finished(30))
+        self.add_tables("""
+            [agents.claude]
+            kind = "claude"
+            [roles]
+            experiment = ["claude"]
+        """)
+        self.fake_cli("claude", self.CLAUDE)
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertEqual((result["agents"], result["failures"]), (1, 1))
+        self.assertEqual(self.times_called("claude"), 0)
+        self.assertIn("allow_unconfined_write", Path(result["report"]).read_text(encoding="utf-8"))
+        self.assertIn("roles: !! auto/config.toml: [roles] experiment",
+                      "\n".join(self.auto.reader_lines(self.config, brief=True)))
+
+    def test_claude_takes_the_experiment_with_edits_the_wrappers_and_the_auto_dir(self) -> None:
+        self.write_log()
+        self.add_run("ready", status="completed", attempts=self.finished(30))
+        self.add_tables("""
+            [agents.claude]
+            kind = "claude"
+            args = ["--model", "opus"]
+            allow_unconfined_write = true
+            [roles]
+            experiment = ["claude"]
+        """)
+        self.fake_cli("claude", self.CLAUDE)
+        result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertEqual((result["agents"], result["failures"]), (1, 0))
+        self.assertEqual(self.times_called("claude"), 1)
+        self.assertIn("claude was here", Path(result["report"]).read_text(encoding="utf-8"))
+        agent = [e for e in self.auto.ledger() if e["event"] == "agent"]
+        self.assertEqual(agent[0]["agent"], "claude")
+        self.assertIn("experiment", "\n".join(self.auto.reader_lines(self.config)))
+
+    def test_the_next_agent_takes_the_experiment_when_the_first_fails_at_once(self) -> None:
+        self.write_log()
+        self.add_run("ready", status="completed", attempts=self.finished(30))
+        self.add_tables("""
+            [agents.claude]
+            kind = "claude"
+            allow_unconfined_write = true
+            [roles]
+            experiment = ["codex", "claude"]
+        """)
+        self.config["auto"]["runner"] = [self.fake_cli("codex", """
+            import os, sys
+            with open(os.path.join(os.path.dirname(sys.argv[0]), "codex.calls"), "a") as f:
+                f.write("x\\n")
+            sys.stderr.write("You have hit your usage limit\\n")
+            sys.exit(1)
+        """)]
+        self.fake_cli("claude", self.CLAUDE)
+        said: list[str] = []
+        result = self.auto.run_tick(self.config, sync=False, say=said.append)
+        self.assertEqual((result["agents"], result["failures"]), (1, 0), said)
+        self.assertEqual((self.times_called("codex"), self.times_called("claude")), (1, 1))
+        events = self.auto.ledger()
+        self.assertEqual([(e["reader"], e["role"]) for e in events if e["event"] == "reader"],
+                         [("codex", "experiment")])
+        self.assertEqual([e.get("agent") for e in events if e["event"] == "agent"], ["claude"])
+        self.assertIn("usage limit", self.auto.reader_blocks()["codex"]["why"])
+        self.assertTrue(any("claude takes it" in line for line in said), said)
+        # while codex is left out, the role starts with claude
+        again = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
+        self.assertEqual((again["agents"], again["failures"]), (1, 0))
+        self.assertEqual((self.times_called("codex"), self.times_called("claude")), (1, 2))
+
+    def test_an_agent_that_failed_after_changing_the_project_is_not_followed_by_the_next(self) -> None:
+        env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        patcher = unittest.mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.write_log()
+        for args in (["init", "-q"], ["add", "LOG.md"], ["commit", "-q", "-m", "start"]):
+            subprocess.run(["git", "-C", str(self.project), *args], check=True, capture_output=True)
+        self.add_run("ready", status="completed", attempts=self.finished(30))
+        self.add_tables("""
+            [agents.claude]
+            kind = "claude"
+            allow_unconfined_write = true
+            [roles]
+            experiment = ["codex", "claude"]
+        """)
+        self.config["auto"]["runner"] = [self.fake_cli("codex", """
+            import sys
+            cwd = sys.argv[sys.argv.index("--cd") + 1]
+            open(cwd + "/LOG.md", "a").write("half a conclusion\\n")
+            sys.exit(1)
+        """)]
+        self.fake_cli("claude", self.CLAUDE)
+        said: list[str] = []
+        result = self.auto.run_tick(self.config, sync=False, say=said.append)
+        self.assertEqual((result["agents"], result["failures"]), (1, 1))
+        self.assertEqual(self.times_called("claude"), 0)
+        self.assertEqual(self.auto.reader_blocks(), {})
+        self.assertTrue(any("no other agent this time" in line for line in said), said)
+
+
 class DigestTest(AutoBase):
     def setUp(self) -> None:
         super().setUp()
@@ -860,11 +1047,11 @@ class DigestTest(AutoBase):
     def test_the_mail_is_due_once_a_day_from_the_set_time(self) -> None:
         day = self.auto.now().replace(hour=5, minute=0, second=0, microsecond=0)
         self.assertTrue(self.auto.digest_due(self.config, day))                      # nothing sent yet
-        self.auto.write_json(self.auto.AUTO / "digest" / "state.json",
+        self.auto.write_json(self.auto.auto_dir() / "digest" / "state.json",
                              {"sent_at": self.auto.stamp(day - timedelta(hours=22))})  # yesterday 07:00
         self.assertFalse(self.auto.digest_due(self.config, day))                     # 05:00: not yet
         self.assertTrue(self.auto.digest_due(self.config, day + timedelta(hours=1, minutes=1)))
-        self.auto.write_json(self.auto.AUTO / "digest" / "state.json",
+        self.auto.write_json(self.auto.auto_dir() / "digest" / "state.json",
                              {"sent_at": self.auto.stamp(day - timedelta(hours=22)),
                               "tried_at": self.auto.stamp(day + timedelta(hours=1, minutes=5))})
         self.assertFalse(self.auto.digest_due(self.config, day + timedelta(hours=2)))  # a failed try waits
@@ -908,6 +1095,22 @@ class DigestTest(AutoBase):
         self.assertFalse(self.auto.digest_due(self.config))
         self.assertEqual([e["sent"] for e in self.auto.ledger() if e["event"] == "digest"], [True])
         self.assertIn("digest: daily mail at 06:00", self.auto.digest_line(self.config))
+
+    def test_the_sites_mailer_sends_the_mail_before_the_older_sendmail(self) -> None:
+        box = self.hub.parent / "site.eml"
+        mailer = self.hub.parent / "mailer.py"
+        mailer.write_text(f"import sys\nopen({str(box)!r}, 'wb').write(sys.stdin.buffer.read())\n", encoding="utf-8")
+        self.config["site"] = {**self.config["site"], "mailer": [sys.executable, str(mailer)]}
+
+        def agent(config, name, folder, tick, logs, prompt, *rest, **kw):
+            (folder / "mail.md").write_text("件名: 朝\n\n本文\n", encoding="utf-8")
+            return {"exit": 0, "reason": "", "minutes": 0.1, "last": ""}
+
+        self.auto.run_agent = agent
+        result = self.auto.run_digest(self.config, lambda: "", lambda **_: None, lambda _: None)
+        self.assertTrue(result["sent"], result)
+        self.assertTrue(box.is_file())
+        self.assertFalse(self.box.exists())          # [digest] sendmail was not used
 
     def test_no_mail_is_sent_when_the_agent_writes_none(self) -> None:
         self.auto.run_agent = lambda *a, **kw: {"exit": 0, "reason": "", "minutes": 0.1, "last": ""}
@@ -1023,7 +1226,7 @@ class ResearchTest(AutoBase):
         super().setUp()
         self.auto.set_project_table("demo", {"mode": "research", "analyze": True, "continue": True,
                                              "derive": True, "branch": True})
-        self.base_config = (self.auto.AUTO / "config.toml").read_text(encoding="utf-8")
+        self.base_config = (self.auto.auto_dir() / "config.toml").read_text(encoding="utf-8")
         today = self.auto.now().date()
         # the last weekly review falls before the term starts, whatever weekday the tests run on;
         # the separate review is off unless a test turns it on
@@ -1049,7 +1252,7 @@ class ResearchTest(AutoBase):
         text = (self.base_config.rstrip("\n") + "\n\n[research.demo]\n" + body
                 + "\n[research.demo.fixed]\n" + "".join(f'"{k}" = {inline(v)}\n' for k, v in fixed.items()))
         table["fixed"] = fixed
-        (self.auto.AUTO / "config.toml").write_text(text, encoding="utf-8")
+        (self.auto.auto_dir() / "config.toml").write_text(text, encoding="utf-8")
         self.config = self.auto.load_config()
 
     def params(self, **changes) -> dict:
@@ -1096,7 +1299,7 @@ class ResearchTest(AutoBase):
         self.assertIsNone(self.auto.research_settings(self.config, "demo"))
 
     def test_a_broken_table_skips_the_project_and_refuses_its_submits(self) -> None:
-        (self.auto.AUTO / "config.toml").write_text(self.base_config, encoding="utf-8")  # mode, but no table
+        (self.auto.auto_dir() / "config.toml").write_text(self.base_config, encoding="utf-8")  # mode, but no table
         self.config = self.auto.load_config()
         self.own("R1")
         self.assertTrue(any("no [research.demo] table" in p for p in self.problems(["R1"])))
@@ -1357,7 +1560,7 @@ class ResearchTest(AutoBase):
         self.addCleanup(os.environ.pop, "FAKE_AGENT_TOUCH", None)
         result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
         self.assertEqual(result["agents"], 1)
-        prompt = next((self.auto.AUTO / "ticks").glob("T*/demo.prompt.md")).read_text(encoding="utf-8")
+        prompt = next((self.auto.auto_dir() / "ticks").glob("T*/demo.prompt.md")).read_text(encoding="utf-8")
         self.assertIn("研究モード", prompt)
         self.assertIn("plan（次の実験を計画して投入する", prompt)
         self.assertIn("`species.0.temperature_ev` = 10.0", prompt)
@@ -1366,7 +1569,7 @@ class ResearchTest(AutoBase):
         self.assertNotIn("$people", prompt)
         self.assertEqual(charter.read_text(encoding="utf-8"), "# charter\n")
         self.assertEqual(self.auto.control()["want"], "paused")
-        self.assertIn("changed by the agent", next((self.auto.AUTO / "ticks").glob("T*/demo.changed.CHARTER.md"))
+        self.assertIn("changed by the agent", next((self.auto.auto_dir() / "ticks").glob("T*/demo.changed.CHARTER.md"))
                       .read_text(encoding="utf-8"))
         report = Path(result["report"]).read_text(encoding="utf-8")
         self.assertIn("!! ", report)
@@ -1381,7 +1584,7 @@ class ResearchTest(AutoBase):
         self.addCleanup(os.environ.pop, "FAKE_REVIEW", None)
         result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
         self.assertEqual(result["agents"], 1)
-        tick_dir = next((self.auto.AUTO / "ticks").glob("T*"))
+        tick_dir = next((self.auto.auto_dir() / "ticks").glob("T*"))
         self.assertIn("点検者", (tick_dir / "demo.review.prompt.md").read_text(encoding="utf-8"))
         reviews = sorted((self.project / "research" / "reviews").glob("*.md"))
         self.assertEqual(len(reviews), 1)
@@ -1424,19 +1627,6 @@ class ResearchTest(AutoBase):
         self.assertNotIn("review", [t["kind"] for t in triggers])
 
     # ------------------------------------------------------------ readers: review and directions by other models
-
-    def fake_cli(self, name: str, body: str) -> str:
-        """A stand-in for a reader's command line (claude, agy) on PATH for this test."""
-        bin_dir = Path(self.hub.parent) / "readerbin"
-        bin_dir.mkdir(exist_ok=True)
-        path = bin_dir / name
-        path.write_text(f"#!{sys.executable}\n" + textwrap.dedent(body), encoding="utf-8")
-        path.chmod(0o755)
-        if str(bin_dir) not in os.environ["PATH"].split(os.pathsep):
-            old = os.environ["PATH"]
-            os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old}"
-            self.addCleanup(os.environ.__setitem__, "PATH", old)
-        return str(path)
 
     def readers(self, **tables) -> None:
         self.base_config = self.base_config.rstrip("\n") + "\n" + "".join(
@@ -1489,7 +1679,7 @@ class ResearchTest(AutoBase):
         self.assertNotIn(".copy", gemini)
         self.assertIn("gemini", gemini.splitlines()[0])
         self.assertEqual((self.project / "LOG.md").read_text(encoding="utf-8"), log_before)
-        tick_dir = next((self.auto.AUTO / "ticks").glob("T*"))
+        tick_dir = next((self.auto.auto_dir() / "ticks").glob("T*"))
         self.assertFalse(list(tick_dir.glob("*.copy")))
         prompt = (tick_dir / "demo.prompt.md").read_text(encoding="utf-8")
         self.assertEqual(prompt.count("見どころの file"), 3)
@@ -1616,7 +1806,7 @@ class ResearchTest(AutoBase):
         report.write_text("# 最終報告\n", encoding="utf-8")
         self.assertEqual(self.quiet_main("research", "close", "demo"), 0)
         self.assertIsNone(self.auto.research_settings(self.auto.load_config(), "demo"))
-        text = (self.auto.AUTO / "config.toml").read_text(encoding="utf-8")
+        text = (self.auto.auto_dir() / "config.toml").read_text(encoding="utf-8")
         self.assertIn("# closed ", text)
         self.assertIn("[research.demo]", text)            # kept as the record of the term
         self.assertEqual(self.quiet_main("research", "extend", "demo", "--end", "2099-01-01"), 2)   # not in research mode
@@ -1643,7 +1833,7 @@ class ResearchTest(AutoBase):
         os.environ["FAKE_BRIEF"] = "# BRIEF\n\n## 主張（1文）\n\n半径 15 m 以上では平面の値に一致する。\n\n## 問いと意義\n"
         self.addCleanup(os.environ.pop, "FAKE_BRIEF", None)
         result = self.auto.run_tick(self.config, sync=False, say=lambda _: None)
-        tick_dir = next((self.auto.AUTO / "ticks").glob("T*"))
+        tick_dir = next((self.auto.auto_dir() / "ticks").glob("T*"))
         prompt = (tick_dir / "demo.prompt.md").read_text(encoding="utf-8")
         self.assertNotIn("paper", prompt.split("## 起きた理由")[1].split("## 最初に読むもの")[0])
         self.assertIn("BRIEF はまだ書かれていない", prompt)
@@ -1711,7 +1901,7 @@ class ResearchTest(AutoBase):
     def test_a_wake_tick_keeps_the_time_the_full_tick_was_due(self) -> None:
         self.research(wake_min=5)
         started = self.auto.now() - timedelta(minutes=30)
-        self.auto.write_json(self.auto.AUTO / "last_tick.json", {"tick": "T0", "started": self.auto.stamp(started),
+        self.auto.write_json(self.auto.auto_dir() / "last_tick.json", {"tick": "T0", "started": self.auto.stamp(started),
                                                                   "result": "ok"})
         due = self.auto.next_due(self.config)
         self.assertEqual(due, self.auto.parse_time(self.auto.stamp(started))
@@ -1720,7 +1910,7 @@ class ResearchTest(AutoBase):
         result = self.auto.wake_tick(self.config, "demo", ["R1 (job 77)"], lambda: "", lambda **_: None, said.append)
         self.assertEqual(result["result"], "ok")
         self.assertIn("wake: demo: R1 (job 77) left the queue", said[0])
-        last = self.auto.read_json(self.auto.AUTO / "last_tick.json", {})
+        last = self.auto.read_json(self.auto.auto_dir() / "last_tick.json", {})
         self.assertEqual((last["tick"], last["wake"]), (result["tick"], "demo"))
         self.assertEqual(self.auto.next_due(self.config), due)
         self.assertEqual([e["runs"] for e in self.auto.ledger() if e["event"] == "wake"], [["R1 (job 77)"]])

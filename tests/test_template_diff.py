@@ -42,7 +42,7 @@ class TemplateDiffTest(unittest.TestCase):
 
     def diff(self, *args: str) -> str:
         env = {**os.environ, "RUNOPS_HUB_DIR": str(self.hub)}
-        res = subprocess.run([sys.executable, str(REPO / "lib/template_diff.py"), *args], capture_output=True,
+        res = subprocess.run([sys.executable, str(REPO / "lib/hubcmd.py"), "template_diff", *args], capture_output=True,
                              text=True, env=env)
         self.assertEqual(res.returncode, 0, res.stderr)
         return res.stdout
