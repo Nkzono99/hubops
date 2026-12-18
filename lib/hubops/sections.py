@@ -21,7 +21,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .projects import member_tool
+from .projects import member_tool, type_of_tool
 from .hubdir import CODE, hub_root
 
 REPO = CODE   # the hubops tree: hub, lib/, templates/, skills/
@@ -81,16 +81,21 @@ RESEARCH_NOTE_OBSOPS = (
 )
 
 
+# the notes in the hub section, by member type
+MEMBER_NOTES = {"runops": MEMBER_NOTE, "obsops": MEMBER_NOTE_OBSOPS}
+RESEARCH_NOTES = {"runops": RESEARCH_NOTE, "obsops": RESEARCH_NOTE_OBSOPS}
+
+
 def member_note(tool: str | None, hub: Path) -> str:
-    return (MEMBER_NOTE_OBSOPS if tool == "obso" else MEMBER_NOTE).format(hub=hub)
+    return MEMBER_NOTES[type_of_tool(tool).name].format(hub=hub)
 
 
 def research_note(tool: str | None, hub: Path, name: str) -> str:
-    return (RESEARCH_NOTE_OBSOPS if tool == "obso" else RESEARCH_NOTE).format(hub=hub, name=name)
+    return RESEARCH_NOTES[type_of_tool(tool).name].format(hub=hub, name=name)
 
 
 def copy_path(hub: Path, tool: str | None) -> Path:
-    return hub / ".hub" / ("member_section_obsops.md" if tool == "obso" else "member_section.md")
+    return hub / ".hub" / type_of_tool(tool).section_file
 
 
 def hub_copy(hub: Path, tool: str | None) -> str:

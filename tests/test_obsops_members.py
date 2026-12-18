@@ -29,6 +29,31 @@ fi
 """
 
 
+class MemberTypeTest(unittest.TestCase):
+    """The table of member types: what differs between a runops and an obsops project is named once."""
+
+    def test_the_marker_names_the_type_and_the_type_its_tool_and_ways(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        hub = Path(tmp.name).resolve() / "hub"
+        hub.mkdir()
+        projects = load("projects", hub)
+        runs, data = member(hub, "sim"), member(hub, "sat", marker="obsops.toml")
+        self.assertEqual((projects.member_type(runs).name, projects.member_type(data).name), ("runops", "obsops"))
+        self.assertEqual((projects.member_tool(runs), projects.member_tool(data)), ("runo", "obso"))
+        self.assertIsNone(projects.member_type(hub))
+        self.assertEqual(projects.MARKERS, {"runops.toml": "runo", "obsops.toml": "obso"})
+        self.assertIs(projects.type_of_tool("obso"), projects.OBSOPS)
+        self.assertIs(projects.type_of_tool(None), projects.RUNOPS)       # a member of unknown type: as runops
+        runops, obsops = projects.RUNOPS, projects.OBSOPS
+        self.assertTrue(runops.simulation_runs and runops.safety_net and runops.deploys_skills and runops.has_origin)
+        self.assertFalse(obsops.simulation_runs or obsops.safety_net or obsops.deploys_skills or obsops.has_origin)
+        self.assertEqual((runops.list_flags, obsops.list_flags), (("--all", "--scratch"), ()))
+        self.assertEqual((runops.run_job, obsops.run_job), ("submit/job.sh", "log/job.sh"))
+        for kind in projects.MEMBER_TYPES:
+            self.assertTrue((REPO / "templates" / kind.section_file).is_file(), kind.section_file)
+
+
 class ObsopsMemberTest(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()

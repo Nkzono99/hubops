@@ -45,7 +45,7 @@ import sys
 from pathlib import Path
 
 from . import rules as local_rules
-from .projects import code_paths, duplicates, member_paths, member_tool, paper_paths
+from .projects import code_paths, duplicates, member_paths, member_type, paper_paths
 from .sections import refresh_all
 from .hubdir import CODE, hub_root
 
@@ -77,7 +77,8 @@ def members() -> list[Path]:
 
 
 def load_lock(member: Path) -> list[dict]:
-    if member_tool(member) == "obso":
+    kind = member_type(member)
+    if kind is not None and not kind.deploys_skills:
         return []  # obsops does not deploy skills yet; its rules are in the project's AGENTS.md
     lock = member / ".runops" / "skills.lock"
     if not lock.is_file():

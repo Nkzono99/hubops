@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from ..projects import member_tool
+from ..projects import member_type
 from .base import (
     ACTIVE, AUTONOMOUS_KINDS, AutoError, CREATOR, auto_dir, flat_params, hm, is_number, now, parse_time, read_json,
     same_value, write_json)
@@ -185,7 +185,8 @@ def research_usage(config: dict, rs: dict, events: list[dict] | None = None, tic
     cache: dict = {}
     found = members()
     # An obsops project has no simulation runs: its analysis jobs are what the research spends.
-    analysis = rs["name"] in found and member_tool(found[rs["name"]]) == "obso"
+    kind = member_type(found[rs["name"]]) if rs["name"] in found else None
+    analysis = kind is not None and not kind.simulation_runs
     for event in events:
         if event.get("event") != "submit" or event.get("project") != rs["name"]:
             continue

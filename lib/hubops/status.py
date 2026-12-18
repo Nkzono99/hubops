@@ -25,11 +25,11 @@ from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
 
-from .projects import member_group, member_paths, member_tool, shelf_line, shelved_projects
+from .projects import MEMBER_TYPES, RUNOPS, member_group, member_paths, member_tool, member_type, shelf_line, shelved_projects
 from .hubdir import hub_root
 
 STATES = ["--status", "submitted", "--status", "running"]
-RUNOPS_LIST_FLAGS = {"--all", "--scratch"}
+LIST_FLAGS = {flag for kind in MEMBER_TYPES for flag in kind.list_flags}  # not every tool knows them
 
 
 def seen_file() -> Path:
@@ -67,11 +67,10 @@ def runo_json(member: Path, args: list[str]) -> tuple[int, object]:
     list (``--all``, ``--scratch``) are left out there. Its rows carry the same keys the hub reads
     (id, status, run_dir, label, case, job_id, elapsed).
     """
-    tool = member_tool(member) or "runo"
-    if tool == "obso":
-        args = [a for a in args if a not in RUNOPS_LIST_FLAGS]
+    kind = member_type(member) or RUNOPS
+    args = [a for a in args if a not in LIST_FLAGS or a in kind.list_flags]
     res = subprocess.run(
-        [tool, *args, "--json"], cwd=member, capture_output=True, text=True,
+        [kind.tool, *args, "--json"], cwd=member, capture_output=True, text=True,
         env={**os.environ, "COLUMNS": "200"},
     )
     if res.returncode != 0:

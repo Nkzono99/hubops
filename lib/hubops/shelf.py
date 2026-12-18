@@ -41,8 +41,8 @@ from datetime import date
 from pathlib import Path
 
 from .projects import (
-    GROUP_RE, KINDS, SHELVES, in_projects, is_due, load_shelf, member_group, member_tool, put_row, save_shelf,
-    set_row_path, shelf_lock, shelved, take_row,
+    GROUP_RE, KINDS, SHELVES, in_projects, is_due, load_shelf, member_group, member_tool, member_type, put_row,
+    save_shelf, set_row_path, shelf_lock, shelved, take_row,
 )
 from .hubdir import hub_root
 
@@ -315,9 +315,10 @@ def cmd_restore(args) -> int:
         print(f"!! {note}")
     if item["kind"] == "projects" and not entry.get("row"):
         print(f"!! no table row was kept for {key}; add one to AGENTS.md by hand")
-    if item["kind"] == "projects" and member_tool(hub_root() / key) == "runo":
+    kind = member_type(hub_root() / key) if item["kind"] == "projects" else None
+    if kind is not None and kind.deploys_skills:
         print(f"  ./hub update skipped it while it was set aside; if skills are reported behind below, "
-              f"run `runo update` in {key}")
+              f"run `{kind.tool} update` in {key}")
         if auto_enabled(item["name"]):
             print(f"  hub auto: enabled in auto/config.toml, so the next tick looks at {item['name']} again")
     return 0

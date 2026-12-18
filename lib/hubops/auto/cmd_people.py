@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .. import status as hubstatus
 from ..hubdir import hub_root
-from ..projects import member_tool, shelved_projects
+from ..projects import member_type, shelved_projects
 from ..sections import MEMBER_NOTE_MARK, member_note, note_insert_at, block as section_block
 from .base import (
     AutoError, CREATOR, HOST, Locked, POLL, auto_dir, hm, now, parse_time, read_json, stamp, tmux_session,
@@ -313,16 +313,17 @@ def add_member_note(path: Path, tool: str = "runo") -> bool:
 
 def cmd_enable(args) -> int:
     path = member(args.name)
-    tool = member_tool(path)
-    if tool not in ("runo", "obso"):
+    kind = member_type(path)
+    if kind is None:
         raise AutoError(f"{args.name} is neither a runops nor an obsops project")
+    tool = kind.tool
     table = {"analyze": not args.no_analyze, "continue": not args.no_continue, "derive": not args.no_derive}
     mode = (load_config()["projects"].get(args.name) or {}).get("mode")
-    if tool == "obso":
+    if not kind.safety_net:
         # An obsops project has analysis jobs only: no runs to continue or derive, and no safety net
         # (the tick prompt is written for runops). Its research agent runs `obso run ... --slurm`.
         if mode != "research":
-            raise AutoError(f"{args.name} is an obsops project: hub auto works on it in research mode only. Write "
+            raise AutoError(f"{args.name} is an {kind.name} project: hub auto works on it in research mode only. Write "
                             f"[projects.{args.name}] mode = \"research\" and a [research.{args.name}] table in "
                             f"{auto_dir() / 'config.toml'} first (./hub auto research init {args.name} makes the charter)")
         table = {"analyze": True, "continue": False, "derive": False}
@@ -594,9 +595,10 @@ def who_wrote_up(config: dict, since: datetime, cut: datetime, handed: set[tuple
     and CUT, by who wrote them up."""
     rows = []
     for name, path in sorted(members().items()):
-        if name in shelved_projects(hub_root()) or not member_tool(path):
+        kind = member_type(path)
+        if name in shelved_projects(hub_root()) or kind is None:
             continue
-        if member_tool(path) == "obso" and research_or_note(config, name)[0] is None:
+        if not kind.safety_net and research_or_note(config, name)[0] is None:
             continue  # auto works on an obsops project in research mode only
         try:
             runs = list_runs(path)

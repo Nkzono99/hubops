@@ -7,6 +7,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from ..projects import type_of_tool
 from .base import AutoError, HOST, auto_dir, now, stamp, try_lock, unlock, write_json
 from .config import enabled
 from .members import list_runs, member_cmd, members, tool_of
@@ -90,8 +91,9 @@ def _tick_body(config, dry_run, only, agents, sync, should_stop, beat, respect_c
         if bad:
             notes.append(f"{name}: {bad}; skipped until the table is fixed")
             continue
-        if tool == "obso" and research is None:
-            notes.append(f"{name}: an obsops project; hub auto works on it in research mode only; skipped")
+        if not type_of_tool(tool).safety_net and research is None:
+            notes.append(f"{name}: an {type_of_tool(tool).name} project; hub auto works on it in research mode only; "
+                         "skipped")
             continue
         if sync:
             try:

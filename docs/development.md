@@ -20,6 +20,9 @@ cd hubops
 - 計算機の場所に依る処理（Slurm の引数の読み取り、squeue・sacct、割当の command、メールの command）は `hubops.site` に集め、
   `auto/config.toml` の `[site]` で選びます。profile は `templates/sites/NAME.toml`（`hubops init --site NAME`）。
   agent の CLI ごとの呼び方は `hubops.auto.backends`、どの役にどの agent を使うかは `hubops.auto.roster`（`[agents]`・`[roles]`）。
+- member の種類（runops・obsops）で違うこと（simulation の run の有無、安全網、`list` の flag、skill、run の job script、
+  manifest の `origin`、hub 節の写し）は `hubops.projects.MemberType` の表に名前を付けて置き、ほかの module は `member_type(path)` の
+  値を見ます。種類を足すときはこの表に 1 行足し、command の違い（`TOOL list` の出力など）を確かめます。
 - `lib/slidestyle/` は slides の card の作図（`make_fig.py`）が path で読むので、package の外に置きます。
 - Python は `uvx` 仮想環境への symlink を解決して `.hub/python` に記録し、通常の Python 3.11 以上も利用できます。
 - `vscode/` は hub を VS Code で見るための拡張の試作です（project の一覧、hub auto の対象と設定、エクスプローラーの印、

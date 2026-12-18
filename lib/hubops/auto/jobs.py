@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from ..hubdir import command as hub_command
-from ..projects import member_tool
+from ..projects import MEMBER_TYPES, member_type
 from ..site import INFO_FLAGS, job_request, submitted_id
 from .base import auto_dir
 from .config import load_config, site_settings
@@ -21,11 +21,12 @@ from .research import autonomous_left, research_or_note, research_phase, researc
 # ---------------------------------------------------------------- sbatch / tssrun wrapper
 
 def is_run_job(script: str) -> bool:
-    """A runops run's own job script (``<run>/submit/job.sh``)."""
+    """A simulation run's own job script (runops: ``<run>/submit/job.sh``)."""
     if not script:
         return False
     path = Path(script).resolve()
-    return path.parent.name == "submit" and (path.parent.parent / "manifest.toml").is_file()
+    return any(kind.simulation_runs and path.parent.name == Path(kind.run_job).parent.name
+               and (path.parent.parent / "manifest.toml").is_file() for kind in MEMBER_TYPES)
 
 
 def analysis_problems(config: dict, request: dict) -> list[str]:
@@ -47,13 +48,15 @@ def analysis_problems(config: dict, request: dict) -> list[str]:
 
 
 def obsops_run_dir(name: str, script: str) -> str:
-    """The run directory (relative to the project) of an obsops run's job script ``<run>/log/job.sh``; "" otherwise."""
+    """The run directory (relative to the project) of a run's job script in a member whose runs are analysis
+    jobs (obsops: ``<run>/log/job.sh``); "" otherwise."""
     path = members().get(name) if name and script else None
-    if path is None or member_tool(path) != "obso":
+    kind = member_type(path) if path is not None else None
+    if kind is None or kind.simulation_runs:
         return ""
     job = Path(script) if Path(script).is_absolute() else Path.cwd() / script
     run = job.resolve().parent.parent
-    if job.parent.name != "log" or not (run / "manifest.toml").is_file():
+    if job.parent.name != Path(kind.run_job).parent.name or not (run / "manifest.toml").is_file():
         return ""
     try:
         return str(run.relative_to(path.resolve()))
@@ -68,7 +71,8 @@ def research_analysis_problems(config: dict, name: str, core_h: float) -> list[s
     week and term limits and a submits-only hold apply to them as the gate applies them to runs.
     """
     path = members().get(name) if name else None
-    if path is None or member_tool(path) != "obso":
+    kind = member_type(path) if path is not None else None
+    if kind is None or kind.simulation_runs:
         return []
     rs, bad = research_or_note(config, name)
     if rs is None:

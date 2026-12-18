@@ -23,7 +23,8 @@ links; the member is still known by its NAME alone (``./hub term NAME``, ``[proj
 aside sits flat under ``deferred/projects/``, and its group is kept in ``.hub/shelf.toml`` for restore.
 
 A member is a runops project (``runops.toml``, worked with ``runo``) or an obsops project
-(``obsops.toml``, satellite data analysis, worked with ``obso``); ``member_tool`` tells which.
+(``obsops.toml``, satellite data analysis, worked with ``obso``); ``member_type`` tells which and what
+differs between them (``MemberType``), ``member_tool`` gives its command.
 
 ``member_paths`` and ``paper_paths`` return those in use unless asked for all, so every view and
 loop of the hub skips what is set aside. ``.hub/shelf.toml`` keeps notes on each one set aside
@@ -38,6 +39,7 @@ import os
 import re
 import sys
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from .hubdir import hub_root
@@ -53,16 +55,51 @@ GROUP_RE = re.compile(r"[a-z][a-z0-9_]*(?:/[a-z][a-z0-9_]*)*")
 PAPER_HEADER = "| dir | source | 内容 |"
 SHELVES = {"deferred": "deferred", "archived": "archive"}  # state -> the directory under the hub that holds it
 KINDS = ("projects", "papers")
+@dataclass(frozen=True)
+class MemberType:
+    """A kind of member project and what the hub does with it. What differs between runops and obsops is
+    named here once; the rest of the hub asks ``member_type(path)`` instead of comparing tool names."""
+    name: str                  # runops | obsops
+    tool: str                  # the command that works in it: runo | obso
+    marker: str                # the file at its top that marks it
+    simulation_runs: bool      # it has simulation runs: hub auto submits, cancels and watches them (runops).
+    #                            Without them, its analysis jobs are what research mode spends (obsops).
+    safety_net: bool           # hub auto works on it outside research mode
+    list_flags: tuple          # `list` flags beyond the common ones: --all (archived too), --scratch
+    deploys_skills: bool       # `TOOL update` keeps its skills, and ./hub relink links them
+    run_job: str               # a run's own job script, relative to the run directory
+    has_origin: bool           # its manifests carry origin.created_by (obsops: read from the run's why)
+    section_file: str          # the hub's copy of the hub section of its AGENTS.md (in .hub/)
+
+
+RUNOPS = MemberType("runops", "runo", "runops.toml", simulation_runs=True, safety_net=True,
+                    list_flags=("--all", "--scratch"), deploys_skills=True, run_job="submit/job.sh",
+                    has_origin=True, section_file="member_section.md")
+OBSOPS = MemberType("obsops", "obso", "obsops.toml", simulation_runs=False, safety_net=False,
+                    list_flags=(), deploys_skills=False, run_job="log/job.sh",
+                    has_origin=False, section_file="member_section_obsops.md")
+MEMBER_TYPES = (RUNOPS, OBSOPS)
 # The file that marks a member project, and the command that works in it.
-MARKERS = {"runops.toml": "runo", "obsops.toml": "obso"}
+MARKERS = {kind.marker: kind.tool for kind in MEMBER_TYPES}
+
+
+def member_type(path: Path) -> MemberType | None:
+    """RUNOPS or OBSOPS by the file that marks PATH; None for anything else."""
+    for kind in MEMBER_TYPES:
+        if (path / kind.marker).is_file():
+            return kind
+    return None
+
+
+def type_of_tool(tool: str | None) -> MemberType:
+    """The member type whose command is TOOL (RUNOPS for None or a tool it does not know)."""
+    return next((kind for kind in MEMBER_TYPES if kind.tool == tool), RUNOPS)
 
 
 def member_tool(path: Path) -> str | None:
     """``runo`` for a runops project, ``obso`` for an obsops project, None for anything else."""
-    for marker, tool in MARKERS.items():
-        if (path / marker).is_file():
-            return tool
-    return None
+    kind = member_type(path)
+    return kind.tool if kind else None
 
 
 # ---------------------------------------------------------------- the shelf

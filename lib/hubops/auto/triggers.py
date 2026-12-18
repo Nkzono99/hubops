@@ -8,7 +8,7 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from ..projects import member_tool
+from ..projects import member_type
 from .base import AutoError, CREATOR, auto_dir, hm, now, parse_time, stamp
 from .members import manifest, member, members
 from .claims import held
@@ -112,7 +112,8 @@ def review_open(path: Path | None) -> list[str]:
 
 def early_runs(rs: dict, project: Path, runs: list[dict], state: dict, at: datetime) -> list[dict]:
     """Auto's running runs that started early_check_min ago and have not moved yet (checked once per job)."""
-    if member_tool(project) == "obso":
+    kind = member_type(project)
+    if kind is not None and not kind.simulation_runs:
         return []  # an analysis job records no progress to watch
     seen = state.get("early", {}) if isinstance(state.get("early"), dict) else {}
     found = []

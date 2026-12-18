@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from ..projects import member_tool
+from ..projects import member_type
 from .base import AutoError, CREATOR, Locked
 from .config import load_config
 from .members import here, list_runs, manifest
@@ -17,8 +17,10 @@ from .records import describe_event
 # ---------------------------------------------------------------- commands for the agent
 
 def no_runs_for_obsops(name: str, path: Path, what: str) -> None:
-    if member_tool(path) == "obso":
-        raise AutoError(f"{name} is an obsops project: {what}. Its analyses run with `obso run ... --slurm` "
+    """Refuse WHAT in a member without simulation runs (obsops: its analysis jobs are all it submits)."""
+    kind = member_type(path)
+    if kind is not None and not kind.simulation_runs:
+        raise AutoError(f"{name} is an {kind.name} project: {what}. Its analyses run with `{kind.tool} run ... --slurm` "
                         "within the analysis-job limits, which also count against the research budget")
 
 

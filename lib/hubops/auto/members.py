@@ -8,7 +8,7 @@ import tomllib
 from pathlib import Path
 
 from ..hubdir import hub_root
-from ..projects import member_paths, member_tool
+from ..projects import RUNOPS, member_paths, member_type
 from .base import AutoError, CREATOR, OBSOPS_OWN, auto_dir
 
 
@@ -60,7 +60,7 @@ def runo(project: Path, *args: str, timeout: float = 600, env: dict | None = Non
 
 def tool_of(project: Path) -> str:
     """The member's command line tool: ``runo`` (runops) or ``obso`` (obsops, analysis only)."""
-    return member_tool(project) or "runo"
+    return (member_type(project) or RUNOPS).tool
 
 
 def member_cmd(project: Path, *args: str, timeout: float = 600) -> subprocess.CompletedProcess:
@@ -73,8 +73,9 @@ def member_cmd(project: Path, *args: str, timeout: float = 600) -> subprocess.Co
 
 def list_runs(project: Path) -> list[dict]:
     """Every run in view (not archived, not scratch): ``runo list --all --brief --json``, ``obso list --brief --json``."""
-    tool = tool_of(project)
-    args = ["list", "--all", "--brief", "--json"] if tool == "runo" else ["list", "--brief", "--json"]
+    kind = member_type(project) or RUNOPS
+    tool = kind.tool
+    args = ["list", *(["--all"] if "--all" in kind.list_flags else []), "--brief", "--json"]
     try:
         res = member_cmd(project, *args)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -96,7 +97,7 @@ def manifest(project: Path, run_dir: str) -> dict:
         data = tomllib.loads((project / run_dir / "manifest.toml").read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
         return {}
-    if "origin" not in data and member_tool(project) == "obso":
+    if "origin" not in data and not (member_type(project) or RUNOPS).has_origin:
         why = str(data.get("run", {}).get("why", "") or "").lstrip()
         data["origin"] = {"created_by": CREATOR if why.startswith(OBSOPS_OWN) else ""}
     return data
