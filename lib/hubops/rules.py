@@ -51,13 +51,23 @@ import sys
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from .hubdir import CODE, hub_root
 
-# The hub directory. ./hub exports it; run by hand, it is the cwd.
-HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
-REPO = Path(__file__).resolve().parents[1]
-RULES = HUB / ".hub" / "rules"
-RETIRED = RULES / "retired"
-COPIES = HUB / ".hub" / "skills"
+REPO = CODE   # the hubops tree: hub, lib/, templates/, skills/
+
+
+def rules_dir() -> Path:
+    return hub_root() / ".hub" / "rules"
+
+
+def retired_dir() -> Path:
+    return rules_dir() / "retired"
+
+
+def copies_dir() -> Path:
+    return hub_root() / ".hub" / "skills"
+
+
 KINDS = ("workaround", "addition", "local")
 STATES = ("active", "proposed", "retired")
 DELIVERED = ("active", "proposed")
@@ -81,7 +91,7 @@ class Rule:
 
     @property
     def retired(self) -> bool:
-        return self.path.parent == RETIRED
+        return self.path.parent == retired_dir()
 
     @property
     def delivered(self) -> bool:
@@ -110,7 +120,7 @@ def hubops_version() -> str:
     stamp = REPO / "VERSION"
     if stamp.is_file():
         return stamp.read_text(encoding="utf-8").strip()
-    init = REPO / "src" / "hubops" / "__init__.py"
+    init = REPO / "lib" / "hubops" / "__init__.py"
     found = re.search(r'__version__\s*=\s*"([^"]+)"', init.read_text(encoding="utf-8")) if init.is_file() else None
     return found.group(1) if found else ""
 
@@ -243,7 +253,7 @@ def write(path: Path, meta: dict[str, str], body: str) -> None:
 
 
 def load(retired: bool = False) -> list[Rule]:
-    places = [RULES] + ([RETIRED] if retired else [])
+    places = [rules_dir()] + ([retired_dir()] if retired else [])
     found = []
     for place in places:
         if place.is_dir():
@@ -288,7 +298,7 @@ def findings(rule: Rule, version: str) -> list[str]:
 
 def skill_source(skill: str) -> Path:
     """Where .claude/skills/SKILL should point: the copy when the skill has rules, else the runtime's skill."""
-    return COPIES / skill if by_skill(load()).get(skill) else REPO / "skills" / skill
+    return copies_dir() / skill if by_skill(load()).get(skill) else REPO / "skills" / skill
 
 
 def demote(text: str) -> str:
@@ -306,7 +316,7 @@ def render(skill: str, rules: list[Rule]) -> str:
     lines = text.splitlines()
     end = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), 0) if lines[:1] == ["---"] else 0
     front, body = "\n".join(lines[:end + 1]) if end else "", "\n".join(lines[end + 1:] if end else lines).strip("\n")
-    where = os.path.relpath(official(skill), HUB)
+    where = os.path.relpath(official(skill), hub_root())
     where = where if not where.startswith("..") else str(official(skill))
     parts = [front, ""] if front else []
     parts += [f"末尾に、この hub のローカルルールが {len(rules)} 件ある（`.hub/rules/`）。同じ事柄では公式の本文より優先する。",
@@ -331,11 +341,11 @@ def render(skill: str, rules: list[Rule]) -> str:
 def wanted_links(skill: str) -> dict[str, str]:
     """{entry: link target} of the copy's files other than SKILL.md (links to the official skill)."""
     root = REPO / "skills" / skill
-    return {p.name: os.path.relpath(p, COPIES / skill) for p in sorted(root.iterdir()) if p.name != "SKILL.md"}
+    return {p.name: os.path.relpath(p, copies_dir() / skill) for p in sorted(root.iterdir()) if p.name != "SKILL.md"}
 
 
 def copy_in_step(skill: str, text: str) -> bool:
-    copy = COPIES / skill
+    copy = copies_dir() / skill
     try:
         if (copy / "SKILL.md").read_text(encoding="utf-8") != text:
             return False
@@ -359,20 +369,20 @@ def copies(apply: bool) -> dict[str, list[str]]:
         out["stale"].append(skill)
         if not apply:
             continue
-        tmp, old = COPIES / f".{skill}.tmp", COPIES / f".{skill}.old"
+        tmp, old = copies_dir() / f".{skill}.tmp", copies_dir() / f".{skill}.old"
         shutil.rmtree(tmp, ignore_errors=True)
         shutil.rmtree(old, ignore_errors=True)
         tmp.mkdir(parents=True)
         (tmp / "SKILL.md").write_text(text, encoding="utf-8")
         for name, target in wanted_links(skill).items():
             (tmp / name).symlink_to(target)
-        if (COPIES / skill).exists() or (COPIES / skill).is_symlink():
-            (COPIES / skill).rename(old)
-        tmp.rename(COPIES / skill)
+        if (copies_dir() / skill).exists() or (copies_dir() / skill).is_symlink():
+            (copies_dir() / skill).rename(old)
+        tmp.rename(copies_dir() / skill)
         shutil.rmtree(old, ignore_errors=True)
         out["built"].append(skill)
-    if COPIES.is_dir():
-        for path in sorted(COPIES.iterdir()):
+    if copies_dir().is_dir():
+        for path in sorted(copies_dir().iterdir()):
             if path.name in want:
                 continue
             out["removed"].append(path.name)
@@ -380,8 +390,8 @@ def copies(apply: bool) -> dict[str, list[str]]:
                 shutil.rmtree(path)
             elif apply:
                 path.unlink()
-        if apply and not any(COPIES.iterdir()):
-            COPIES.rmdir()
+        if apply and not any(copies_dir().iterdir()):
+            copies_dir().rmdir()
     if apply:
         out["stale"] = []
     return out
@@ -390,7 +400,7 @@ def copies(apply: bool) -> dict[str, list[str]]:
 def refresh() -> dict[str, list[str]]:
     """Rebuild the copies, then point the hub's skill links at them (or back at the runtime)."""
     built = copies(apply=True)
-    import relink   # relink imports this module; loaded here, not at the top
+    from . import relink   # relink imports this module; loaded here, not at the top
     changes, _ = relink.plan()
     relink.apply(changes)
     return built
@@ -426,8 +436,8 @@ def stale_line() -> str:
 def cmd_list(args) -> int:
     rules = load(retired=args.all)
     if not [r for r in rules if not r.retired]:
-        print(f"no local rules in {RULES} (./hub rules add SLUG --target skill:NAME --title TEXT; "
-              f"{RULES / 'README.md'})")
+        print(f"no local rules in {rules_dir()} (./hub rules add SLUG --target skill:NAME --title TEXT; "
+              f"{rules_dir() / 'README.md'})")
     groups: dict[str, list[Rule]] = {}
     for rule in rules:
         if not rule.retired:
@@ -457,7 +467,7 @@ def cmd_add(args) -> int:
     slug = args.slug
     if not SLUG_RE.match(slug):
         raise RuleError(f"SLUG {slug!r}: lower case letters, digits and -")
-    for place in (RULES, RETIRED):
+    for place in (rules_dir(), retired_dir()):
         if (place / f"{slug}.md").exists():
             raise RuleError(f"{place / (slug + '.md')} exists already (choose another SLUG)")
     wrong = target_problem(args.target)
@@ -473,11 +483,11 @@ def cmd_add(args) -> int:
     meta = {"target": f"skill:{skill}", "section": section, "kind": args.kind, "state": "active",
             "since": date.today().isoformat(), "hubops": hubops_version(), "base": base,
             "source": args.source, "upstream": ""}
-    path = RULES / f"{slug}.md"
+    path = rules_dir() / f"{slug}.md"
     write(path, meta, f"# {args.title}\n\n<!-- 規則を 1〜3 行（何を、どの条件で）と、理由を 1 行。書いたら ./hub relink -->")
     refresh()
     print(f"wrote {path}; write the rule's body under its heading, then ./hub relink "
-          f"(it goes at the end of {COPIES / skill / 'SKILL.md'}, which .claude/skills/{skill} now points at)")
+          f"(it goes at the end of {copies_dir() / skill / 'SKILL.md'}, which .claude/skills/{skill} now points at)")
     return 0
 
 
@@ -508,7 +518,7 @@ def mark_seen(rules: list[Rule], slugs: list[str], version: str) -> int:
     known = {r.slug: r for r in rules if r.delivered}
     unknown = [s for s in slugs if s not in known]
     if unknown:
-        raise RuleError(f"no active rule {', '.join(unknown)} in {RULES}")
+        raise RuleError(f"no active rule {', '.join(unknown)} in {rules_dir()}")
     status = 0
     for rule in [known[s] for s in slugs] if slugs else list(known.values()):
         base = base_of(rule.skill, rule.meta.get("section", ""))
@@ -525,18 +535,18 @@ def mark_seen(rules: list[Rule], slugs: list[str], version: str) -> int:
 
 
 def cmd_retire(args) -> int:
-    path = RULES / f"{args.slug}.md"
+    path = rules_dir() / f"{args.slug}.md"
     if not path.is_file():
-        gone = RETIRED / f"{args.slug}.md"
+        gone = retired_dir() / f"{args.slug}.md"
         raise RuleError(f"{args.slug} is retired already ({gone})" if gone.is_file() else f"no rule {path}")
     rule = parse(path)
     rule.meta.update(state="retired", retired=date.today().isoformat(), retired_why=args.why)
-    write(RETIRED / path.name, rule.meta, rule.body)
+    write(retired_dir() / path.name, rule.meta, rule.body)
     path.unlink()
     refresh()
-    where = f"; .claude/skills/{rule.skill} -> {os.path.relpath(skill_source(rule.skill), HUB)}" \
+    where = f"; .claude/skills/{rule.skill} -> {os.path.relpath(skill_source(rule.skill), hub_root())}" \
         if rule.skill in shipped_skills() else ""
-    print(f"retired {args.slug} -> {RETIRED / path.name}{where}")
+    print(f"retired {args.slug} -> {retired_dir() / path.name}{where}")
     return 0
 
 

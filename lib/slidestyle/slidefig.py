@@ -17,7 +17,7 @@ A card's ``make_fig.py`` imports this instead of repeating the font, the sizes a
 
 What the style fixes, and why:
 
-* **Size.** ``figure(kind)`` gives the figure the shape of the box the build puts it in (lib/slides.py):
+* **Size.** ``figure(kind)`` gives the figure the shape of the box the build puts it in (lib/hubops/slides.py):
   ``below`` (text under a wide figure), ``beside`` (text to the right), ``full`` and ``bleed``
   (``layout = "full" | "bleed"`` in the card), ``inset`` (the small figure beside the title) and
   ``corner`` (an inset in a corner of the figure). One inch of figure is 100 pt of slide, so type
@@ -58,7 +58,7 @@ from matplotlib.colors import LinearSegmentedColormap, SymLogNorm, TwoSlopeNorm 
 
 SCALE = 100.0            # slide points per inch of figure: an 8.8 in figure is placed 880 pt wide
 DPI = 220
-SIZES = {                # inches; the boxes of lib/slides.py divided by SCALE
+SIZES = {                # inches; the boxes of lib/hubops/slides.py divided by SCALE
     "below": (8.8, 3.5),     # text under the figure: two lines and the small print fit below
     "beside": (4.2, 4.2),    # text to the right of a square figure
     "full": (9.2, 4.48),     # layout = "full": the page under the title

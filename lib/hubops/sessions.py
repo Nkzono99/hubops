@@ -12,15 +12,14 @@ import socket
 import subprocess
 from pathlib import Path
 
-from projects import member_paths
+from .projects import member_paths
+from .hubdir import hub_root
 
-# The hub directory (members, AGENTS.md, .hub/ state). ./hub exports it; run by hand, it is the cwd.
-HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
 AGENTS = {"claude", "codex"}
 
 
 def members() -> dict[str, Path]:
-    return {p.name: p.resolve() for p in member_paths(HUB)}
+    return {p.name: p.resolve() for p in member_paths(hub_root())}
 
 
 def owner(path: str, mems: dict[str, Path]) -> str | None:

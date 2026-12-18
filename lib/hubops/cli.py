@@ -12,23 +12,21 @@ from pathlib import Path
 from . import __version__
 
 
+PACKAGE = Path(__file__).resolve().parent
+
+
 def runtime_source() -> Path:
-    packaged = Path(__file__).resolve().parent / "_runtime"
-    return packaged if packaged.is_dir() else Path(__file__).resolve().parents[2]
+    """The tree to copy: ``_runtime`` beside the installed package, or the clone this package sits in."""
+    packaged = PACKAGE / "_runtime"
+    return packaged if packaged.is_dir() else PACKAGE.parents[1]
 
 
 def record_seen_templates(root: Path, templates: Path) -> None:
-    """Seed .hub/templates-seen/ from TEMPLATES (lib/template_diff.py), when it holds nothing yet."""
+    """Seed .hub/templates-seen/ from TEMPLATES (hubops.template_diff), when it holds nothing yet."""
     if not templates.is_dir():
         return
-    lib = str(root / ".hub" / "runtime" / "lib")
-    sys.path.insert(0, lib)
-    try:
-        import template_diff
-        template_diff.seed(root, templates)
-    finally:
-        sys.path.remove(lib)
-        sys.modules.pop("template_diff", None)
+    from . import template_diff
+    template_diff.seed(root, templates)
 
 
 def initialize(directory: Path) -> None:
@@ -54,11 +52,14 @@ def initialize(directory: Path) -> None:
         shutil.copy2(source / "LICENSE", replacement / "LICENSE")
         # the version, for what reads it from the runtime (./hub rules check)
         (replacement / "VERSION").write_text(__version__ + "\n", encoding="utf-8")
+        skip = shutil.ignore_patterns("__pycache__", "*.pyc", "_runtime")
         for name in ("lib", "templates", "skills"):
             if name == "skills" and not (source / name).is_dir():
                 continue   # a source tree from before the hub shipped skills of its own
-            shutil.copytree(source / name, replacement / name,
-                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            shutil.copytree(source / name, replacement / name, ignore=skip)
+        # the commands' package: in a clone it is lib/hubops already; installed, it is this package
+        if not (replacement / "lib" / "hubops").is_dir():
+            shutil.copytree(PACKAGE, replacement / "lib" / "hubops", ignore=skip)
         previous = staging / "previous"
         if runtime.exists():
             runtime.rename(previous)

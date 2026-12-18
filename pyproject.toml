@@ -29,42 +29,16 @@ Documentation = "https://github.com/Nkzono99/hubops/blob/main/docs/reference.md"
 hubops = "hubops.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/hubops"]
+packages = ["lib/hubops"]
 
+# What `hubops init` copies into a hub's .hub/runtime/ beside the package (lib/hubops is the package itself).
 [tool.hatch.build.targets.wheel.force-include]
 "hub" = "hubops/_runtime/hub"
-"lib/auto.py" = "hubops/_runtime/lib/auto.py"
-"lib/codes.py" = "hubops/_runtime/lib/codes.py"
-"lib/instructions.py" = "hubops/_runtime/lib/instructions.py"
-"lib/logs.py" = "hubops/_runtime/lib/logs.py"
-"lib/projects.py" = "hubops/_runtime/lib/projects.py"
-"lib/relink.py" = "hubops/_runtime/lib/relink.py"
-"lib/rules.py" = "hubops/_runtime/lib/rules.py"
-"lib/sections.py" = "hubops/_runtime/lib/sections.py"
-"lib/sessions.py" = "hubops/_runtime/lib/sessions.py"
-"lib/shelf.py" = "hubops/_runtime/lib/shelf.py"
-"lib/status.py" = "hubops/_runtime/lib/status.py"
-"lib/template_diff.py" = "hubops/_runtime/lib/template_diff.py"
-"lib/slides.py" = "hubops/_runtime/lib/slides.py"
-"lib/slides_viewer.html" = "hubops/_runtime/lib/slides_viewer.html"
-"lib/slide_views.py" = "hubops/_runtime/lib/slide_views.py"
-"lib/slide_views" = "hubops/_runtime/lib/slide_views"
+"lib/hubcmd.py" = "hubops/_runtime/lib/hubcmd.py"
 "lib/slidestyle" = "hubops/_runtime/lib/slidestyle"
 "skills" = "hubops/_runtime/skills"
-"templates/AGENTS.md" = "hubops/_runtime/templates/AGENTS.md"
-"templates/vscode-settings.json" = "hubops/_runtime/templates/vscode-settings.json"
-"templates/hub-gitignore" = "hubops/_runtime/templates/hub-gitignore"
-"templates/member_section.md" = "hubops/_runtime/templates/member_section.md"
-"templates/member_section_obsops.md" = "hubops/_runtime/templates/member_section_obsops.md"
-"templates/auto_config.toml" = "hubops/_runtime/templates/auto_config.toml"
-"templates/auto_tick.md" = "hubops/_runtime/templates/auto_tick.md"
-"templates/auto_research.md" = "hubops/_runtime/templates/auto_research.md"
-"templates/auto_review.md" = "hubops/_runtime/templates/auto_review.md"
-"templates/auto_directions.md" = "hubops/_runtime/templates/auto_directions.md"
-"templates/auto_paper.md" = "hubops/_runtime/templates/auto_paper.md"
-"templates/auto_digest.md" = "hubops/_runtime/templates/auto_digest.md"
-"templates/dirs" = "hubops/_runtime/templates/dirs"
+"templates" = "hubops/_runtime/templates"
 "LICENSE" = "hubops/_runtime/LICENSE"
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/hub", "/lib/*.py", "/lib/*.html", "/lib/slide_views", "/lib/slidestyle", "/skills", "/templates", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]
+include = ["/hub", "/lib", "/skills", "/templates", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]

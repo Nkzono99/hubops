@@ -12,8 +12,12 @@ cd hubops
 
 ## 構成
 
-- `src/hubops/` が `hubops init` の入口で、`hub`・`lib/`・`templates/`・`skills/` を配布します。
-- `lib/*.py` は `RUNOPS_HUB_DIR`（`./hub` が設定する）を hub directory として扱います。
+- `lib/hubops/` が package です。`./hub` の各 command は `lib/hubcmd.py MODULE` が `hubops.MODULE` を `__main__` として動かし、
+  hub auto は `lib/hubops/auto/`（module の並びは `auto/__init__.py` の docstring）、`hubops init` の入口は `cli.py` です。
+  `hubops init` は `hub`・`lib/`・`templates/`・`skills/` を hub の `.hub/runtime/` に写します。
+- hub directory は `RUNOPS_HUB_DIR`（`./hub` が設定する。無ければ cwd）で、各 module は import のときではなく使うときに
+  `hubops.hubdir.hub_root()` で読みます。試験は `tests/helpers.py` の `load` が `use_hub` で一時 hub を指し、module を読み込み直します。
+- `lib/slidestyle/` は slides の card の作図（`make_fig.py`）が path で読むので、package の外に置きます。
 - Python は `uvx` 仮想環境への symlink を解決して `.hub/python` に記録し、通常の Python 3.11 以上も利用できます。
 - `vscode/` は hub を VS Code で見るための拡張の試作です（project の一覧、hub auto の対象と設定、エクスプローラーの印、
   あなた待ちの提案・質問への返事）。hub の file は読むだけで、返事は確認の後に `./hub auto` を端末で実行して伝えます。
@@ -22,7 +26,7 @@ cd hubops
 ## 指示に何を書くか（`AGENTS.md` と skill）
 
 hub・project・論文の各ディレクトリで、エージェントは作業開始時にその場所の指示と skill の説明を読みます。`templates/AGENTS.md`、
-`templates/member_section*.md`、`lib/auto.py` が member に足す注記、`skills/` を変えるときは、1 行ごとに次を問い、
+`templates/member_section*.md`、hub auto（`lib/hubops/auto/`）が member に足す注記、`skills/` を変えるときは、1 行ごとに次を問い、
 どれにも当たらない行は書きません。
 
 1. **モデルの既定の振る舞いを変えるか。** 例: 投入の前に確認する、project の記録は確認なしで commit する。
@@ -74,7 +78,7 @@ skill も同じ考えで置きます。hub の session に link するのは hub
   template を変えると、`./hub templates`（`init` と `doctor` の 1 行）が、その hub が前に見た template との差を見出しと規則の単位で
   示します。agent がそれを読んで hub の写しに取り込み、その hub で足された規則を残しながら縮めます。member の `## runops hub`
   の節は、`./hub relink` が `.hub/member_section*.md` から書き直すので、写しを直せば各 project に届きます。
-- `templates/` に hub へ写す file を足したら、`lib/template_diff.py` の `COPIED` にも足します（足さないと変更が知らされません）。
+- `templates/` に hub へ写す file を足したら、`lib/hubops/template_diff.py` の `COPIED` にも足します（足さないと変更が知らされません）。
 
 ## テストと配布物チェック
 
@@ -107,7 +111,7 @@ SVG には輪郭で入ります。図の文言を変えたら、`make_readme_art
 
 1. 初回だけ PyPI で、project `hubops` の pending publisher を足す（owner `Nkzono99`、repository `hubops`、
    workflow `publish.yml`、environment `pypi`）。
-2. `pyproject.toml` と `src/hubops/__init__.py` の version を上げ、`uv build`・`uvx twine check --strict dist/*`・
+2. `pyproject.toml` と `lib/hubops/__init__.py` の version を上げ、`uv build`・`uvx twine check --strict dist/*`・
    `python3 tests/check_distribution.py dist` を通す。
 3. `v<version>` の tag で GitHub の release を作る。公開後は `uvx hubops init DIR` で入る。
 

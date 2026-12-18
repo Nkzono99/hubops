@@ -18,14 +18,13 @@ them after the end mark), and the next relink keeps it.
 """
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from projects import member_tool  # noqa: E402
+from .projects import member_tool
+from .hubdir import CODE, hub_root
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = CODE   # the hubops tree: hub, lib/, templates/, skills/
 HEADING = "## runops hub"
 BEGIN = "<!-- hub:begin: ./hub relink rewrites this block from the hub's .hub/member_section*.md -->"
 BEGIN_PREFIX = "<!-- hub:begin"
@@ -199,6 +198,6 @@ def refresh_all(hub: Path, members: list[Path], check: bool = False) -> dict[str
 
 
 if __name__ == "__main__":  # pragma: no cover - a manual check: python3 sections.py [--check]
-    from projects import member_paths
-    root = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
+    from .projects import member_paths
+    root = hub_root()
     print(refresh_all(root, member_paths(root), "--check" in sys.argv))

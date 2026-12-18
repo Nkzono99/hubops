@@ -129,7 +129,7 @@ class ObsopsMemberTest(unittest.TestCase):
                  "partitions": ["gr10451a"], "autonomy": 1.0, "week_core_h": 10, "term_core_h": 40,
                  "per_run_core_h": 5, "review_hours": 0, "directions_hours": 0, **changes}
         body = "".join(f"{k} = {json.dumps(v)}\n" for k, v in table.items())
-        config = auto.AUTO / "config.toml"
+        config = auto.auto_dir() / "config.toml"
         config.write_text(config.read_text(encoding="utf-8").rstrip("\n") + "\n\n[research.obs]\n" + body,
                           encoding="utf-8")
 
@@ -224,7 +224,7 @@ class ObsopsMemberTest(unittest.TestCase):
         self.assertEqual(auto.research_analysis_problems(config, "obs", 2.7), [])
         refused = auto.research_analysis_problems(config, "obs", 5.4)
         self.assertTrue(refused and "left" in refused[0], refused)
-        auto.write_json(auto.AUTO / "holds.json", {"obs": {"scope": "submits", "why": "見直し"}})
+        auto.write_json(auto.auto_dir() / "holds.json", {"obs": {"scope": "submits", "why": "見直し"}})
         self.assertTrue(any("submissions on hold" in p for p in auto.research_analysis_problems(config, "obs", 0.1)))
         self.assertEqual(auto.research_analysis_problems(config, "elsewhere", 100), [])
 

@@ -22,11 +22,9 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from projects import member_paths, paper_paths  # noqa: E402
+from .projects import member_paths, paper_paths
+from .hubdir import hub_root
 
-# The hub directory (members, AGENTS.md, .hub/ state). ./hub exports it; run by hand, it is the cwd.
-HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
 SKILL_KINDS = (".claude", ".agents")
 HUB_SECTION = "## runops hub"
 IMPORT_RE = re.compile(r"^@(\S+)\s*$")
@@ -161,7 +159,7 @@ def main(argv: list[str]) -> int:
     if argv and argv != ["--json"]:
         print(__doc__)
         return 2
-    data = collect(HUB)
+    data = collect(hub_root())
     print(json.dumps(data, ensure_ascii=False, indent=2) if argv else report(data))
     return 0
 

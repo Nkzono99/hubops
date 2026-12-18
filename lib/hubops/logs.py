@@ -4,10 +4,12 @@ import fcntl
 import os
 from pathlib import Path
 
-from projects import member_paths, paper_paths
 import re
 import subprocess
 import sys
+
+from .hubdir import hub_root
+from .projects import member_paths, paper_paths
 
 
 JOB_LOG = re.compile(r".+[-.](?P<job>[0-9]+(?:_[0-9]+)?)\.(?:out|err|log)")
@@ -130,7 +132,7 @@ def main():
     parser.add_argument("--all-dirs", action="store_true", help="also list organized and unnumbered log locations")
     parser.add_argument("--apply", action="store_true", help="move the listed logs")
     args = parser.parse_args()
-    hub = Path(os.environ["RUNOPS_HUB_DIR"]).resolve()
+    hub = hub_root()
     roots = project_roots(hub)
     try:
         if args.directory is None:

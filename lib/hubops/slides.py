@@ -83,12 +83,14 @@ import tomllib
 from datetime import date, datetime
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import slide_views as sv  # noqa: E402
-from projects import descriptions  # noqa: E402
+from . import slide_views as sv
+from .projects import descriptions
+from .hubdir import hub_root
 
-HUB = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
-SLIDES = HUB / "slides"
+
+def slides_dir() -> Path:
+    return hub_root() / "slides"
+
 
 PAGE_W, PAGE_H = 960.0, 540.0
 MX = 40.0                      # left and right margin
@@ -213,10 +215,10 @@ def sha256(path: Path) -> str:
 # ---------------------------------------------------------------- decks, INDEX.md and cards
 
 def deck_dir(name: str) -> Path:
-    for cand in (SLIDES / name, SLIDES / "_archive" / name, Path(name)):
+    for cand in (slides_dir() / name, slides_dir() / "_archive" / name, Path(name)):
         if (cand / "INDEX.md").is_file():
             return cand.resolve()
-    die(f"no deck {name!r} (looked for {SLIDES / name}/INDEX.md and in _archive/)")
+    die(f"no deck {name!r} (looked for {slides_dir() / name}/INDEX.md and in _archive/)")
 
 
 def slides_root(deck: Path) -> Path:
@@ -237,7 +239,7 @@ def decks() -> tuple[list[Path], list[Path]]:
         if not parent.is_dir():
             return []
         return sorted(p for p in parent.iterdir() if not p.name.startswith("_") and (p / "INDEX.md").is_file())
-    return listing(SLIDES), listing(SLIDES / "_archive")
+    return listing(slides_dir()), listing(slides_dir() / "_archive")
 
 
 def read_index(deck: Path) -> tuple[dict, list[dict]]:
@@ -313,7 +315,7 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                     if path.is_file():
                         page["figure"] = path
                         page["px"] = image_size(path)
-                        orig = HUB / fig["from"] if fig.get("from") else None
+                        orig = hub_root() / fig["from"] if fig.get("from") else None
                         if orig and orig.is_file():
                             page["stale"] = sha256(orig) != sha256(path)
                     else:
@@ -801,7 +803,6 @@ def deck_html(title: str, svgs: list[str], stills: dict[int, dict], media: dict[
     return VIEWER.read_text(encoding="utf-8").replace("__DECK_TITLE__", html.escape(title), 1).replace("__DECK_DATA__", data, 1)
 
 
-
 # ---------------------------------------------------------------- build
 
 def run(cmd: list[str]) -> subprocess.CompletedProcess:
@@ -1085,8 +1086,8 @@ def cmd_new(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     if not DECK_RE.match(args.deck):
         die("DECK is a directory name such as 20261127 (letters, digits, - and _; not starting with _)")
-    deck = SLIDES / args.deck
-    if deck.exists() or (SLIDES / "_archive" / args.deck).exists():
+    deck = slides_dir() / args.deck
+    if deck.exists() or (slides_dir() / "_archive" / args.deck).exists():
         die(f"{args.deck} already exists")
     active, archived = decks()
     previous = (active + archived)[-1:]   # the presenter rarely changes: take it from the latest deck
@@ -1142,7 +1143,7 @@ def origin_of(path: Path) -> str:
     A file of a member or a paper is not written through its link (projects/NAME/...), because
     ./hub archive and defer move the link.
     """
-    return path.relative_to(HUB).as_posix() if HUB in path.parents else str(path)
+    return path.relative_to(hub_root()).as_posix() if hub_root() in path.parents else str(path)
 
 
 def cmd_add(argv: list[str]) -> int:
@@ -1164,14 +1165,14 @@ def cmd_add(argv: list[str]) -> int:
     if args.slug.startswith("_library/"):   # an existing library card: only the row is added
         card = load_card(deck, args.slug)
         if card is None:
-            die(f"no library card {SLIDES / args.slug}/card.toml")
+            die(f"no library card {slides_dir() / args.slug}/card.toml")
         if args.slug in listed:
             die(f"{args.slug} is already in {deck.name}")
         section = args.section or card.get("section", "")
         if not section:
             die(f"{args.slug} names no section; pass --section")
         append_row(deck, section, args.slug, card.get("kind", "recap"), card.get("title", ""), today,
-                   descriptions(HUB).get(section, ""))
+                   descriptions(hub_root()).get(section, ""))
         print(f"added {args.slug} to {deck.name} ({section})")
         return 0
 
@@ -1180,13 +1181,13 @@ def cmd_add(argv: list[str]) -> int:
     if not args.section:
         die("--section PROJECT is required for a new card")
     ref = f"_library/{args.section}/{args.slug}" if args.library else args.slug
-    cdir = SLIDES / ref if args.library else deck / "cards" / args.slug
+    cdir = slides_dir() / ref if args.library else deck / "cards" / args.slug
     if cdir.exists() or ref in listed:
         die(f"card {ref} already exists")
 
     figures = []
     for raw in args.figure:
-        path = next((p for p in (Path(raw), HUB / raw) if p.is_file()), None)
+        path = next((p for p in (Path(raw), hub_root() / raw) if p.is_file()), None)
         if path is None:
             die(f"figure {raw} not found")
         figures.append(path.resolve())
@@ -1218,7 +1219,7 @@ def cmd_add(argv: list[str]) -> int:
             + "\n# 出どころ（スライドには出さない）\n[source]\n")
     (cdir / "card.toml").write_text(card, encoding="utf-8")
     append_row(deck, args.section, ref, kind, args.title or "（タイトル未記入）", today,
-               descriptions(HUB).get(args.section, ""))
+               descriptions(hub_root()).get(args.section, ""))
     print(f"created {cdir / 'card.toml'}" + (f" with {len(figures)} figure(s)" if figures else ""))
     print("next: write title and [text] in card.toml, build, then open the PNG of the new slide")
     return 0
@@ -1228,7 +1229,7 @@ def cmd_add(argv: list[str]) -> int:
 
 def cmd_status(argv: list[str]) -> int:
     active, archived = decks()
-    if not SLIDES.is_dir():
+    if not slides_dir().is_dir():
         print("no slides/ yet: ./hub slides new YYYYMMDD")
         return 0
     print("decks in progress:" if active else "decks in progress: none (./hub slides new YYYYMMDD)")
@@ -1269,13 +1270,13 @@ def cmd_archive(argv: list[str]) -> int:
             die("build the deck first (the archive keeps the PDF that was shown), or pass --force")
         if json.loads(check.read_text(encoding="utf-8"))["problems"]:
             die("the last build reported problems; fix them or pass --force")
-    target = SLIDES / "_archive" / deck.name
+    target = slides_dir() / "_archive" / deck.name
     if target.exists():
         die(f"{target} already exists")
     kept = 0
     for sec in read_index(deck)[1]:
         for ref in sec["cards"]:
-            src = SLIDES / ref
+            src = slides_dir() / ref
             if ref.startswith("_library/") and src.is_dir() and not (deck / ref).exists():
                 shutil.copytree(src, deck / ref)   # the library may change later; the deck keeps what was shown
                 kept += 1

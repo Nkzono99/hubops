@@ -38,7 +38,7 @@ project が増えたら `projects/` の下をグループに分けられます�
 
 `./hub doctor` は最後に、hub・各 project・各論文の指示と skill の説明のサイズを表示します。
 この集計だけを JSON で得るには、`uvx` で初期化した hub の直下で
-`python3 .hub/runtime/lib/instructions.py --json` を実行します（Python 3.11 以上）。次は表示の例です。
+`python3 .hub/runtime/lib/hubcmd.py instructions --json` を実行します（Python 3.11 以上）。次は表示の例です。
 
 ```text
 place                          AGENTS kB  hub sect. kB  skills  descr. kB  every session kB
@@ -148,7 +148,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 - matplotlib で作図するときは [slidefig.py](../lib/slidestyle/slidefig.py) を使うと図の大きさ、文字、色をそろえられます。
 - 発表後は `./hub slides archive DECK` で保存し、次の発表分は新しいデッキにまとめます。
 
-- 書式: [lib/slides.py](../lib/slides.py) の冒頭
+- 書式: [lib/hubops/slides.py](../lib/hubops/slides.py) の冒頭
 - 作り方: [skills/hub-slides/SKILL.md](../skills/hub-slides/SKILL.md)
 
 ## 開発する repository（`./hub codes`）

@@ -11,8 +11,7 @@ from pathlib import Path
 
 from helpers import REPO
 
-sys.path.insert(0, str(REPO / "src"))
-from hubops import cli  # noqa: E402
+from hubops import cli  # noqa: E402  (helpers puts lib/ on sys.path)
 
 SECTION = "1 枚の作り方"
 

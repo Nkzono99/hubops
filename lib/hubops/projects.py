@@ -10,7 +10,7 @@
     projects.py shelf-line                       one line on what is set aside, or nothing
     projects.py papers                           one line per paper in use: track, title, sources (paper.toml)
 
-Where a link sits says what it is (lib/shelf.py moves it: ./hub defer / archive / restore / move):
+Where a link sits says what it is (lib/hubops/shelf.py moves it: ./hub defer / archive / restore / move):
 
     projects/NAME, projects/GROUP/NAME, papers/NAME   in use
     deferred/projects/NAME, deferred/papers/NAME      set aside, back later
@@ -40,14 +40,13 @@ import sys
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
+from .hubdir import hub_root
 
 try:
     import tomllib
 except ModuleNotFoundError:  # pragma: no cover
     sys.exit("projects.py needs Python >= 3.11 (tomllib)")
 
-# AGENTS.md of the hub directory. ./hub exports the directory; run by hand, it is the cwd.
-AGENTS = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve() / "AGENTS.md"
 HEADER = "| dir | simulator | 内容 |"
 # A group under projects/ (lower_snake_case; nested groups are "a/b").
 GROUP_RE = re.compile(r"[a-z][a-z0-9_]*(?:/[a-z][a-z0-9_]*)*")
@@ -405,7 +404,7 @@ def set_row_path(hub: Path, name: str, group: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    hub = AGENTS.parent
+    hub = hub_root()
     if argv == ["list"]:
         for member in member_paths(hub):
             print(member)
@@ -435,11 +434,12 @@ def main(argv: list[str]) -> int:
         if line:
             print(line)
         return 0
-    lines = AGENTS.read_text(encoding="utf-8").splitlines()
+    agents = hub_root() / "AGENTS.md"
+    lines = agents.read_text(encoding="utf-8").splitlines()
     try:
         start, end = rows(lines)
     except ValueError:
-        print(f"!! project table header not found in {AGENTS}; edit the table by hand")
+        print(f"!! project table header not found in {agents}; edit the table by hand")
         return 1
     if len(argv) in (4, 5) and argv[0] == "add":
         name, sim, desc = argv[1:4]
@@ -463,7 +463,7 @@ def main(argv: list[str]) -> int:
     else:
         print(__doc__)
         return 2
-    AGENTS.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    agents.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return 0
 
 

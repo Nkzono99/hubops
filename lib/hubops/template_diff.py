@@ -18,13 +18,13 @@ hub lacks while keeping the hub's own rules, and marks the templates seen.
 from __future__ import annotations
 
 import difflib
-import os
 import re
 import shutil
 import sys
 from pathlib import Path
+from .hubdir import CODE, hub_root
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = CODE   # the hubops tree: hub, lib/, templates/, skills/
 TEMPLATES = REPO / "templates"
 SEEN = Path(".hub") / "templates-seen"
 # template (under templates/) -> the hub's file init makes from it
@@ -149,7 +149,7 @@ def seed(hub: Path, templates: Path) -> bool:
 
 
 def main(argv: list[str]) -> int:
-    hub = Path(os.environ.get("RUNOPS_HUB_DIR") or Path.cwd()).resolve()
+    hub = hub_root()
     if "--seed" in argv:
         i = argv.index("--seed")
         if i + 1 >= len(argv):
