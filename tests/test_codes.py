@@ -496,6 +496,126 @@ class CodesTest(unittest.TestCase):
         self.assertEqual(git(clone, "remote", "get-url", "origin"), str(copy))
         self.assertEqual(git(clone, "remote", "get-url", "upstream"), str(self.upstream))
 
+    def test_a_fork_that_follows_its_copy_develops_there_and_feeds_back_to_the_original(self) -> None:
+        up, log = self.upstream, self.hub / "codes" / "sim" / "LOG.md"
+        copy = self.root / "copy.git"
+        git(self.root, "clone", "-q", "--bare", str(up), str(copy))
+        self.assertEqual(self.codes("add", "sim", str(self.checkout), "--desc", "x").returncode, 0)
+        res = self.codes("follow", "sim", "origin")
+        self.assertEqual(res.returncode, 2)                             # not a fork: it follows origin anyway
+        self.assertIn("not a fork", res.stderr)
+        self.assertEqual(self.codes("fork", "sim", "--url", str(copy), "--apply").returncode, 0)
+
+        # the list tells how the copy stands against the original, and how to sync it (not done for you)
+        self.commit_upstream("lab.txt")
+        self.codes("tidy", "sim")                                       # fetches both
+        listing = self.codes("list").stdout
+        self.assertIn("origin/main is 1 behind upstream/main (last fetch)", listing)
+        sync = listing.split("sync it (not done here): ")[1].splitlines()[0]
+        self.assertEqual(sync, f"git -C {self.checkout} push origin upstream/main:main")
+        self.assertEqual(subprocess.run(sync.split(), capture_output=True, env={**os.environ, **GIT_ENV}).returncode, 0)
+        self.assertEqual(git(copy, "rev-parse", "main"), git(up, "rev-parse", "main"))
+        self.assertIn("origin/main is even with upstream/main", self.codes("list").stdout)
+
+        # work is merged into the copy; from now on the code follows it
+        work = self.root / "work"
+        git(self.root, "clone", "-q", str(copy), str(work))
+        (work / "mine.txt").write_text("mine\n", encoding="utf-8")
+        git(work, "add", ".")
+        git(work, "commit", "-q", "-m", "mine")
+        git(work, "push", "-q", "origin", "main")
+        res = self.codes("follow", "sim", "origin")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(git(self.checkout, "config", "hubops.follow"), "origin")
+        self.assertIn(f"follows origin (hubops.follow), where work merges; upstream {up} gets changes back", res.stdout)
+        self.assertIn("追う先を origin にした", log.read_text(encoding="utf-8"))
+        self.assertIn("follows origin already", self.codes("follow", "sim", "origin").stdout)
+
+        # a new worktree starts from the copy's main, with the commit the original lacks
+        res = self.codes("worktree", "sim", "t")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        wt = self.root / "worktrees" / "sim" / "t"
+        self.assertTrue((wt / "mine.txt").is_file())
+        self.assertIn("を `origin/main`", log.read_text(encoding="utf-8"))
+        self.assertIn("A pull request for t opens on origin (gh pr create); one to upstream only when asked", res.stdout)
+        self.assertIn("t holds 1 commit(s) that upstream/main lacks", res.stdout)
+        self.assertIn("origin/main is 1 ahead of upstream/main (last fetch): changes not fed back", self.codes("list").stdout)
+
+        # merged into the copy's main, the worktree can go and main follows the copy, not the original
+        (wt / "t.txt").write_text("t\n", encoding="utf-8")
+        git(wt, "add", ".")
+        git(wt, "commit", "-q", "-m", "topic")
+        git(wt, "push", "-q", "origin", "t")
+        git(copy, "update-ref", "refs/heads/main", git(wt, "rev-parse", "HEAD"))
+        self.commit_upstream("lab2.txt")
+        res = self.codes("tidy", "sim", "t", "--apply")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertRegex(res.stdout, r"advance +\(main\)  \[main [0-9a-f]+\] 3 commit\(s\) behind origin/main")
+        self.assertIn("in origin/main", res.stdout)
+        self.assertFalse(wt.exists())
+        self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), git(copy, "rev-parse", "main"))
+        self.assertFalse((self.checkout / "lab2.txt").exists())
+        self.assertIn("main を origin に進めた", log.read_text(encoding="utf-8"))
+        self.assertIn("origin/main is 2 ahead of and 1 behind upstream/main", self.codes("list").stdout)
+
+        # one change fed back from a branch cut from the original: merged there, its worktree can go too
+        res = self.codes("worktree", "sim", "fb", "--base", "upstream/main")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotIn("lacks", res.stdout)
+        fb = self.root / "worktrees" / "sim" / "fb"
+        (fb / "fb.txt").write_text("fb\n", encoding="utf-8")
+        git(fb, "add", ".")
+        git(fb, "commit", "-q", "-m", "feedback")
+        git(fb, "push", "-q", "origin", "fb")
+        git(up, "pull", "-q", "--ff-only", str(copy), "fb")
+        res = self.codes("tidy", "sim", "fb", "--apply")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("in upstream/main", res.stdout)
+        self.assertFalse(fb.exists())
+
+        # back to following the original: today's behaviour
+        res = self.codes("follow", "sim", "upstream")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn(f"fork: push goes to origin {copy}; follows upstream {up}", res.stdout)
+        self.assertIn("追う先を upstream にした", log.read_text(encoding="utf-8"))
+        res = self.codes("worktree", "sim", "u")
+        self.assertIn("A pull request to upstream only when asked", res.stdout)
+        u = self.root / "worktrees" / "sim" / "u"
+        self.assertTrue((u / "lab2.txt").is_file())
+        self.assertFalse((u / "t.txt").exists())
+        self.assertRegex(self.codes("tidy", "sim").stdout, r"hold +\(main\) .*2 commit\(s\) on main that upstream/main lacks")
+
+    def test_fork_and_add_can_set_what_the_fork_follows(self) -> None:
+        copy = self.root / "copy.git"
+        git(self.root, "clone", "-q", "--bare", str(self.upstream), str(copy))
+        res = self.codes("add", "simf", "--clone", str(self.upstream), "--follow", "origin", "--desc", "x")
+        self.assertEqual(res.returncode, 2)                             # --follow goes with --fork
+        self.assertIn("--follow goes with --fork", res.stderr)
+        res = self.codes("add", "simf", "--clone", str(self.upstream), "--fork", str(copy), "--follow", "origin",
+                         "--desc", "forked")
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        clone = self.root / "simf"
+        self.assertEqual(git(clone, "config", "hubops.follow"), "origin")
+        self.assertIn("follows origin (hubops.follow)", res.stdout)
+        self.assertIn("`hubops.follow = origin`", (self.hub / "codes/simf/LOG.md").read_text(encoding="utf-8"))
+
+        # on a fork already: the plan, then --apply
+        res = self.codes("fork", "simf", "--follow", "upstream")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("--apply would", res.stdout)
+        self.assertIn("follow upstream (hubops.follow = upstream)", res.stdout)
+        self.assertEqual(git(clone, "config", "hubops.follow"), "origin")
+        res = self.codes("fork", "simf", "--follow", "upstream", "--apply")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(git(clone, "config", "hubops.follow"), "upstream")
+        self.assertIn("a fork already", self.codes("fork", "simf", "--follow", "upstream").stdout)
+
+        # a fork to be: the plan says what it will follow
+        self.assertEqual(self.codes("add", "sim", str(self.checkout), "--desc", "x").returncode, 0)
+        res = self.codes("fork", "sim", "--url", str(copy), "--follow", "origin")
+        self.assertIn("follow origin (hubops.follow = origin)", res.stdout)
+        self.assertNotIn("main follows it", res.stdout)
+
     def test_a_bare_link_is_listed_and_removed_but_not_extended(self) -> None:
         (self.hub / "codes" / "bare").symlink_to(self.checkout)
         self.assertIn("codes/bare -> ", self.codes("list").stdout)
