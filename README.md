@@ -74,6 +74,7 @@ hub/
 │                          エージェントの作業 directory に入る（./hub relink）
 ├── archive/, deferred/    一覧から外した project・論文の symlink（./hub archive / defer）
 ├── slides/                進捗スライドの deck・card・archive
+├── docs/                  その hub に固有の環境の事実と手順（中身は各自が決める。AGENTS.md の表から読む）
 └── .hub/                  hubops のコード・Python path・状態
 ```
 

@@ -36,7 +36,7 @@ COPIED = {
     "auto_config.toml": "auto/config.toml",
     "vscode-settings.json": ".vscode/settings.json",
     **{f"dirs/{place}.md": f"{place}/README.md"
-       for place in ("projects", "papers", "codes", "slides", "deferred", "archive")},
+       for place in ("projects", "papers", "codes", "slides", "docs", "deferred", "archive")},
     "dirs/rules.md": ".hub/rules/README.md",
 }
 UNIT = re.compile(r"^(#{1,6} .+|- \*\*[^*]+\*\*)")

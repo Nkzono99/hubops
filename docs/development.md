@@ -74,6 +74,7 @@ hub・project・論文の各ディレクトリで、エージェントは作業�
 | commit・push・release | hub `AGENTS.md`「作業の進め方」「論文」 | member section に 1 項。paperops の管理区間は、方針が無いときの既定だけ |
 | simulator、`runo` の使い方、投入前の確認 | project の `AGENTS.md`（runops の管理区間） | hub には書かない |
 | BRIEF・`numbers.tex`・`refs.bib` の規則 | 論文の `AGENTS.md`（paperops の管理区間） | hub には並列作業の単位だけ |
+| その hub に固有の環境の事実と手順、詳しい説明 | hub の `docs/`（`init` が README を置き、中身は hub ごと） | hub `AGENTS.md` には置き場の 1 項と、その hub が足す読むときの表 |
 | hubops が配る skill への、その hub の上乗せ | hub の `.hub/rules/`（`./hub rules`、relink が skill の写しに差し込む） | hub `AGENTS.md` には置き場と、agent が作ってよい範囲だけ |
 
 member section は、project を直接開いた session が hub の規則を読まずに始めても困らない最小限（並列作業と commit、

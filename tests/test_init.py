@@ -33,11 +33,14 @@ class InitTest(unittest.TestCase):
         self.assertIn("`projects/README.md` の手順", (self.hub / "AGENTS.md").read_text())
         self.assertIn("uv tool install", (self.hub / "projects" / "README.md").read_text())
         self.assertEqual((self.hub / "CLAUDE.md").read_text(), "@AGENTS.md\n")
-        for place in ("projects", "papers", "codes", "slides", "deferred/projects", "deferred/papers",
+        for place in ("projects", "papers", "codes", "slides", "docs", "deferred/projects", "deferred/papers",
                       "archive/projects", "archive/papers"):
             self.assertTrue((self.hub / place).is_dir(), place)
         self.assertIn("./hub slides new", (self.hub / "slides/README.md").read_text())
         self.assertIn("./hub relink", (self.hub / "codes/README.md").read_text())
+        # a hub's own facts and procedures: the rule in AGENTS.md, the details in docs/README.md
+        self.assertIn("`docs/` に書く", (self.hub / "AGENTS.md").read_text())
+        self.assertIn("`environment.md` に書く", (self.hub / "docs/README.md").read_text())
         (self.hub / "papers/README.md").write_text("mine\n")
         cli.initialize(self.hub)                                  # a refresh keeps an edited note
         self.assertEqual((self.hub / "papers/README.md").read_text(), "mine\n")

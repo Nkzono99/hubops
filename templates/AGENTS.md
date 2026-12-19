@@ -24,7 +24,8 @@
   hub auto が commit する）。計算の出力と大きな file は `.gitignore` で外す。push は依頼されたときだけ（origin が private で
   確認なしの push を決めた hub は、この文と `auto/config.toml` の `push_after_commit` を替える）。
 - **覚えておくことは file に書く。** ユーザーの指摘と決めたことは理由と日付を添えてその場所（hub・project・論文）の `LOG.md` に、
-  毎回効く規則はこの file に書く。agent の memory 機能は Codex と Claude で共有されないので使わない。
+  毎回効く規則はこの file に、この hub に固有の環境の事実と手順は `docs/` に書く。agent の memory 機能は Codex と Claude で
+  共有されないので使わない。
 - **hubops の skill に足りない手順は、ローカルルール（`./hub rules add`、`.hub/rules/README.md`）に書く。** agent が作るのは
   回避（workaround）だけで、作ったら報告する。聞くこと・枠・承認にかかるものは、ユーザーの言葉があるときだけ作る。
 - **外したもの（`archive/`・`deferred/`、`./hub shelf`）は名指しされたときだけ扱う。** 読むのはその場所のままでよい。
