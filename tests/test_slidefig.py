@@ -62,7 +62,8 @@ class SlidefigTest(unittest.TestCase):
             out = Path(tmp) / "sample.png"
             sf._sample(out)
             width, height = struct.unpack(">II", out.read_bytes()[16:24])
-        self.assertEqual(width, round(sf.SIZES["full"][0] * sf.DPI))
+        # matplotlib truncates inches x dpi to whole pixels: 9.2 x 220 is 2023.999... in floating point, so 2023
+        self.assertAlmostEqual(width, sf.SIZES["full"][0] * sf.DPI, delta=1)
         self.assertAlmostEqual(height, sf.SIZES["full"][1] * sf.DPI, delta=1)
 
 
