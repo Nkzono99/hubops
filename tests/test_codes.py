@@ -43,7 +43,10 @@ class CodesTest(unittest.TestCase):
 
     def run_hub(self, script: Path, *args: str) -> subprocess.CompletedProcess[str]:
         env = {k: v for k, v in os.environ.items() if k != "RUNOPS_HUB_DIR"}
-        return subprocess.run(["bash", str(script), *args], capture_output=True, text=True, env={**env, **GIT_ENV})
+        # tidy reads the user site and uv's tools: keep the user's own out of the tests
+        places = {"PYTHONUSERBASE": str(self.root / "userbase"), "UV_TOOL_DIR": str(self.root / "uvtools")}
+        return subprocess.run(["bash", str(script), *args], capture_output=True, text=True,
+                              env={**env, **GIT_ENV, **places})
 
     def codes(self, *args: str) -> subprocess.CompletedProcess[str]:
         return self.run_hub(self.hub / "hub", "codes", *args)
@@ -211,7 +214,7 @@ class CodesTest(unittest.TestCase):
         self.assertRegex(res.stdout, r"current +\(main\)")                # nothing new on origin
         self.assertEqual(lines, {"merged": "remove", "gone": "prune", "pushed": "decide", "local": "keep",
                                  "dirty": "keep", "pinned": "keep", "old": "remove"})
-        self.assertIn("named by proj", res.stdout)
+        self.assertIn("used by proj", res.stdout)
         self.assertIn("uncommitted change", res.stdout)
         self.assertIn("1 commit(s) only here", res.stdout)
         self.assertTrue((place / "merged").is_dir())                       # listing changes nothing
@@ -316,6 +319,97 @@ class CodesTest(unittest.TestCase):
         git(self.checkout, "add", "local.txt")
         git(self.checkout, "commit", "-q", "-m", "local")
         self.assertRegex(self.codes("tidy", "sim", "--apply").stdout, r"hold +\(main\) .*1 commit\(s\) on main")
+
+    def repo(self, path: Path, files: dict[str, str]) -> Path:
+        """A git repository at PATH holding FILES, committed."""
+        path.mkdir(parents=True, exist_ok=True)
+        if not (path / ".git").exists():
+            git(path, "init", "-q", "-b", "main")
+        for name, text in files.items():
+            (path / name).parent.mkdir(parents=True, exist_ok=True)
+            (path / name).write_text(text, encoding="utf-8")
+        git(path, "add", "-A")
+        git(path, "commit", "-q", "--allow-empty", "-m", "files")
+        return path
+
+    def test_tidy_holds_main_that_scripts_environments_or_a_hold_use(self) -> None:
+        self.assertEqual(self.codes("add", "sim", str(self.checkout), "--desc", "x").returncode, 0)
+        self.commit_upstream("new.txt")
+        first = git(self.checkout, "rev-parse", "HEAD")
+        (self.checkout / ".git" / "info" / "exclude").write_text("/.venv/\n/.cache/\n", encoding="utf-8")
+        (self.checkout / "data").mkdir()
+        (self.checkout / "data" / "table.csv").write_text("1\n", encoding="utf-8")
+        (self.checkout / ".cache").mkdir()
+        main = r"advance +\(main\)"
+
+        # a paper's script that reads a file in the checkout holds it; a retired script, a document, the checkout
+        # alone, a cache, a path that is not there and a script not committed do not
+        paper = self.repo(self.root / "paper", {
+            "figures/_retired/old.py": f'open("{self.checkout}/data/table.csv")\n',
+            "notes.md": f"{self.checkout}/data/table.csv\n",
+            "figures/list.py": f'SOURCES = ["{self.checkout}", "{self.checkout}/README.md", '
+                               f'"{self.checkout}/.cache", "{self.checkout}/data/gone.csv", '
+                               f'"{self.checkout}-worktrees/x"]\n'})
+        (self.hub / "papers" / "paper").symlink_to(paper)
+        (paper / "figures" / "plot.py").write_text(f'open("{self.checkout}/data/table.csv")\n', encoding="utf-8")
+        self.assertRegex(self.codes("tidy", "sim").stdout, main)
+        self.repo(paper, {})
+        res = self.codes("tidy", "sim", "--apply")
+        self.assertRegex(res.stdout, r"hold +\(main\) .*named by papers/paper \(a script names data/table.csv\)")
+        self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), first)
+        git(paper, "rm", "-q", "figures/plot.py")
+        self.repo(paper, {})
+        self.assertRegex(self.codes("tidy", "sim").stdout, main)
+
+        # an environment in use that holds an editable install of the checkout holds it: a project's script
+        # runs the checkout's own .venv (ignored by git, so naming it alone counts for nothing)
+        venv = self.checkout / ".venv"
+        meta = venv / "lib" / "python3.12" / "site-packages" / "sim-0.1.dist-info"
+        meta.mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+        (meta / "direct_url.json").write_text(json.dumps({"url": f"file://{self.checkout}",
+                                                          "dir_info": {"editable": True}}), encoding="utf-8")
+        self.assertRegex(self.codes("tidy", "sim").stdout, main)              # nobody runs it yet
+        project = self.repo(self.root / "proj", {"runops.toml": "",
+                                                 "analysis/run.sh": f"{venv}/bin/python analysis/x.py\n"})
+        (self.hub / "projects" / "proj").symlink_to(project)
+        self.assertRegex(self.codes("tidy", "sim").stdout,
+                         r"hold +\(main\) .*sim-0.1 installed editable in .*\.venv \(used by proj\)")
+        (meta / "direct_url.json").write_text(json.dumps({"url": f"file://{self.root / 'elsewhere'}",
+                                                          "dir_info": {"editable": True}}), encoding="utf-8")
+        self.assertRegex(self.codes("tidy", "sim").stdout, main)
+
+        # so does the user site (every python run sees it), with the older egg-link too
+        site = self.root / "userbase" / "lib" / "python3.12" / "site-packages"
+        site.mkdir(parents=True)
+        (site / "sim.egg-link").write_text(f"{self.checkout}\n.\n", encoding="utf-8")
+        self.assertRegex(self.codes("tidy", "sim").stdout,
+                         r"hold +\(main\) .*sim installed editable in .*userbase \(used by the user site\)")
+        (site / "sim.egg-link").unlink()
+
+        # a worktree that a script names stays, even merged, clean and idle
+        self.assertEqual(self.codes("worktree", "sim", "pinned").returncode, 0)
+        pinned = self.root / "worktrees" / "sim" / "pinned"
+        self.repo(project, {"analysis/pinned.sh": f"cd {pinned} && make\n"})
+        self.assertRegex(self.codes("tidy", "sim", "--days", "0").stdout, r"keep +pinned .*used by proj")
+
+        # a person's hold, with the reason, until unhold
+        self.assertEqual(self.codes("hold", "sim").returncode, 2)               # --why is required
+        res = self.codes("hold", "sim", "--why", "figures of the paper until it is submitted")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("figures of the paper", (self.hub / "codes" / "sim" / "main.hold").read_text(encoding="utf-8"))
+        res = self.codes("tidy", "sim", "--apply")
+        self.assertRegex(res.stdout, r"hold +\(main\) .*held \(codes/sim/main.hold\): figures of the paper")
+        self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), first)
+        self.assertIn("main held (main.hold): figures of the paper", self.codes("list").stdout)
+        self.assertIn("main stays 1 commit(s) behind", self.codes("worktree", "sim", "next").stdout)
+        self.assertEqual(self.codes("unhold", "sim").returncode, 0)
+        self.assertEqual(self.codes("unhold", "sim").returncode, 2)             # not held any more
+        res = self.codes("tidy", "sim", "--apply")
+        self.assertIn("advanced main", res.stdout)
+        log = (self.hub / "codes" / "sim" / "LOG.md").read_text(encoding="utf-8")
+        self.assertIn("main を止めた", log)
+        self.assertIn("main の止めを外した", log)
 
     def test_a_new_worktree_points_out_the_stale_ones(self) -> None:
         self.assertEqual(self.codes("add", "sim", str(self.checkout), "--desc", "x").returncode, 0)
