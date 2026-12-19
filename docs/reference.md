@@ -12,8 +12,9 @@ project が増えたら `projects/` の下をグループに分けられます�
 |---|---|
 | `./hub attach NAME PATH SIM... [--group G] --desc TEXT` | 既存の runops project か obsops project を `projects/`（`--group` なら `projects/G/`）に加える（obsops では SIM を省ける） |
 | `./hub codes [list]` | hub から開発する repository（`codes/`）の checkout・branch・worktree を一覧する（下の「開発する repository」） |
-| `./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] --desc TEXT` | checkout を `codes/NAME` に加える（link `main`・`worktrees`、`working/`、`AGENTS.md`・`LOG.md` を作って relink） |
+| `./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] [--fork [URL]] --desc TEXT` | checkout を `codes/NAME` に加える（link `main`・`worktrees`、`working/`、`AGENTS.md`・`LOG.md` を作って relink） |
 | `./hub codes worktree NAME TOPIC [--branch B] [--base REF]` | 変更 1 つ分の worktree を `worktrees/TOPIC` に切り、`working/TOPIC/` を作る |
+| `./hub codes fork NAME [--owner O] [--url URL] [--apply]` | checkout を fork の形にする（自分の写しの origin へ push し、元の upstream を追う。下の「fork」）。`--apply` なしでは何をするかを示すだけ |
 | `./hub codes remove NAME` | link だけを消して relink する（checkout、worktree、記録は残る） |
 | `./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]` | 消してよい worktree（merge 済み、変更なし、何も使っていない、N 日（既定 14）触られていない）と、origin に遅れた `main` を示し、`--apply` で worktree と branch を消し、`main` を fast-forward して `LOG.md` に書く。TOPIC はその worktree だけを日数を見ずに扱う（merge した直後に消す） |
 | `./hub codes hold NAME --why TEXT` / `unhold NAME` | tidy が `main` を進めないようにする（理由を `codes/NAME/main.hold` に置き、`LOG.md` に書く）/ 外す |
@@ -172,6 +173,22 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 - project が build する simulator の source は、その code の worktree を指します。release の版は動かさない固定の worktree
   （`./hub codes worktree NAME v1.2.0 --branch pin/v1.2.0 --base v1.2.0`）、改造と実験は topic の worktree です。`main` は進むので、
   指すと系列の次の build と継続が黙って新しい版になります。
+- fork: 他人の repository（研究室で共有する simulator など）は、fork にして使えます。checkout に `upstream` という remote があれば
+  fork とみなします。origin が自分の写し、upstream が元です。
+  - `./hub codes fork NAME --apply` が fork の形にします。
+    - origin を GitHub で fork します（`gh repo fork`。既定の branch だけを写す。private の repository の fork は private）。
+    - origin を upstream に改名し、写しを origin として足します。
+    - `remote.pushDefault = origin` にします。どの worktree からも `git push` は写しへ行きます（origin を追っていた branch も同じ）。
+    - gh の既定の repository を写しにします。`gh pr create` は写しに出ます。
+  - 引数:
+    - `--url` は既にある写し（GitHub の外でもよい）を使い、何も作りません。
+    - `--owner` は写しを作る account か organization です（既定は gh の user）。
+    - `add --fork [URL]` は、加えた後に同じことをします。
+  - fork での動き:
+    - `worktree` は upstream の既定 branch から切ります。
+    - `tidy` は両方を fetch し、どちらかの既定 branch に入った branch を merge 済みとみなし、`main` は upstream に追わせます。
+    - `./hub codes` の一覧と `worktree` は、push の先と追う先を示します。
+  - 元への PR は依頼されたときだけ出します: `gh pr create --repo OWNER/REPO --head ME:BRANCH`（`worktree` がこの形を示します）。
 - `./hub codes tidy` は各 checkout で origin を同時に fetch し（1 つ 60 秒まで。`--no-fetch` で省く）、worktree ごとに remove・decide・keep・prune を示します。remove は、commit が origin の既定
   branch に入っていて、変更（追跡していない file を含む。ignore されたものは除く）が無く、何も使っておらず、`--days`（既定 14）日の
   あいだ commit も index の変更も無いものです。使っているとみなすのは、member の `runops.toml`・`obsops.toml`・case の file が名指しする

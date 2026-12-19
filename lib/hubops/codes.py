@@ -2,9 +2,10 @@
 """The repositories developed from the hub, under codes/.
 
     codes.py [list]                                         each code: its checkout, branch and worktrees
-    codes.py add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] --desc TEXT
+    codes.py add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] [--fork [URL]] --desc TEXT
                                                             add a checkout (or clone URL into PATH first)
     codes.py worktree NAME TOPIC [--branch B] [--base REF]  cut a worktree for one change
+    codes.py fork NAME [--owner O] [--url URL] [--apply]    make the checkout a fork: push to your copy, follow the original
     codes.py remove NAME                                    drop its links; the checkout, worktrees and records stay
     codes.py tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]   the worktrees that can go, and remove them;
                                                             the checkouts that can follow origin, and fast-forward them
@@ -13,7 +14,7 @@
 
 A code is a directory of the hub, ``codes/NAME`` (``codes/GROUP/NAME`` in a group), that holds
 
-    main        link to the checkout: it follows origin (tidy --apply fast-forwards it); nobody works in it
+    main        link to the checkout: it follows origin, upstream in a fork (tidy --apply fast-forwards it); nobody works in it
                 and no project points at it
     worktrees   link to the place where its worktrees are made (outside the checkout, beside the others)
     working/    scratch output of checks and builds, one directory per topic (relink does not look inside)
@@ -48,6 +49,15 @@ environment in use holding it editable); **current** when it is up to date; **ho
 --ff-only``; an untracked file in the way stops it) and writes it in LOG.md. Nothing builds from ``main``,
 so following origin changes no run; it keeps what agents read in ``codes/NAME/main`` current.
 
+A **fork** is a checkout with a remote named ``upstream``: ``origin`` is your copy, where every push goes
+(``remote.pushDefault``), and ``upstream`` is the original the code follows. There ``worktree`` branches from
+upstream's default branch, ``tidy`` fetches both and counts a branch merged in either default branch, and
+``main`` follows upstream. ``fork NAME --apply`` makes a checkout one: it forks origin on GitHub
+(``gh repo fork``, the default branch only; a fork of a private repository stays private) unless ``--url``
+names a copy that exists, renames origin to upstream, adds the copy as origin, sets ``remote.pushDefault`` and
+gh's default repository (so ``gh pr create`` opens on the copy; a pull request to the original says
+``--repo``). Without ``--apply`` it prints what it would do. ``add --fork`` does the same after adding.
+
 ``remove`` drops only the links ``main`` and ``worktrees``. The directory of the code keeps its records,
 and ``add NAME PATH`` brings it back. A bare link ``codes/NAME`` to a checkout (allowed by relink) is
 listed and removed too, but ``add`` turns nothing into one.
@@ -58,6 +68,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import site
 import subprocess
 import sys
@@ -191,14 +202,55 @@ def checkout_top(path: Path) -> Path:
     return path.resolve()
 
 
-def default_base(repo: Path) -> str:
-    head = out(repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+def remotes(repo: Path) -> list[str]:
+    return out(repo, "remote").split()
+
+
+def base_remote(repo: Path) -> str:
+    """The remote a code follows: ``upstream`` in a fork (``./hub codes fork``), ``origin`` otherwise."""
+    return "upstream" if "upstream" in remotes(repo) else "origin"
+
+
+def fetched_remotes(repo: Path) -> list[str]:
+    """The remotes worktree and tidy fetch: origin, and upstream in a fork."""
+    return [r for r in ("origin", "upstream") if r in remotes(repo)]
+
+
+def remote_default(repo: Path, remote: str) -> str:
+    """'upstream/main': REMOTE's default branch as fetched, or '' when there is none."""
+    head = out(repo, "symbolic-ref", "--quiet", "--short", f"refs/remotes/{remote}/HEAD")
     if head:
         return head
-    for ref in ("origin/main", "origin/master"):
+    for ref in (f"{remote}/main", f"{remote}/master"):
         if git(repo, "rev-parse", "--verify", "--quiet", ref, check=False).returncode == 0:
             return ref
-    raise CodeError(f"{repo} has no origin default branch; say --base REF")
+    return ""
+
+
+def default_base(repo: Path) -> str:
+    remote = base_remote(repo)
+    base = remote_default(repo, remote)
+    if not base:
+        raise CodeError(f"{repo} has no {remote} default branch; say --base REF")
+    return base
+
+
+def merged_bases(repo: Path, base: str) -> list[str]:
+    """Where a branch counts as merged: the default branch the code follows and, in a fork, the copy's own."""
+    bases = [base] if base else []
+    if base_remote(repo) == "upstream":
+        own = remote_default(repo, "origin")
+        if own and own not in bases:
+            bases.append(own)
+    return bases
+
+
+def fork_note(repo: Path) -> str:
+    """For a fork: where pushes go and what it follows ('' for a checkout that is not one)."""
+    if base_remote(repo) != "upstream":
+        return ""
+    return (f"fork: push goes to origin {out(repo, 'remote', 'get-url', 'origin')}; "
+            f"follows upstream {out(repo, 'remote', 'get-url', 'upstream')}")
 
 
 # --- records ------------------------------------------------------------------------------------------
@@ -312,6 +364,8 @@ def cmd_add(args: argparse.Namespace) -> int:
             print(f"  write the rules of this code in {rel(code)}/AGENTS.md (who uses it, what not to touch, how to adopt)")
     else:
         print(f"{rel(code)}: already complete")
+    if args.fork is not None:
+        return make_fork(code, checkout, url=args.fork, apply=True)
     return 0
 
 
@@ -340,10 +394,12 @@ def cmd_worktree(args: argparse.Namespace) -> int:
     branch = args.branch or topic
     if git(checkout, "check-ref-format", "--branch", branch, check=False).returncode != 0:
         raise CodeError(f"{branch!r} is not a valid branch name")
-    if out(checkout, "remote"):
-        res = git(checkout, "fetch", "--quiet", "origin", check=False)
+    names = fetched_remotes(checkout)
+    if names:
+        res = git(checkout, "fetch", "--quiet", "--multiple", *names, check=False)
         if res.returncode != 0:
-            print(f"!! git fetch origin failed; using what is already fetched ({res.stderr.strip()})", file=sys.stderr)
+            print(f"!! git fetch {' '.join(names)} failed; using what is already fetched ({res.stderr.strip()})",
+                  file=sys.stderr)
     exists = git(checkout, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0
     if exists:
         if args.base:
@@ -358,6 +414,11 @@ def cmd_worktree(args: argparse.Namespace) -> int:
     log_entry(code, f"worktree {topic}", [line])
     print(f"worktree {target} ({describe(target)})")
     print(f"working  {code / 'working' / topic}")
+    if fork_note(checkout):
+        up = github_slug(out(checkout, "remote", "get-url", "upstream"))
+        mine = github_slug(out(checkout, "remote", "get-url", "origin"))
+        pr = (f": gh pr create --repo {up[0]}/{up[1]} --head {mine[0]}:{branch}" if up and mine else "")
+        print(f"{fork_note(checkout)}. A pull request to upstream only when asked{pr}")
     try:
         base = default_base(checkout)
     except CodeError:
@@ -439,6 +500,8 @@ def cmd_list(args: argparse.Namespace) -> int:
                                       else "(removed; records kept)"))
             continue
         print(f"{rel(code)} -> {checkout}  [{describe(checkout)}{behind_note(checkout)}]")
+        if fork_note(checkout):
+            print(f"    {fork_note(checkout)}")
         held = "" if code.is_symlink() else hold_reason(code)
         if held:
             print(f"    main held ({HOLD}): {held}")
@@ -451,6 +514,134 @@ def cmd_list(args: argparse.Namespace) -> int:
             where = path.name if wt is not None and path.parent.resolve() == wt else f"elsewhere: {path}"
             print(f"    - {where}  [{what}]")
     return 0
+
+
+# --- fork ---------------------------------------------------------------------------------------------
+
+GITHUB_RE = re.compile(r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+)/([^/]+?)(?:\.git)?/?$")
+FORK_WAIT = 60
+
+
+def github_slug(url: str) -> tuple[str, str] | None:
+    """(owner, repository) of a GitHub remote URL, or None."""
+    m = GITHUB_RE.match(url.strip())
+    return (m.group(1), m.group(2)) if m else None
+
+
+def github_url(like: str, owner: str, repo: str) -> str:
+    """The URL of OWNER/REPO on GitHub, in the form of LIKE (https or ssh)."""
+    if like.startswith("git@github.com:"):
+        return f"git@github.com:{owner}/{repo}.git"
+    if like.startswith("ssh://"):
+        return f"ssh://git@github.com/{owner}/{repo}.git"
+    return f"https://github.com/{owner}/{repo}.git"
+
+
+def gh(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    if not shutil.which("gh"):
+        raise CodeError("gh (the GitHub CLI) is not on PATH; give the fork's URL with --url")
+    return subprocess.run(["gh", *args], capture_output=True, text=True, cwd=cwd)
+
+
+def make_fork(code: Path, checkout: Path, owner: str = "", url: str = "", apply: bool = False) -> int:
+    """Make CHECKOUT a fork (see the module's docstring): print the plan, or carry it out with APPLY."""
+    name = code.name
+    names = remotes(checkout)
+    if "upstream" in names:
+        mine, up = out(checkout, "remote", "get-url", "origin"), out(checkout, "remote", "get-url", "upstream")
+        if not mine:
+            raise CodeError(f"{checkout} has an upstream but no origin; add your copy as origin (git remote add origin URL)")
+        if out(checkout, "config", "--get", "remote.pushDefault") == "origin":
+            print(f"{rel(code)} is a fork already: push goes to origin {mine}; follows upstream {up}")
+            return 0
+        if not apply:
+            print(f"{rel(code)} has upstream {up}; ./hub codes fork {name} --apply sends git push to origin {mine} "
+                  "(remote.pushDefault)")
+            return 0
+        git(checkout, "config", "remote.pushDefault", "origin")
+        log_entry(code, "push の先を fork にした（./hub codes fork）", [f"- `remote.pushDefault = origin`（{mine}）。"])
+        print(f"{rel(code)}: git push goes to origin {mine}")
+        return 0
+    if "origin" not in names:
+        raise CodeError(f"{checkout} has no origin to fork")
+    source = out(checkout, "remote", "get-url", "origin")
+    slug = github_slug(source)
+    create = fork_slug = ""
+    me = ""
+    if url:
+        fork_url = url
+        mine = github_slug(url)
+        fork_slug = f"{mine[0]}/{mine[1]}" if mine else ""
+    else:
+        if slug is None:
+            raise CodeError(f"origin {source} is not on GitHub; give the URL of your copy with --url")
+        res = gh("api", "user", "--jq", ".login")
+        me = res.stdout.strip()
+        if res.returncode != 0 or not me:
+            raise CodeError(f"gh api user failed ({res.stderr.strip()}); log in with gh auth login, or give --url")
+        target = owner or me
+        if target.lower() == slug[0].lower():
+            raise CodeError(f"origin {source} is {target}'s already; there is nothing to fork")
+        fork_slug = f"{target}/{slug[1]}"
+        res = gh("api", f"repos/{fork_slug}")
+        if res.returncode == 0:
+            info = json.loads(res.stdout or "{}")
+            parent = ((info.get("parent") or {}).get("full_name") or "").lower()
+            if not info.get("fork") or parent != f"{slug[0]}/{slug[1]}".lower():
+                raise CodeError(f"{fork_slug} exists and is not a fork of {slug[0]}/{slug[1]}; "
+                                "say another --owner, or give its URL with --url")
+        else:
+            create = fork_slug
+        fork_url = github_url(source, target, slug[1])
+    plan = ([f"create the fork {create} on GitHub (gh repo fork, the default branch only; "
+             "a fork of a private repository is private)"] if create else [])
+    plan += [f"rename the remote origin ({source}) to upstream: main follows it; branches that tracked origin track it",
+             f"add origin {fork_url}: git push goes there from every worktree (remote.pushDefault = origin)"]
+    if fork_slug:
+        plan.append(f"set gh's default repository to {fork_slug}: gh pr create opens on the fork; "
+                    "a pull request to upstream says --repo")
+    if not apply:
+        print(f"{rel(code)}: ./hub codes fork {name} --apply would")
+        for line in plan:
+            print(f"  - {line}")
+        return 0
+    if create:
+        cmd = ["repo", "fork", f"{slug[0]}/{slug[1]}", "--clone=false", "--default-branch-only"]
+        if owner and owner.lower() != me.lower():
+            cmd += ["--org", owner]
+        res = gh(*cmd, cwd=hub_root())
+        if res.returncode != 0:
+            raise CodeError(f"gh repo fork failed: {(res.stderr or res.stdout).strip()}")
+        deadline = time.time() + FORK_WAIT       # GitHub makes a fork in the background
+        while gh("api", f"repos/{create}").returncode != 0:
+            if time.time() > deadline:
+                raise CodeError(f"{create} did not appear in {FORK_WAIT} s; run ./hub codes fork {name} --apply again")
+            time.sleep(3)
+        print(f"forked {slug[0]}/{slug[1]} -> {create}")
+    git(checkout, "remote", "rename", "origin", "upstream")
+    git(checkout, "remote", "add", "origin", fork_url)
+    git(checkout, "config", "remote.pushDefault", "origin")
+    for attempt in range(5):                     # a new fork may take a moment to answer a fetch
+        res = git(checkout, "fetch", "--quiet", "origin", check=False)
+        if res.returncode == 0:
+            break
+        time.sleep(3 if attempt < 4 else 0)
+    else:
+        print(f"!! git fetch origin failed: {res.stderr.strip()} (the next tidy fetches it again)", file=sys.stderr)
+    if fork_slug and shutil.which("gh"):
+        gh("repo", "set-default", fork_slug, cwd=checkout)
+    body = [f"- origin → `{fork_url}`（push の先）、upstream → `{source}`（main が追う）。"
+            + (f"`{create}` を GitHub に作った（gh repo fork、既定の branch だけ）。" if create else ""),
+            "- `remote.pushDefault = origin`。upstream への PR は依頼されたときだけ `gh pr create --repo ...` で出す。"]
+    log_entry(code, "fork にした（./hub codes fork）", body)
+    print(f"{rel(code)} is a fork: push goes to origin {fork_url}; follows upstream {source}")
+    print("  if the hub's AGENTS.md lists this code's origin, write the fork there")
+    return 0
+
+
+def cmd_fork(args: argparse.Namespace) -> int:
+    code, checkout, _ = in_use(args.name)
+    return make_fork(code, checkout, owner=args.owner, url=args.url, apply=args.apply)
 
 
 # --- tidy ---------------------------------------------------------------------------------------------
@@ -709,19 +900,21 @@ def judge(checkout: Path, base: str, wt: dict, uses: Uses, days: float) -> tuple
     if used:
         return "keep", "used by " + ", ".join(used)
     head = wt["head"]
-    merged = bool(base) and git(checkout, "merge-base", "--is-ancestor", head, base, check=False).returncode == 0
+    into = next((b for b in merged_bases(checkout, base)
+                 if git(checkout, "merge-base", "--is-ancestor", head, b, check=False).returncode == 0), "")
+    merged = bool(into)
     if not merged:
         only = out(checkout, "rev-list", "--count", head, "--not", "--remotes") or "?"
         if only != "0":
             return "keep", f"{only} commit(s) only here"
     idle = idle_days(path)
     if merged and idle < days:
-        return "keep", f"in {base} and clean, but touched {idle:.0f} day(s) ago (--days {days:g})"
+        return "keep", f"in {into} and clean, but touched {idle:.0f} day(s) ago (--days {days:g})"
     changes = git(path, "--no-optional-locks", "status", "--porcelain", check=False).stdout.splitlines()
     if changes:
         return "keep", f"{len(changes)} uncommitted change(s)"
     if merged:
-        return "remove", f"in {base}, clean, nothing uses it, idle {idle:.0f} days"
+        return "remove", f"in {into}, clean, nothing uses it, idle {idle:.0f} days"
     remote = (out(checkout, "branch", "-r", "--contains", head).splitlines() or ["origin"])[0].strip()
     return "decide", f"on {remote} but not in {base or 'the default branch'}; clean, unnamed, idle {idle:.0f} days"
 
@@ -730,14 +923,17 @@ FETCH_SECONDS = 60
 
 
 def fetch_all(checkouts: list[Path]) -> dict[Path, str]:
-    """Fetch origin in every checkout at once; {checkout: what went wrong} for those that failed."""
+    """Fetch origin (and upstream in a fork) in every checkout at once; {checkout: what went wrong} for those
+    that failed."""
     from concurrent.futures import ThreadPoolExecutor
 
     def one(checkout: Path) -> tuple[Path, str]:
-        if not out(checkout, "remote"):
+        names = fetched_remotes(checkout)
+        if not names:
             return checkout, ""
         try:
-            res = subprocess.run(["git", "-C", str(checkout), "fetch", "--quiet", "origin"], capture_output=True,
+            res = subprocess.run(["git", "-C", str(checkout), "fetch", "--quiet", "--multiple", *names],
+                                 capture_output=True,
                                  text=True, timeout=FETCH_SECONDS, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
         except subprocess.TimeoutExpired:
             return checkout, f"no answer in {FETCH_SECONDS} s"
@@ -818,7 +1014,7 @@ def main_users(checkout: Path, uses: Uses, links: tuple[Path, ...] = ()) -> list
 def judge_main(checkout: Path, base: str, uses: Uses, code: Path | None = None) -> tuple[str, str, int]:
     """('advance' | 'current' | 'hold', why, commits behind) for the checkout itself (``main``) of CODE."""
     if not base:
-        return "hold", "no origin default branch", 0
+        return "hold", "no default branch to follow", 0
     branch = out(checkout, "symbolic-ref", "--quiet", "--short", "HEAD")
     wanted = base.split("/", 1)[1] if "/" in base else base
     if branch != wanted:
@@ -859,7 +1055,8 @@ def cmd_tidy(args: argparse.Namespace) -> int:
     removable = advancing = 0
     for code, checkout, place in codes:
         if checkout in failed:
-            print(f"!! {rel(code)}: git fetch origin: {failed[checkout]}; judging from what is already fetched",
+            print(f"!! {rel(code)}: git fetch {' '.join(fetched_remotes(checkout))}: {failed[checkout]}; "
+                  "judging from what is already fetched",
                   file=sys.stderr, flush=True)
         try:
             base = default_base(checkout)
@@ -893,7 +1090,7 @@ def cmd_tidy(args: argparse.Namespace) -> int:
             if res.returncode == 0:
                 after = out(checkout, "rev-parse", "--short", "HEAD")
                 print(f"  advanced main {before} -> {after}")
-                log_entry(code, "main を origin に進めた（./hub codes tidy --apply）",
+                log_entry(code, f"main を {base.split('/', 1)[0]} に進めた（./hub codes tidy --apply）",
                           [f"- `{checkout}` を `{base}` へ fast-forward した（{before} → {after}、{head[2]} commit）。"])
             else:
                 print(f"  !! left main at {before}: {(res.stderr or res.stdout).strip()}", file=sys.stderr)
@@ -943,12 +1140,21 @@ def main(argv: list[str]) -> int:
     p.add_argument("--group", default="", help="GROUP under codes/ (lower_snake_case, nested as a/b)")
     p.add_argument("--worktrees", default="", help="where its worktrees are made (default: beside the other codes' ones)")
     p.add_argument("--clone", default="", help="clone this URL into PATH first")
+    p.add_argument("--fork", nargs="?", const="", default=None, metavar="URL",
+                   help="then make it a fork (./hub codes fork NAME --apply); URL: a copy that exists")
     p.add_argument("--desc", default="", help="one line: what it is and who uses it (required for a new code)")
     p = sub.add_parser("worktree", help="cut worktrees/TOPIC on a new branch (and working/TOPIC/)")
     p.add_argument("name", help="NAME of the code")
     p.add_argument("topic", help="TOPIC: the directory under worktrees/ and working/")
     p.add_argument("--branch", default="", help="branch name (default TOPIC; an existing branch is checked out)")
-    p.add_argument("--base", default="", help="where the new branch starts (default origin's default branch)")
+    p.add_argument("--base", default="", help="where the new branch starts (default origin's default branch; "
+                                             "upstream's in a fork)")
+    p = sub.add_parser("fork", help="make the checkout a fork: push to your copy (origin), follow the original "
+                                    "(upstream); prints the plan unless --apply")
+    p.add_argument("name", help="NAME of the code")
+    p.add_argument("--owner", default="", help="the account or organization to fork into (default: gh's user)")
+    p.add_argument("--url", default="", help="the URL of a copy that exists (nothing is created on GitHub)")
+    p.add_argument("--apply", action="store_true", help="carry it out")
     p = sub.add_parser("remove", help="drop the links main and worktrees; the checkout, worktrees and records stay")
     p.add_argument("name", help="NAME of the code")
     p = sub.add_parser("hold", help=f"keep main where it is: tidy will not advance it ({HOLD} holds the reason)")
@@ -970,6 +1176,8 @@ def main(argv: list[str]) -> int:
             return cmd_add(args)
         if args.cmd == "worktree":
             return cmd_worktree(args)
+        if args.cmd == "fork":
+            return cmd_fork(args)
         if args.cmd == "remove":
             return cmd_remove(args)
         if args.cmd == "tidy":

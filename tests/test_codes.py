@@ -428,6 +428,74 @@ class CodesTest(unittest.TestCase):
         self.assertIn("(stale): ./hub codes tidy sim --apply", res.stdout)
         self.assertTrue(stale.is_dir())                                    # only pointed out
 
+    def test_a_fork_pushes_to_the_copy_and_follows_the_original(self) -> None:
+        up = self.upstream
+        git(up, "branch", "old")                                   # a branch the checkout tracked on origin
+        git(self.checkout, "fetch", "-q", "origin")
+        git(self.checkout, "branch", "-q", "--track", "old", "origin/old")
+        copy = self.root / "copy.git"                              # the fork, as GitHub would make it
+        git(self.root, "clone", "-q", "--bare", str(up), str(copy))
+        self.assertEqual(self.codes("add", "sim", str(self.checkout), "--desc", "x").returncode, 0)
+        res = self.codes("fork", "sim")                            # origin is not on GitHub and no --url
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("--url", res.stderr)
+        res = self.codes("fork", "sim", "--url", str(copy))         # the plan only
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("--apply would", res.stdout)
+        self.assertEqual(git(self.checkout, "remote"), "origin")
+        res = self.codes("fork", "sim", "--url", str(copy), "--apply")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(git(self.checkout, "remote", "get-url", "origin"), str(copy))
+        self.assertEqual(git(self.checkout, "remote", "get-url", "upstream"), str(up))
+        self.assertEqual(git(self.checkout, "config", "remote.pushDefault"), "origin")
+        self.assertEqual(git(self.checkout, "config", "branch.old.remote"), "upstream")
+        self.assertIn("fork にした", (self.hub / "codes/sim/LOG.md").read_text(encoding="utf-8"))
+        self.assertIn(f"fork: push goes to origin {copy}; follows upstream {up}", self.codes("list").stdout)
+        self.assertIn("a fork already", self.codes("fork", "sim").stdout)
+
+        # a plain git push of a branch that tracked origin goes to the copy, not to the original
+        old = self.root / "old-wt"
+        git(self.checkout, "worktree", "add", "-q", str(old), "old")
+        (old / "o.txt").write_text("o\n", encoding="utf-8")
+        git(old, "add", ".")
+        git(old, "commit", "-q", "-m", "on old")
+        git(old, "push", "-q")
+        self.assertEqual(git(copy, "rev-parse", "old"), git(old, "rev-parse", "HEAD"))
+        self.assertNotEqual(git(up, "rev-parse", "old"), git(old, "rev-parse", "HEAD"))
+
+        # the original moves on: a new worktree starts from it (the copy lacks the commit)
+        (up / "lab.txt").write_text("lab\n", encoding="utf-8")
+        git(up, "add", ".")
+        git(up, "commit", "-q", "-m", "lab")
+        res = self.codes("worktree", "sim", "t")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("A pull request to upstream only when asked", res.stdout)
+        wt = self.root / "worktrees" / "sim" / "t"
+        self.assertTrue((wt / "lab.txt").is_file())
+        self.assertIn("`upstream/main`", (self.hub / "codes/sim/LOG.md").read_text(encoding="utf-8"))
+        (wt / "t.txt").write_text("t\n", encoding="utf-8")
+        git(wt, "add", ".")
+        git(wt, "commit", "-q", "-m", "topic")
+        git(wt, "push", "-q", "-u", "origin", "t")
+
+        # merged on the copy only, the worktree can go; main follows the original, not the copy
+        git(copy, "update-ref", "refs/heads/main", git(wt, "rev-parse", "HEAD"))
+        res = self.codes("tidy", "sim", "t", "--apply")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("in origin/main", res.stdout)
+        self.assertFalse(wt.exists())
+        self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), git(up, "rev-parse", "main"))
+        self.assertIn("main を upstream に進めた", (self.hub / "codes/sim/LOG.md").read_text(encoding="utf-8"))
+
+    def test_add_can_make_the_code_a_fork_of_an_existing_copy(self) -> None:
+        copy = self.root / "copy.git"
+        git(self.root, "clone", "-q", "--bare", str(self.upstream), str(copy))
+        res = self.codes("add", "simf", "--clone", str(self.upstream), "--fork", str(copy), "--desc", "forked")
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        clone = self.root / "simf"
+        self.assertEqual(git(clone, "remote", "get-url", "origin"), str(copy))
+        self.assertEqual(git(clone, "remote", "get-url", "upstream"), str(self.upstream))
+
     def test_a_bare_link_is_listed_and_removed_but_not_extended(self) -> None:
         (self.hub / "codes" / "bare").symlink_to(self.checkout)
         self.assertIn("codes/bare -> ", self.codes("list").stdout)
