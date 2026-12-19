@@ -7,7 +7,7 @@ settings) and never overwrites them: the hub edits them. A later hubops may chan
 nothing would tell the hub. So ``init`` keeps the templates the copies came from in
 ``.hub/templates-seen/`` (on an existing hub, those of the hubops it replaces), and this compares
 them with the installed ones: per file, the headings and the bold-led rules (``- **...**``) that
-were added, changed (a reworded lead too) or removed. The agent then compares each with the hub's copy, takes what the
+were added, changed (a reworded lead too) or removed, and the rules that only moved under another heading. The agent then compares each with the hub's copy, takes what the
 hub lacks while keeping the hub's own rules, and marks the templates seen.
 
     template_diff.py            the changes, file by file
@@ -86,6 +86,22 @@ def reworded(a: dict[str, str], b: dict[str, str]) -> dict[str, str]:
     return pairs
 
 
+def moved(a: dict[str, str], b: dict[str, str]) -> dict[str, str]:
+    """{new label: old label} for the rules that kept their lead but now sit under another heading (a section
+    split or regrouped). The lead must match exactly: a rule that both moved and was reworded stays added and
+    removed."""
+    gone: dict[str, list[str]] = {}
+    for old in a:
+        if old not in b and " / " in old:
+            gone.setdefault(old.split(" / ", 1)[1], []).append(old)
+    pairs: dict[str, str] = {}
+    for new in b:
+        lead = new.split(" / ", 1)[1] if " / " in new else ""
+        if new not in a and gone.get(lead):
+            pairs[new] = gone[lead].pop(0)
+    return pairs
+
+
 def compare(old: str, new: str, markdown: bool) -> str:
     """What changed between two versions of a template, in a few words."""
     if not markdown:
@@ -93,12 +109,23 @@ def compare(old: str, new: str, markdown: bool) -> str:
                  if line[:1] in "+-" and not line.startswith(("+++", "---"))]
         return f"{len(lines)} line(s) added or removed"
     a, b = units(old), units(new)
-    renamed = reworded(a, b)
+    shifted = moved(a, b)
+    renamed = reworded({k: v for k, v in a.items() if k not in shifted.values()},
+                       {k: v for k, v in b.items() if k not in shifted})
+    heading = lambda label: label.split(" / ", 1)[0]  # noqa: E731
+    lead = lambda label: label.split(" / ", 1)[1]  # noqa: E731
+    moves: dict[tuple[str, str], list[str]] = {}       # the rules that moved as they were, by (from, to)
+    for new, was in shifted.items():
+        if a[was] == b[new]:
+            moves.setdefault((heading(was), heading(new)), []).append(lead(new))
     parts = []
-    for word, keys in (("added", [k for k in b if k not in a and k not in renamed]),
+    for word, keys in (("added", [k for k in b if k not in a and k not in renamed and k not in shifted]),
                        ("changed", [k for k in b if k in a and a[k] != b[k]]
-                        + [f"{k} (was: {renamed[k].split(' / ', 1)[1]})" for k in renamed]),
-                       ("removed", [k for k in a if k not in b and k not in renamed.values()])):
+                        + [f"{k} (was: {lead(renamed[k])})" for k in renamed]
+                        + [f"{k} (moved from {heading(was)})" for k, was in shifted.items() if a[was] != b[k]]),
+                       ("removed", [k for k in a if k not in b and k not in renamed.values()
+                                    and k not in shifted.values()]),
+                       ("moved", [f"{', '.join(leads)} ({src} → {dst})" for (src, dst), leads in moves.items()])):
         if keys:
             parts.append(f"{word}: " + "; ".join(keys))
     return " | ".join(parts) or "whitespace only"
