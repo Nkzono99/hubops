@@ -2,10 +2,12 @@
 """The repositories developed from the hub, under codes/.
 
     codes.py [list]                                         each code: its checkout, branch and worktrees
-    codes.py add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] [--fork [URL]] --desc TEXT
+    codes.py add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] [--fork [URL] [--follow R]] --desc TEXT
                                                             add a checkout (or clone URL into PATH first)
     codes.py worktree NAME TOPIC [--branch B] [--base REF]  cut a worktree for one change
-    codes.py fork NAME [--owner O] [--url URL] [--apply]    make the checkout a fork: push to your copy, follow the original
+    codes.py fork NAME [--owner O] [--url URL] [--follow R] [--apply]
+                                                            make the checkout a fork: push to your copy, follow the original
+    codes.py follow NAME origin|upstream                    what a fork follows: the copy, or the original (the default)
     codes.py remove NAME                                    drop its links; the checkout, worktrees and records stay
     codes.py tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]   the worktrees that can go, and remove them;
                                                             the checkouts that can follow origin, and fast-forward them
@@ -14,8 +16,8 @@
 
 A code is a directory of the hub, ``codes/NAME`` (``codes/GROUP/NAME`` in a group), that holds
 
-    main        link to the checkout: it follows origin, upstream in a fork (tidy --apply fast-forwards it); nobody works in it
-                and no project points at it
+    main        link to the checkout: it follows origin, upstream in a fork unless set to follow origin (tidy --apply
+                fast-forwards it); nobody works in it and no project points at it
     worktrees   link to the place where its worktrees are made (outside the checkout, beside the others)
     working/    scratch output of checks and builds, one directory per topic (relink does not look inside)
     AGENTS.md   rules of this code for an agent working from the hub (a skeleton the agent fills in)
@@ -50,13 +52,21 @@ environment in use holding it editable); **current** when it is up to date; **ho
 so following origin changes no run; it keeps what agents read in ``codes/NAME/main`` current.
 
 A **fork** is a checkout with a remote named ``upstream``: ``origin`` is your copy, where every push goes
-(``remote.pushDefault``), and ``upstream`` is the original the code follows. There ``worktree`` branches from
-upstream's default branch, ``tidy`` fetches both and counts a branch merged in either default branch, and
-``main`` follows upstream. ``fork NAME --apply`` makes a checkout one: it forks origin on GitHub
+(``remote.pushDefault``), and ``upstream`` is the original the code follows (unless it follows the copy, below).
+There ``worktree`` branches from upstream's default branch, ``tidy`` fetches both and counts a branch merged in
+either default branch, and ``main`` follows upstream. ``fork NAME --apply`` makes a checkout one: it forks origin on GitHub
 (``gh repo fork``, the default branch only; a fork of a private repository stays private) unless ``--url``
 names a copy that exists, renames origin to upstream, adds the copy as origin, sets ``remote.pushDefault`` and
 gh's default repository (so ``gh pr create`` opens on the copy; a pull request to the original says
 ``--repo``). Without ``--apply`` it prints what it would do. ``add --fork`` does the same after adding.
+
+A fork can follow its copy instead, to develop there and feed changes back to the original now and then:
+``follow NAME origin`` (or ``--follow origin`` on ``fork`` and ``add --fork``) sets ``hubops.follow = origin``
+in the checkout's git config, and ``follow NAME upstream`` sets it back. Then ``worktree`` branches from
+origin's default branch, work merges there, ``tidy`` advances ``main`` to it, and a pull request to upstream
+is opened only when asked; a branch still counts as merged in either default branch. For a fork the list
+shows how origin's default branch stands against upstream's (as last fetched) and, when it is only behind,
+how to fast-forward it (``git push origin upstream/main:main`` or ``gh repo sync``); nothing syncs it here.
 
 ``remove`` drops only the links ``main`` and ``worktrees``. The directory of the code keeps its records,
 and ``add NAME PATH`` brings it back. A bare link ``codes/NAME`` to a checkout (allowed by relink) is
@@ -206,9 +216,18 @@ def remotes(repo: Path) -> list[str]:
     return out(repo, "remote").split()
 
 
+FOLLOW = "hubops.follow"   # git config of a fork's checkout: the remote it follows, origin or upstream (the default)
+FOLLOWED = ("origin", "upstream")
+
+
+def is_fork(repo: Path) -> bool:
+    return "upstream" in remotes(repo)
+
+
 def base_remote(repo: Path) -> str:
-    """The remote a code follows: ``upstream`` in a fork (``./hub codes fork``), ``origin`` otherwise."""
-    return "upstream" if "upstream" in remotes(repo) else "origin"
+    """The remote a code follows: in a fork (``./hub codes fork``) ``upstream``, or ``origin`` when the checkout's
+    ``hubops.follow`` says so (``./hub codes follow``); ``origin`` otherwise."""
+    return "upstream" if is_fork(repo) and out(repo, "config", "--get", FOLLOW) != "origin" else "origin"
 
 
 def fetched_remotes(repo: Path) -> list[str]:
@@ -236,21 +255,53 @@ def default_base(repo: Path) -> str:
 
 
 def merged_bases(repo: Path, base: str) -> list[str]:
-    """Where a branch counts as merged: the default branch the code follows and, in a fork, the copy's own."""
+    """Where a branch counts as merged: the default branch the code follows and, in a fork, the other one too."""
     bases = [base] if base else []
-    if base_remote(repo) == "upstream":
-        own = remote_default(repo, "origin")
-        if own and own not in bases:
-            bases.append(own)
+    if is_fork(repo):
+        for remote in FOLLOWED:
+            other = remote_default(repo, remote)
+            if other and other not in bases:
+                bases.append(other)
     return bases
 
 
-def fork_note(repo: Path) -> str:
-    """For a fork: where pushes go and what it follows ('' for a checkout that is not one)."""
-    if base_remote(repo) != "upstream":
+def fork_roles(repo: Path) -> str:
+    """For a fork: where pushes go, what it follows and where its work goes back ('' for a checkout that is not one)."""
+    if not is_fork(repo):
         return ""
-    return (f"fork: push goes to origin {out(repo, 'remote', 'get-url', 'origin')}; "
-            f"follows upstream {out(repo, 'remote', 'get-url', 'upstream')}")
+    mine, up = out(repo, "remote", "get-url", "origin"), out(repo, "remote", "get-url", "upstream")
+    if base_remote(repo) == "origin":
+        return (f"push goes to origin {mine}; follows origin ({FOLLOW}), where work merges; "
+                f"upstream {up} gets changes back by pull request when asked")
+    return f"push goes to origin {mine}; follows upstream {up}"
+
+
+def fork_note(repo: Path) -> str:
+    roles = fork_roles(repo)
+    return f"fork: {roles}" if roles else ""
+
+
+def fork_standing(repo: Path) -> str:
+    """For a fork: how origin's default branch stands against upstream's as last fetched, and what to do about
+    it ('' when either is unknown). Nothing is synced here."""
+    if not is_fork(repo):
+        return ""
+    mine, up = remote_default(repo, "origin"), remote_default(repo, "upstream")
+    counts = out(repo, "rev-list", "--left-right", "--count", f"{mine}...{up}").split() if mine and up else []
+    if len(counts) != 2:
+        return ""
+    ahead, behind = map(int, counts)
+    if not ahead and not behind:
+        return f"{mine} is even with {up} (last fetch)"
+    if not ahead:
+        slug = github_slug(out(repo, "remote", "get-url", "origin"))
+        gh_sync = f", or gh repo sync {slug[0]}/{slug[1]}" if slug else ""
+        return (f"{mine} is {behind} behind {up} (last fetch); sync it (not done here): "
+                f"git -C {repo} push origin {up}:{mine.split('/', 1)[1]}{gh_sync}")
+    if not behind:
+        return f"{mine} is {ahead} ahead of {up} (last fetch): changes not fed back to upstream yet"
+    return (f"{mine} is {ahead} ahead of and {behind} behind {up} (last fetch): changes not fed back to upstream, "
+            f"and upstream's new work comes in by a merge (a worktree that merges {up}), not a fast-forward")
 
 
 # --- records ------------------------------------------------------------------------------------------
@@ -288,6 +339,8 @@ def cmd_add(args: argparse.Namespace) -> int:
         raise CodeError(f"NAME {name!r}: letters, digits, '.', '_' and '-' (not {', '.join(sorted(RESERVED))})")
     if group and not GROUP_RE.fullmatch(group):
         raise CodeError(f"--group {group}: lower_snake_case, nested as a/b")
+    if args.follow and args.fork is None:
+        raise CodeError("--follow goes with --fork (on a fork already added: ./hub codes follow NAME REMOTE)")
     existing = find(name)
     if existing is not None and existing.is_symlink():
         raise CodeError(f"{rel(existing)} is a bare link to a checkout; remove it first (./hub codes remove {name})")
@@ -365,7 +418,7 @@ def cmd_add(args: argparse.Namespace) -> int:
     else:
         print(f"{rel(code)}: already complete")
     if args.fork is not None:
-        return make_fork(code, checkout, url=args.fork, apply=True)
+        return make_fork(code, checkout, url=args.fork, apply=True, follow=args.follow)
     return 0
 
 
@@ -418,7 +471,18 @@ def cmd_worktree(args: argparse.Namespace) -> int:
         up = github_slug(out(checkout, "remote", "get-url", "upstream"))
         mine = github_slug(out(checkout, "remote", "get-url", "origin"))
         pr = (f": gh pr create --repo {up[0]}/{up[1]} --head {mine[0]}:{branch}" if up and mine else "")
-        print(f"{fork_note(checkout)}. A pull request to upstream only when asked{pr}")
+        if base_remote(checkout) == "upstream":
+            print(f"{fork_note(checkout)}. A pull request to upstream only when asked{pr}")
+        else:
+            own, theirs = remote_default(checkout, "origin"), remote_default(checkout, "upstream")
+            if pr and own:
+                pr += f", or --head {mine[0]}:{own.split('/', 1)[1]} to offer all of {own}"
+            lacks = int(out(target, "rev-list", "--count", f"{theirs}..HEAD") or 0) if theirs else 0
+            if lacks:   # cut from the copy's main where it is ahead of upstream's
+                pr += (f" ({branch} holds {lacks} commit(s) that {theirs} lacks, and a pull request of it carries "
+                       f"them too; for this change alone, cut a branch with --base {theirs})")
+            print(f"{fork_note(checkout)}. A pull request for {branch} opens on origin (gh pr create); "
+                  f"one to upstream only when asked{pr}")
     try:
         base = default_base(checkout)
     except CodeError:
@@ -500,8 +564,9 @@ def cmd_list(args: argparse.Namespace) -> int:
                                       else "(removed; records kept)"))
             continue
         print(f"{rel(code)} -> {checkout}  [{describe(checkout)}{behind_note(checkout)}]")
-        if fork_note(checkout):
-            print(f"    {fork_note(checkout)}")
+        for line in (fork_note(checkout), fork_standing(checkout)):
+            if line:
+                print(f"    {line}")
         held = "" if code.is_symlink() else hold_reason(code)
         if held:
             print(f"    main held ({HOLD}): {held}")
@@ -543,24 +608,34 @@ def gh(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["gh", *args], capture_output=True, text=True, cwd=cwd)
 
 
-def make_fork(code: Path, checkout: Path, owner: str = "", url: str = "", apply: bool = False) -> int:
-    """Make CHECKOUT a fork (see the module's docstring): print the plan, or carry it out with APPLY."""
+def make_fork(code: Path, checkout: Path, owner: str = "", url: str = "", apply: bool = False,
+              follow: str = "") -> int:
+    """Make CHECKOUT a fork (see the module's docstring): print the plan, or carry it out with APPLY.
+    FOLLOW (origin or upstream) sets what it follows."""
     name = code.name
     names = remotes(checkout)
     if "upstream" in names:
         mine, up = out(checkout, "remote", "get-url", "origin"), out(checkout, "remote", "get-url", "upstream")
         if not mine:
             raise CodeError(f"{checkout} has an upstream but no origin; add your copy as origin (git remote add origin URL)")
-        if out(checkout, "config", "--get", "remote.pushDefault") == "origin":
-            print(f"{rel(code)} is a fork already: push goes to origin {mine}; follows upstream {up}")
+        pushing = out(checkout, "config", "--get", "remote.pushDefault") == "origin"
+        switch = bool(follow) and out(checkout, "config", "--get", FOLLOW) != follow
+        if pushing and not switch:
+            print(f"{rel(code)} is a fork already: {fork_roles(checkout)}")
             return 0
         if not apply:
-            print(f"{rel(code)} has upstream {up}; ./hub codes fork {name} --apply sends git push to origin {mine} "
-                  "(remote.pushDefault)")
+            plan = ([] if pushing else [f"send git push to origin {mine} (remote.pushDefault)"])
+            plan += [follow_plan(follow)] if switch else []
+            print(f"{rel(code)} has upstream {up}; ./hub codes fork {name} --apply would")
+            for line in plan:
+                print(f"  - {line}")
             return 0
-        git(checkout, "config", "remote.pushDefault", "origin")
-        log_entry(code, "push の先を fork にした（./hub codes fork）", [f"- `remote.pushDefault = origin`（{mine}）。"])
-        print(f"{rel(code)}: git push goes to origin {mine}")
+        if not pushing:
+            git(checkout, "config", "remote.pushDefault", "origin")
+            log_entry(code, "push の先を fork にした（./hub codes fork）", [f"- `remote.pushDefault = origin`（{mine}）。"])
+        if switch:
+            set_follow(code, checkout, follow, "./hub codes fork")
+        print(f"{rel(code)} is a {fork_note(checkout)}")
         return 0
     if "origin" not in names:
         raise CodeError(f"{checkout} has no origin to fork")
@@ -595,8 +670,11 @@ def make_fork(code: Path, checkout: Path, owner: str = "", url: str = "", apply:
         fork_url = github_url(source, target, slug[1])
     plan = ([f"create the fork {create} on GitHub (gh repo fork, the default branch only; "
              "a fork of a private repository is private)"] if create else [])
-    plan += [f"rename the remote origin ({source}) to upstream: main follows it; branches that tracked origin track it",
+    plan += [f"rename the remote origin ({source}) to upstream" + ("" if follow == "origin" else ": main follows it")
+             + "; branches that tracked origin track it",
              f"add origin {fork_url}: git push goes there from every worktree (remote.pushDefault = origin)"]
+    if follow:
+        plan.append(follow_plan(follow))
     if fork_slug:
         plan.append(f"set gh's default repository to {fork_slug}: gh pr create opens on the fork; "
                     "a pull request to upstream says --repo")
@@ -630,18 +708,56 @@ def make_fork(code: Path, checkout: Path, owner: str = "", url: str = "", apply:
         print(f"!! git fetch origin failed: {res.stderr.strip()} (the next tidy fetches it again)", file=sys.stderr)
     if fork_slug and shutil.which("gh"):
         gh("repo", "set-default", fork_slug, cwd=checkout)
-    body = [f"- origin → `{fork_url}`（push の先）、upstream → `{source}`（main が追う）。"
+    if follow:
+        git(checkout, "config", FOLLOW, follow)
+    roles = ("push の先、main が追う", "元。変更は PR で返す") if follow == "origin" else ("push の先", "main が追う")
+    body = [f"- origin → `{fork_url}`（{roles[0]}）、upstream → `{source}`（{roles[1]}）。"
             + (f"`{create}` を GitHub に作った（gh repo fork、既定の branch だけ）。" if create else ""),
-            "- `remote.pushDefault = origin`。upstream への PR は依頼されたときだけ `gh pr create --repo ...` で出す。"]
+            "- `remote.pushDefault = origin`" + (f"、`{FOLLOW} = {follow}`" if follow else "")
+            + "。upstream への PR は依頼されたときだけ `gh pr create --repo ...` で出す。"]
     log_entry(code, "fork にした（./hub codes fork）", body)
-    print(f"{rel(code)} is a fork: push goes to origin {fork_url}; follows upstream {source}")
+    print(f"{rel(code)} is a {fork_note(checkout)}")
     print("  if the hub's AGENTS.md lists this code's origin, write the fork there")
     return 0
 
 
 def cmd_fork(args: argparse.Namespace) -> int:
     code, checkout, _ = in_use(args.name)
-    return make_fork(code, checkout, owner=args.owner, url=args.url, apply=args.apply)
+    return make_fork(code, checkout, owner=args.owner, url=args.url, apply=args.apply, follow=args.follow)
+
+
+def follow_plan(remote: str) -> str:
+    """What following REMOTE means, for a plan line."""
+    if remote == "origin":
+        return (f"follow origin ({FOLLOW} = origin): worktree branches from origin's default branch, work merges "
+                "there and tidy advances main to it; upstream gets changes back by pull request when asked")
+    return (f"follow upstream ({FOLLOW} = upstream): worktree branches from upstream's default branch and tidy "
+            "advances main to it")
+
+
+def set_follow(code: Path, checkout: Path, remote: str, how: str) -> None:
+    """Make the fork at CHECKOUT follow REMOTE (``hubops.follow``) and write it in LOG.md (HOW: the command)."""
+    git(checkout, "config", FOLLOW, remote)
+    base = remote_default(checkout, remote) or f"{remote} の既定 branch"
+    back = ("upstream への PR（変更を返す）は依頼されたときだけ出す。" if remote == "origin" else "")
+    log_entry(code, f"追う先を {remote} にした（{how}）",
+              [f"- `{FOLLOW} = {remote}`。worktree は `{base}` から切り、tidy は main を `{base}` へ進める。{back}"])
+
+
+def cmd_follow(args: argparse.Namespace) -> int:
+    code, checkout, _ = in_use(args.name)
+    if not is_fork(checkout):
+        raise CodeError(f"{rel(code)} is not a fork (no upstream remote) and follows origin; "
+                        f"./hub codes fork {args.name} --follow {args.remote} makes it one")
+    if out(checkout, "config", "--get", FOLLOW) == args.remote:
+        print(f"{rel(code)} follows {args.remote} already: {fork_roles(checkout)}")
+    else:
+        set_follow(code, checkout, args.remote, "./hub codes follow")
+        print(f"{rel(code)} is a {fork_note(checkout)}")
+    standing = fork_standing(checkout)
+    if standing:
+        print(f"    {standing}")
+    return 0
 
 
 # --- tidy ---------------------------------------------------------------------------------------------
@@ -1142,19 +1258,25 @@ def main(argv: list[str]) -> int:
     p.add_argument("--clone", default="", help="clone this URL into PATH first")
     p.add_argument("--fork", nargs="?", const="", default=None, metavar="URL",
                    help="then make it a fork (./hub codes fork NAME --apply); URL: a copy that exists")
+    p.add_argument("--follow", choices=FOLLOWED, default="", help="with --fork: the remote it follows (default upstream)")
     p.add_argument("--desc", default="", help="one line: what it is and who uses it (required for a new code)")
     p = sub.add_parser("worktree", help="cut worktrees/TOPIC on a new branch (and working/TOPIC/)")
     p.add_argument("name", help="NAME of the code")
     p.add_argument("topic", help="TOPIC: the directory under worktrees/ and working/")
     p.add_argument("--branch", default="", help="branch name (default TOPIC; an existing branch is checked out)")
-    p.add_argument("--base", default="", help="where the new branch starts (default origin's default branch; "
-                                             "upstream's in a fork)")
+    p.add_argument("--base", default="", help="where the new branch starts (default the default branch of the "
+                                             "remote it follows: origin, upstream in a fork unless it follows origin)")
     p = sub.add_parser("fork", help="make the checkout a fork: push to your copy (origin), follow the original "
-                                    "(upstream); prints the plan unless --apply")
+                                    "(upstream) or the copy (--follow origin); prints the plan unless --apply")
     p.add_argument("name", help="NAME of the code")
     p.add_argument("--owner", default="", help="the account or organization to fork into (default: gh's user)")
     p.add_argument("--url", default="", help="the URL of a copy that exists (nothing is created on GitHub)")
+    p.add_argument("--follow", choices=FOLLOWED, default="", help="the remote it follows (default upstream)")
     p.add_argument("--apply", action="store_true", help="carry it out")
+    p = sub.add_parser("follow", help="what a fork follows: origin (work merges into the copy, fed back to upstream "
+                                      "by pull request) or upstream (the default); sets hubops.follow at once")
+    p.add_argument("name", help="NAME of the code")
+    p.add_argument("remote", choices=FOLLOWED, help="origin or upstream")
     p = sub.add_parser("remove", help="drop the links main and worktrees; the checkout, worktrees and records stay")
     p.add_argument("name", help="NAME of the code")
     p = sub.add_parser("hold", help=f"keep main where it is: tidy will not advance it ({HOLD} holds the reason)")
@@ -1178,6 +1300,8 @@ def main(argv: list[str]) -> int:
             return cmd_worktree(args)
         if args.cmd == "fork":
             return cmd_fork(args)
+        if args.cmd == "follow":
+            return cmd_follow(args)
         if args.cmd == "remove":
             return cmd_remove(args)
         if args.cmd == "tidy":

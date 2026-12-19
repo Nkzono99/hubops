@@ -12,9 +12,10 @@ project が増えたら `projects/` の下をグループに分けられます�
 |---|---|
 | `./hub attach NAME PATH SIM... [--group G] --desc TEXT` | 既存の runops project か obsops project を `projects/`（`--group` なら `projects/G/`）に加える（obsops では SIM を省ける） |
 | `./hub codes [list]` | hub から開発する repository（`codes/`）の checkout・branch・worktree を一覧する（下の「開発する repository」） |
-| `./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] [--fork [URL]] --desc TEXT` | checkout を `codes/NAME` に加える（link `main`・`worktrees`、`working/`、`AGENTS.md`・`LOG.md` を作って relink） |
+| `./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] [--fork [URL] [--follow R]] --desc TEXT` | checkout を `codes/NAME` に加える（link `main`・`worktrees`、`working/`、`AGENTS.md`・`LOG.md` を作って relink） |
 | `./hub codes worktree NAME TOPIC [--branch B] [--base REF]` | 変更 1 つ分の worktree を `worktrees/TOPIC` に切り、`working/TOPIC/` を作る |
-| `./hub codes fork NAME [--owner O] [--url URL] [--apply]` | checkout を fork の形にする（自分の写しの origin へ push し、元の upstream を追う。下の「fork」）。`--apply` なしでは何をするかを示すだけ |
+| `./hub codes fork NAME [--owner O] [--url URL] [--follow R] [--apply]` | checkout を fork の形にする（自分の写しの origin へ push し、元の upstream を追う。`--follow origin` なら写しを追う。下の「fork」）。`--apply` なしでは何をするかを示すだけ |
+| `./hub codes follow NAME origin\|upstream` | fork が追う先を決める（checkout の git config の `hubops.follow`。すぐ設定して `LOG.md` に書く）。origin は写しで開発して元へ時々 PR で返す形、upstream は既定 |
 | `./hub codes remove NAME` | link だけを消して relink する（checkout、worktree、記録は残る） |
 | `./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]` | 消してよい worktree（merge 済み、変更なし、何も使っていない、N 日（既定 14）触られていない）と、origin に遅れた `main` を示し、`--apply` で worktree と branch を消し、`main` を fast-forward して `LOG.md` に書く。TOPIC はその worktree だけを日数を見ずに扱う（merge した直後に消す） |
 | `./hub codes hold NAME --why TEXT` / `unhold NAME` | tidy が `main` を進めないようにする（理由を `codes/NAME/main.hold` に置き、`LOG.md` に書く）/ 外す |
@@ -160,14 +161,14 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 | 名前 | 中身 |
 |---|---|
-| `main` | checkout への link。checkout は origin を追い（`./hub codes tidy --apply` が fast-forward する）、そこでは作業せず、project からも指さない |
+| `main` | checkout への link。checkout は追う先（origin。fork では upstream か、`follow` で決めた origin）の既定 branch を追い（`./hub codes tidy --apply` が fast-forward する）、そこでは作業せず、project からも指さない |
 | `worktrees` | worktree の置き場への link（checkout の外）。`--worktrees` が無ければ、既に加えた code の置き場と同じ親の下の `NAME`（初めての code なら checkout の隣の `worktrees/NAME`） |
 | `working/` | 検証と build の出力（topic ごとの directory）。relink は中を見ない |
 | `AGENTS.md` | その code の規則（使う project、触ってはいけないもの、採用の仕方）。`add` は `--desc` と repository の `AGENTS.md` の有無から雛形を書き、agent が書き足す |
 | `LOG.md` | 依頼・変更・採用の記録。`add`・`worktree`・`remove` が 1 項目ずつ足す |
 
 - `--clone URL` は PATH（既定は hub の隣の `NAME`）に clone してから加えます。
-- `./hub codes worktree NAME TOPIC` は origin を fetch し、`worktrees/TOPIC` に新しい branch（既定は TOPIC）を `--base`（既定は origin の
+- `./hub codes worktree NAME TOPIC` は origin を fetch し、`worktrees/TOPIC` に新しい branch（既定は TOPIC）を `--base`（既定は追う先の
   既定 branch）から切ります。新しい branch に upstream は設定しません。同じ名前の branch が既にあれば、
   それを checkout します。`working/TOPIC/` も作ります。
 - project が build する simulator の source は、その code の worktree を指します。release の版は動かさない固定の worktree
@@ -184,11 +185,20 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
     - `--url` は既にある写し（GitHub の外でもよい）を使い、何も作りません。
     - `--owner` は写しを作る account か organization です（既定は gh の user）。
     - `add --fork [URL]` は、加えた後に同じことをします。
-  - fork での動き:
+  - fork での動き（既定は upstream を追う）:
     - `worktree` は upstream の既定 branch から切ります。
     - `tidy` は両方を fetch し、どちらかの既定 branch に入った branch を merge 済みとみなし、`main` は upstream に追わせます。
     - `./hub codes` の一覧と `worktree` は、push の先と追う先を示します。
   - 元への PR は依頼されたときだけ出します: `gh pr create --repo OWNER/REPO --head ME:BRANCH`（`worktree` がこの形を示します）。
+  - 写しを追う（写しで開発し、元へは時々返す）: `./hub codes follow NAME origin`（作るときは `fork --follow origin`、
+    `add --fork --follow origin`）が checkout の git config に `hubops.follow = origin` を置きます。戻すのは `follow NAME upstream`。
+    - `worktree` は origin の既定 branch から切り、作業はそこへ merge します（PR は写しに出す。gh の既定の repository は写し）。
+      `tidy` は `main` を origin の既定 branch へ進め、merge 済みの判定は両方の既定 branch のままです。
+    - 元への PR（変更を返す）は依頼されたときだけ: `gh pr create --repo OWNER/REPO --head ME:main`（写しの main ごと）か、
+      1 つの変更だけなら `--base upstream/main` で切った branch から。`worktree` は、切った branch が元に無い commit を含むときそう示します。
+  - `./hub codes` の一覧は、fork では最後の fetch での origin の既定 branch と upstream の既定 branch の差を示します。遅れているだけなら
+    追いつく command（`git -C CHECKOUT push origin upstream/main:main`、GitHub なら `gh repo sync ME/REPO`）を、先に進んでいれば
+    元へ返していない変更があることを示します。同期はしません。
 - `./hub codes tidy` は各 checkout で origin を同時に fetch し（1 つ 60 秒まで。`--no-fetch` で省く）、worktree ごとに remove・decide・keep・prune を示します。remove は、commit が origin の既定
   branch に入っていて、変更（追跡していない file を含む。ignore されたものは除く）が無く、何も使っておらず、`--days`（既定 14）日の
   あいだ commit も index の変更も無いものです。使っているとみなすのは、member の `runops.toml`・`obsops.toml`・case の file が名指しする
@@ -199,7 +209,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
   置き場の外の worktree は `--elsewhere` を付けたときだけ消します。`./hub codes tidy NAME TOPIC --apply` は `worktrees/TOPIC` だけを、
   日数を見ずに（`--days` を付けなければ）扱います。merge した agent が自分の worktree をすぐ消すためのものです。
   `./hub codes worktree` は、作った後に、同じ置き場で remove に当たる worktree があれば名前を挙げます（消しはしません）。
-- `./hub codes tidy` は checkout（`main`）も判定します。advance は、origin の既定 branch にいて、それより遅れていて先には進んでおらず、
+- `./hub codes tidy` は checkout（`main`）も判定します。advance は、追う先の既定 branch にいて、それより遅れていて先には進んでおらず、
   追跡している file の変更が無く、`codes/NAME/main.hold` が無く、進めると中身が変わるものを何も使っていないもの、current は遅れていないもの、
   hold はそれ以外です（理由を示します）。使っているとみなすのは次の 3 つです（どれも、中に切った worktree は数えない。HEAD が別なので）。
   - member の設定の値（`source_repo`・`package`・`executable`）が、checkout か、その中の git が ignore しない path を名指しする（注釈は数えない）。
@@ -215,7 +225,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
   一覧）は出どころの記録なので読みません。使われている Python 環境は、member と論文の `.venv`（`uv run` が使う）、設定か script が
   `…/bin/python`（`activate`・`pip`）を書く環境、user site（`PYTHONUSERBASE`、既定 `~/.local`。どの python からも見える）、uv の tool
   （`UV_TOOL_DIR`）です。editable は `direct_url.json`（pip、uv）と古い `*.egg-link` から読みます。
-  `./hub codes` の一覧は、最後に fetch した origin からの遅れ（`12 behind origin/main`）を添えます（一覧は fetch しません）。
+  `./hub codes` の一覧は、最後に fetch した追う先からの遅れ（`12 behind origin/main`）を添えます（一覧は fetch しません）。
   `./hub codes worktree` は、fetch の後に main が advance なら、そう示します。
 - `./hub codes remove NAME` は link の `main` と `worktrees` だけを消します。`codes/NAME` の記録は残り、`./hub codes add NAME PATH` で
   戻せます。`codes/NAME` 自身が checkout への link のもの（relink が数える形）は一覧と `remove` だけが扱います。
