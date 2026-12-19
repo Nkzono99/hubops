@@ -84,6 +84,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from . import slide_views as sv
+from . import texts
 from .projects import descriptions
 from .hubdir import hub_root
 
@@ -1095,17 +1096,9 @@ def cmd_new(argv: list[str]) -> int:
     day = re.match(r"(\d{4})(\d{2})(\d{2})", args.deck)
     (deck / "cards").mkdir(parents=True)
     (deck / "logs").mkdir()
-    (deck / "INDEX.md").write_text(
-        f"# 進捗スライド {args.deck}\n\n"
-        f"- 題: {args.title or '進捗報告'}\n"
-        f"- 日付: {'/'.join(day.groups()) if day else date.today().strftime('%Y/%m/%d')}\n"
-        f"- 発表者: {presenter}\n"
-        "- 節の表紙: あり\n\n"
-        "この表がスライドの並び順です。節は project ごとで、追加日に関係なくその project の節に入れます。\n"
-        "内容の正本は各 card の `card.toml` で、タイトルと区分の列はその写しです。\n"
-        "`_library/` で始まる card は使い回す素材、それ以外は `cards/` にあります。\n"
-        "各節の前に、表示名と説明の表紙が 1 枚入ります（「節の表紙: なし」で入れない）。\n"
-        "2 枚目の「今回行ったこと」には、新規の card がある節の表示名と、その節の「要点」（今回の結果を 1 行で）が出ます。\n", encoding="utf-8")
+    (deck / "INDEX.md").write_text(texts.file(
+        "slides/INDEX.md", deck=args.deck, title=args.title or texts.word("slides.title"),
+        date="/".join(day.groups()) if day else date.today().strftime("%Y/%m/%d"), presenter=presenter), encoding="utf-8")
     print(f"created {deck}")
     if active:
         print("other decks in progress: " + ", ".join(p.name for p in active))
@@ -1199,26 +1192,14 @@ def cmd_add(argv: list[str]) -> int:
             name = f"{Path(name).stem}-{len(blocks) + 1}{Path(name).suffix}"
         shutil.copy2(path, cdir / name)
         origin = origin_of(path)
-        blocks.append(f"[[figures]]\nfile = {toml_str(name)}\nfrom = {toml_str(origin)}        # 元の図（実体の path）\n"
-                      f"sha256 = {toml_str(sha256(path))}\n"
-                      '# layout = "full"          # 図を頁いっぱいに見せる枚（文は 1 行まで）。"bleed" は題も出さない\n'
-                      '# stage = "全体像"          # 節の中の位置（設定・全体像・測る場所・指標）。ページ番号の左に小さく出る\n'
-                      '# inset = "cards/x/inset.png"   # 測った場所などの小さな図。inset_at = "top-right" などで図の隅に大きく置ける\n'
-                      '# ai_image = "道具の名前"   # 画像生成 AI で作った絵なら書く（スライドに印が出る）\n'
-                      '# movie = "x.webp"         # HTML 版で図の場所に流す動画（mp4・webm・gif・webp）。PDF には file の静止画が出る\n'
-                      '# interactive = "x.html"   # HTML 版で図の場所に置く触れる図（1 つの HTML）。PDF には file の静止画が出る\n')
+        blocks.append(texts.file("slides/figure.toml", file=toml_str(name), origin=toml_str(origin),
+                                 sha256=toml_str(sha256(path))))
     kind = "recap" if args.recap or args.library else "new"
-    card = (f"section = {toml_str(args.section)}\nkind = {toml_str(kind)}          # new（新規）| recap（おさらい）\n"
-            + f"title = {toml_str(args.title)}        # 1 行に収まる短い語句。結果が言えるなら結果の形で\nadded = {toml_str(today)}\n\n"
-            + "[text]              # 主張を 1〜2 文で。合わせて 80 字、数値は 2 個までが目安\n"
-            + 'look = ""           # 図の見方のうち、図に書けないことだけ\n'
-            + 'found = ""          # 分かったこと。**鍵になる語句** は色が付く\n'
-            + 'open = ""           # 疑問、または次にやること\n'
-            + 'limits = ""         # 単一 seed など、結果の限界（小さく出る）\n\n'
-            + ("\n".join(blocks) if blocks else "# [[figures]]\n# file = \"fig.png\"\n")
-            + "\n# 出どころ（スライドには出さない）\n[source]\n")
+    card = texts.file("slides/card.toml", section=toml_str(args.section), kind=toml_str(kind),
+                      title=toml_str(args.title), added=toml_str(today),
+                      figures="\n".join(blocks) if blocks else '# [[figures]]\n# file = "fig.png"\n')
     (cdir / "card.toml").write_text(card, encoding="utf-8")
-    append_row(deck, args.section, ref, kind, args.title or "（タイトル未記入）", today,
+    append_row(deck, args.section, ref, kind, args.title or texts.word("slides.untitled"), today,
                descriptions(hub_root()).get(args.section, ""))
     print(f"created {cdir / 'card.toml'}" + (f" with {len(figures)} figure(s)" if figures else ""))
     print("next: write title and [text] in card.toml, build, then open the PNG of the new slide")

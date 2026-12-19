@@ -10,6 +10,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .. import texts
 from ..hubdir import hub_root
 from ..projects import member_tool
 from ..sections import RESEARCH_NOTE_MARK, note_insert_at, research_note, block as section_block
@@ -31,80 +32,9 @@ from .cmd_agent import no_runs_for_obsops
 
 # ---------------------------------------------------------------- research mode: commands
 
-CHARTER_SKELETON = """# charter: {name}
+# The files research init makes (templates/research/), each written once and then the person's or the agent's.
+SKELETONS = {"charter": "research/CHARTER.md", "plan": "research/PLAN.md", "inbox": "research/INBOX.md"}
 
-人が書き、hub auto の研究モードの agent は読むだけにする（変えると tick の後に戻され、hub auto が pause する）。
-数値で照らす部分（固定値、予算、期間）は hub の `auto/config.toml` の `[research.{name}]` に置く。
-「必須」と書いた節は gate か人が守る。それ以外は目安で、agent は理由を LOG に書けば外れてよい。
-project の中で、決めた計算資源の枠の中なら、必須でない規則は強くしない。
-
-## 目的
-
-## 問い（目安）
-
-- Q1: …（答えが出たとする判定: 指標、閾値、比べる対照）
-- Q2: …
-
-## 固定する条件（必須）
-
-問いを決める物理パラメータの値と単位、simulator、基準 run（人が smoke を通したもの）。
-入力の値で照合する固定値（`[research.{name}.fixed]`）は、問いそのものを決める値だけにする。条件を変えた比較が研究の中身なら
-置かなくてよく、そのときは「何を対象にし、結論をどの値に直して書くか」をここに書く。
-
-## 動かしてよいもの
-
-固定する条件のほかは agent が決める（格子、箱、境界、時間、粒子数、数値解法、診断、project 内のパッチ）。
-
-## 対照として成り立つ条件（目安）
-
-smoke の合否にする物理条件の初めの案。agent は物理の根拠（独立解、見積もり）があれば直してよく、直した基準と根拠を
-LOG に書いてから使う。
-
-## 成果物
-
-LOG、notes、解析 README、いまの答えの表（`research/RESULTS.md`）、週報（`research/weekly/`）、
-最終報告（`research/REPORT.md`）。論文は agent が書かない。論文を結び付けたとき（`[research.{name}]` の `paper`）は、
-別の agent（書く役）が論文の `BRIEF.md` を結果から書き、研究の agent はそれを読んで計画に反映する。
-
-## agent が決めないこと（必須）
-
-charter と `auto/config.toml` の変更、固定する条件を変えた計算、枠を超える投入、共有の simulator や他の project・論文への変更。
-
-## 終わり方
-
-- 目的に答える絵が描けたら、終わりを申告して（`hub auto finish`）REPORT を書く。絵とは、(a) 閾値の内か外かではなく曲線とその幅で示し、
-  (b) なぜそうなるかの機構を基準になる解や見積もりと照らして説明し、(c) 幾何・箱・時刻などの近似に頼る結論を区別したもの。
-- 問いの判定を満たしただけでは終えない。判定は進み具合の目安で、満たした後も、PLAN の「面白くなりそうな線」から採った問いが
-  残り、枠と期間があれば続ける。残す問いは、残す理由を REPORT に書く。
-- 期間が終わった、総額を使った（総額を使い切ったら終わりを申告する）。
-- 2 週続けてどの問いにも進展が無い。そのときは自分の投入を hold して人に方針を聞く。
-- 最終報告の後、延長するか終えるかは人が決める（`./hub auto research extend`・`close`）。
-"""
-
-PLAN_SKELETON = """# 計画（最終更新: まだ無い）
-
-hub auto の研究モードの agent が毎回書き直す（200 行以内）。
-
-## 問いの状態
-
-## 今の仮説
-
-## 点検
-
-## 面白くなりそうな線
-
-## 次の実験
-
-## 今週の配分
-
-## 人の答え待ちの線
-"""
-
-INBOX_SKELETON = """# INBOX
-
-人から研究モードの agent への書き込み。1 件を `- ` で始まる 1 行で書く（`./hub auto tell {name} "..."` でも足せる）。
-agent は次の tick で読み、対応した行の末尾に「→ 済 T…（対応）」を足す。
-"""
 
 def add_research_note(path: Path, name: str) -> bool:
     """Put the research-mode note into the member's ``## runops hub`` section, or bring an older one up to date."""
@@ -295,12 +225,12 @@ def cmd_research(args) -> int:
         rs, _ = research_or_note(config, args.name)
         charter = path / (rs["charter"] if rs else RESEARCH_DEFAULTS["charter"])
         made = []
-        for target, body in ((charter, CHARTER_SKELETON), (path / "research" / "PLAN.md", PLAN_SKELETON),
-                             (path / "research" / "INBOX.md", INBOX_SKELETON)):
+        for target, skeleton in ((charter, SKELETONS["charter"]), (path / "research" / "PLAN.md", SKELETONS["plan"]),
+                                 (path / "research" / "INBOX.md", SKELETONS["inbox"])):
             if target.exists():
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(body.format(name=args.name), encoding="utf-8")
+            target.write_text(texts.file(skeleton, name=args.name), encoding="utf-8")
             made.append(str(target.relative_to(path)))
         weekly = path / "research" / "weekly"
         if not weekly.exists():
@@ -415,7 +345,7 @@ def cmd_tell(args) -> int:
     inbox = path / "research" / "INBOX.md"
     if not inbox.exists():
         inbox.parent.mkdir(parents=True, exist_ok=True)
-        inbox.write_text(INBOX_SKELETON.format(name=args.name), encoding="utf-8")
+        inbox.write_text(texts.file(SKELETONS["inbox"], name=args.name), encoding="utf-8")
     text = " ".join(args.text.split())
     with open(inbox, "a", encoding="utf-8") as handle:
         handle.write(f"- {now():%Y-%m-%d %H:%M} {text}\n")

@@ -10,7 +10,7 @@ from .roster import pick_readers
 from .research import file_sha, research_settings, research_state, save_research_state
 from .triggers import REVIEW_ITEM, answer_trigger, review_open
 from .agents import ask_reader, run_role
-from .prompts import DIRECTIONS_HEAD, REVIEW_HEAD, directions_prompt, paper_prompt, review_prompt
+from .prompts import directions_head, directions_prompt, paper_prompt, review_head, review_prompt
 from .records import commit_agent_changes, git_changes
 
 
@@ -65,7 +65,7 @@ def run_review(config: dict, work: dict, tick: str, tick_dir: Path, should_stop,
     if not result["stopped"] and not result["failed"]:
         out = project / "research" / "reviews" / f"{at:%Y-%m-%d}-{tick}.md"
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(REVIEW_HEAD.format(tick=tick, at=at, reader=result["reader"]) + text + "\n", encoding="utf-8")
+        out.write_text(review_head(tick, at, result["reader"]) + text + "\n", encoding="utf-8")
         path = str(out.relative_to(project))
     add_reader_minutes(name, at, minutes, review_at=stamp(at), review_log_sha=log_sha, review_log_lines=log_lines)
     ledger_add(event="review", tick=tick, project=name, exit=result["exit"],
@@ -111,7 +111,7 @@ def run_directions(config: dict, work: dict, tick: str, tick_dir: Path, should_s
         text = result["last"].strip()
         out = project / "research" / "directions" / f"{at:%Y-%m-%d}-{tick}-{reader}.md"
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(DIRECTIONS_HEAD.format(tick=tick, at=at, reader=reader) + text + "\n", encoding="utf-8")
+        out.write_text(directions_head(tick, at, reader) + text + "\n", encoding="utf-8")
         files.append(out)
         ledger_add(event="directions", tick=tick, project=name, reader=reader, minutes=result["minutes"],
                    items=sum(1 for line in text.splitlines() if REVIEW_ITEM.match(line)),

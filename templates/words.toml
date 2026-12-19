@@ -1,0 +1,138 @@
+# Short sentences the code chooses between (lib/hubops/texts.py). Most go into the agents' prompts, in the
+# places of the prompt files (auto_*.md) that the code fills; a few are optional lines of a skeleton file
+# (templates/research/, slides/, codes/). $name is filled by the code; every $name a sentence holds must be
+# one the code gives, or the prompt is not built (the tests render them all). Write $$ for a dollar sign.
+# Change the wording here; change which sentence is chosen, or what fills it, in the code.
+
+[common]
+none = "なし"
+none_item = "- なし"
+not_yet = "（まだ無い）"
+first_time = "（初回なので無い）"
+joiner = "、"
+
+# ---------------------------------------------------------------- the tick prompt (auto_tick.md)
+
+[tick]
+on = "この project では有効"
+off = "この project では無効。必要なら提案に回す"
+hold = "投入は hold 中（$hold）。解析と記録は進め、継続・派生・分岐は作らない。hold の理由に反しない提案と質問はよい"
+accepted = "- #$id（$kind、見積もり $core_h core-h）$title: $why"
+
+# How an agent sends an analysis job, by scheduler ($tool: the first of [site] submit_tools).
+[submit]
+joiner = "・"
+analysis = "`$tool`"
+pbs_analysis = "`qsub SCRIPT`（script の `#PBS` の行に `-q QUEUE`、`-l select=N:nsockets=S[:mpiprocs=M][:ompthreads=T]`、`-l walltime=H:MM:SS`、`-W group_list=$groups` を 1 行に 1 つずつ書き、qsub には option を付けない。`-N`・`-j`・`-o`・`-e` も書ける。ほかの `#PBS` の行と GPU は拒否される$relay）"
+pbs_relay = "。投入は hub auto が sandbox の外で行うので、答えまで数秒待つ"
+pbs_groups_joiner = " か "
+pbs_no_groups = "（[site] groups に無いので投入できない）"
+analysis_limit = "$partitions、$max_cores コア以内$per_socket、$max_hours 時間以内"
+pbs_per_socket = "（PBS は nodes × nsockets × $cores_per_socket コアで数える）"
+
+# ---------------------------------------------------------------- the research prompt (auto_research.md)
+
+# The words of the research prompt that differ between a runops project and an obsops one (analysis jobs only).
+[tool.runo]
+tool_name = "runops"
+context_cmd = "runo context"
+run_writes = '`runo new` で作る run、自分の run と仕事の一覧の run への `runo note RUN "..." --by hub-auto`'
+stop_own = "`cancel-own` で止めるか、"
+
+[tool.obso]
+tool_name = "obsops"
+context_cmd = "obso context"
+run_writes = '`obso run`・`obso rerun` で作る run（`--why` は `[research $tick]` で始める。hub auto はこの頭で自分の run と人の run を見分ける）、自分の run と仕事の一覧の run への `obso note RUN "..." --by hub-auto`'
+stop_own = ""
+
+# Why the research agent woke (one line per trigger kind; an unknown kind is shown as it is).
+[trigger]
+completed = "completed（記録の無い run の完了・失敗。自分の run も人の run も解析する）"
+early = "early（起動後に進捗が動かない run。2 節）"
+plan = "plan（次の実験を計画して投入する。3 節）"
+weekly = "weekly（週の振り返り。7 節）"
+inbox = "inbox（人の書き込み。5 節）"
+people = "people（人が run か LOG の記録を足した。下の「人が足した run と記録」と 5 節）"
+answer = "answer（別の agent の点検・見どころに答える。6 節）"
+final = "final（期間が終わった、または終わりを申告した。8 節の最終報告だけを書く）"
+brief = "brief（結び付いた論文の BRIEF が変わった。9 節）"
+
+[trigger_detail]
+early_run = "  - $id（$label、job $job_id、開始 $started、進捗 $progress）"
+answer_review = "点検"
+answer_directions = "見どころ"
+answer_head = "  - ${what}の file: `$path`。答えていない項目の書き出し:"
+final_active = "  - まだ待機・実行中の自分の run: $runs"
+
+# People's runs and LOG entries that the research agent should know of.
+[people]
+new_run = "- 新しい run $id（$status、$label、作成 $created、$by）: $why"
+new_heading = "- 新しい記録 LOG.md $line 行目: $text"
+run = "- 人の run $id（$status、$label）: $why"
+no_why = "why なし"
+
+# Where the research term stands ($days_left: days to its end).
+[phase]
+running = "進行中（期間の終わりまで $days_left 日。最後の $wrapup_days 日は収束にあて、新しい線を開かない）"
+wrapup = "収束（期間の終わりまで $days_left 日）。新しい問いと新しい線は開かない。結論の幅を確かめる計算と、保存済みの出力の解析を先にする。walltime が期間の終わりを越える run は gate が通さない。`research/RESULTS.md` を最終の形に近づける"
+ending = "終わり（期間が終わった、または終わりを申告した）。投入はできない。残った自分の run の解析と記録だけをし、final が来たら最終報告を書く"
+ended = "最終報告の後。人が延長するか終えるかを決めるまで、遅れて終わった run の解析と INBOX への応答だけをする"
+
+[paper_note]
+none = "なし（この研究に論文は結び付いていない）"
+linked = "`$paper`（読むだけ。書くのは別の agent「書く役」）。$claim"
+claim = "いまの主張: 「$claim」。`$brief` の「主要な発見」「載せないもの」「これから要る計算」を、次の一手を決める前に読む（9 節）"
+no_brief = "BRIEF はまだ書かれていない"
+
+# The charter's numbers from [research.NAME].
+[numbers]
+base_run = "- 基準 run: $base_run"
+base_unset = "未設定（smoke だけ投入できる）"
+base_unset_short = "（未設定）"
+fixed = "- 固定する値:"
+fixed_none = "  - なし"
+others = "- 固定する値のほかの key は、どれも変えてよい"
+
+# ---------------------------------------------------------------- the readers' and the writer's prompts
+
+# The runs table of the review and directions prompts.
+[runs_table]
+head = """| run | 作成 | 状態 | run_dir | 資源（p×c、walltime） | 親 | why（先頭） |
+|---|---|---|---|---|---|---|"""
+by_auto = "auto"
+by_base = "基準"
+by_people = "人"
+size = "$processes×$cores、$walltime"
+analysis = "解析 $scope"
+
+[review]
+log_since = "前回の点検（$at）の後に足されたのは $line 行目から。そこを中心に、結論が前の見出しに頼っていれば前も読む。"
+first = "初回なので全体の見出しを読む。"
+
+[directions]
+last = "$files（$at）"
+
+# Which turn of the writer (書く役) this is.
+[writer]
+final = "最終。研究の期間が終わり、実験の agent が `research/REPORT.md` を書いた。それも読み、BRIEF を期間の終わりの状態にする（発見の状態、載せないもの、「これから要る計算」は投稿前に要る確認だけを残す）"
+update = "更新。前に書いたのは $by。それより後の結果で BRIEF を直す"
+by_unknown = "対話の session か人"
+first = "初回。BRIEF はまだ雛形なので、いま手元にある結果から初めて書く"
+
+# ---------------------------------------------------------------- the digest prompt (auto_digest.md)
+
+[digest]
+research = "- `$name`: $path$paper"
+paper = "（論文 $paper）"
+no_research = "（研究モードの project は無い）"
+first_mail = "（まだ無い。今回が初回）"
+no_reports = "（この間に報告のある tick は無い）"
+
+# ---------------------------------------------------------------- optional lines of skeleton files
+
+[codes]
+repo_rules = "repository 自身の規則は worktree の `AGENTS.md` にあり、そちらにも従う。"
+
+[slides]
+title = "進捗報告"
+untitled = "（タイトル未記入）"

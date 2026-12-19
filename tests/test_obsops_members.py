@@ -222,8 +222,8 @@ class ObsopsMemberTest(unittest.TestCase):
             self.assertNotIn("<!-- tool:", body)
             self.assertNotIn("<!-- /tool -->", body)
             words = set(re.findall(r"\$(\w+)", body))
-            self.assertTrue({w for w in auto.TOOL_WORDS[tool]} <= words | {"tick"})
-        self.assertEqual(set(auto.TOOL_WORDS["runo"]), set(auto.TOOL_WORDS["obso"]))
+            self.assertTrue(set(auto.table(f"tool.{tool}")) <= words | {"tick"})
+        self.assertEqual(set(auto.table("tool.runo")), set(auto.table("tool.obso")))
         self.assertEqual(auto.tool_blocks("a\n<!-- tool:runo -->\nb\n<!-- /tool -->\n<!-- tool:obso -->\nc\n"
                                           "<!-- /tool -->\nd\n", "obso"), "a\nc\nd\n")
 

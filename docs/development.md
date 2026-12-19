@@ -24,6 +24,14 @@ cd hubops
 - member の種類（runops・obsops）で違うこと（simulation の run の有無、安全網、`list` の flag、skill、run の job script、
   manifest の `origin`、hub 節の写し）は `hubops.projects.MemberType` の表に名前を付けて置き、ほかの module は `member_type(path)` の
   値を見ます。種類を足すときはこの表に 1 行足し、command の違い（`TOOL list` の出力など）を確かめます。
+- 文章は code に書かず `templates/` に置き、`hubops.texts` で読みます。agent への prompt は `templates/auto_*.md`。
+  一度だけ書いて人か agent が埋める雛形（`research/CHARTER.md`・`PLAN.md`・`INBOX.md`、点検と見どころの見出し、slides の `INDEX.md`・`card.toml`、
+  codes の `AGENTS.md`・`LOG.md`）は `templates/research/`・`slides/`・`codes/` の file で、`texts.file(NAME, **fields)` が読みます。
+  code が場合に応じて選ぶ短い文（trigger や期間の段階の説明、tool ごとの言い回し、prompt に並べる一覧の行、雛形の任意の行）は
+  `templates/words.toml` に名前を付けて置き、`texts.word("phase.wrapup", days_left=...)` で読みます。
+  どちらも `$name` を厳密に埋めます（code が渡さない欄があれば失敗する）。`tests/test_texts.py` が、code が名指す語が在ること、使われない語・雛形が無いこと、
+  雛形が全部埋まることを確かめます。code に残すのは、code が読み取る目印（`## 主張`、`smoke 合格:`）と、data と一体の 1 行の記録
+  （`LOG.md` の行、予算の行、slides の警告、command の出力）です。文言を直すときは `templates/` だけを変え、どの文を選ぶか・何で埋めるかを変えるときに code を変えます。
 - `lib/slidestyle/` は slides の card の作図（`make_fig.py`）が path で読むので、package の外に置きます。
 - Python は `uvx` 仮想環境への symlink を解決して `.hub/python` に記録し、通常の Python 3.11 以上も利用できます。
 - `vscode/` は hub を VS Code で見るための拡張の試作です（project の一覧、hub auto の対象と設定、エクスプローラーの印、
