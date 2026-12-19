@@ -8,6 +8,7 @@
     codes.py remove NAME                                    drop its links; the checkout, worktrees and records stay
     codes.py tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]   the worktrees that can go, and remove them;
                                                             the checkouts that can follow origin, and fast-forward them
+    codes.py hold NAME --why TEXT | unhold NAME             keep tidy from advancing main, or let it again
     (./hub codes ...; add and remove relink afterwards)
 
 A code is a directory of the hub, ``codes/NAME`` (``codes/GROUP/NAME`` in a group), that holds
@@ -29,20 +30,21 @@ from ``--base`` (origin's default branch unless given), without setting an upstr
 If the branch already exists, it is checked out instead. The command also makes ``working/TOPIC/``.
 
 ``tidy`` sorts every worktree of a code (after fetching origin in every checkout at once, 60 s at most): **remove** when its commits are in
-origin's default branch, it has no uncommitted change, no member's config names it (``runops.toml``,
-``obsops.toml`` and the case files, values and comments alike) and nothing touched it for ``--days``
+origin's default branch, it has no uncommitted change, nothing uses it and nothing touched it for ``--days``
 (14); **decide** when its branch is on origin but not merged (an open or dropped pull request, a pin of
-an unreleased commit); **keep** otherwise (named by a project, inside a project, uncommitted changes,
-commits only here, recent, locked). With TOPIC, only ``worktrees/TOPIC`` (and the checkout) is judged, and its age does not
+an unreleased commit); **keep** otherwise (used, inside a project, uncommitted changes, commits only here,
+recent, locked). A worktree is used when a member's config names it (``runops.toml``, ``obsops.toml`` and
+the case files, values and comments alike), a script of a member, a paper or the hub writes it out, or a
+Python environment in use holds an editable install of it (see ``main_users`` and ``read_uses``). With TOPIC, only ``worktrees/TOPIC`` (and the checkout) is judged, and its age does not
 count unless ``--days`` is given (the agent that merged it removes it at once, and ``main`` follows the merge). ``--apply`` removes the worktrees marked remove in the code's
 ``worktrees`` place (``--elsewhere``: also those left elsewhere by older work) with ``git worktree remove``,
 deletes their branches, drops an empty ``working/TOPIC/`` and writes the list in LOG.md. It never forces:
 a worktree that is not clean stays.
 
 ``tidy`` also judges each checkout (``main``): **advance** when it is on origin's default branch, behind it
-and not ahead, has no change to a tracked file, and no member's config value (``source_repo``, ``package``,
-``executable``) names the checkout or a path in it that is neither in a linked worktree nor ignored by git; **current** when it is
-up to date; **hold** otherwise. ``--apply`` fast-forwards the checkouts marked advance (``git merge
+and not ahead, has no change to a tracked file, no ``main.hold`` (``hold NAME --why`` writes the reason
+there) and nothing runs its code (``main_users``: a config value or a script naming a path in it, an
+environment in use holding it editable); **current** when it is up to date; **hold** otherwise. ``--apply`` fast-forwards the checkouts marked advance (``git merge
 --ff-only``; an untracked file in the way stops it) and writes it in LOG.md. Nothing builds from ``main``,
 so following origin changes no run; it keeps what agents read in ``codes/NAME/main`` current.
 
@@ -53,8 +55,10 @@ listed and removed too, but ``add`` turns nothing into one.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
+import site
 import subprocess
 import sys
 import time
@@ -62,9 +66,11 @@ import tomllib
 from collections import Counter
 from datetime import date
 from pathlib import Path
+from typing import NamedTuple
+from urllib.parse import unquote, urlparse
 
 from . import texts
-from .projects import GROUP_RE, MARKERS, member_paths
+from .projects import GROUP_RE, MARKERS, member_paths, paper_paths
 from .hubdir import hub_root
 
 
@@ -356,10 +362,13 @@ def cmd_worktree(args: argparse.Namespace) -> int:
         base = default_base(checkout)
     except CodeError:
         base = ""
-    verdict, _, behind = judge_main(checkout, base, member_refs())
+    uses = read_uses()
+    verdict, why, behind = judge_main(checkout, base, uses, code)
     if verdict == "advance":
         print(f"main is {behind} commit(s) behind {base} and can follow it: ./hub codes tidy {args.name} --apply")
-    spare = removable_here(checkout, wt, skip=target)
+    elif verdict == "hold" and behind:
+        print(f"main stays {behind} commit(s) behind {base}: {why.split(', ', 1)[-1]}")
+    spare = removable_here(checkout, wt, uses, skip=target)
     if spare:
         print(f"{len(spare)} other worktree(s) in {wt} can go ({', '.join(spare)}): ./hub codes tidy {args.name} --apply")
     return 0
@@ -391,6 +400,32 @@ def cmd_remove(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_hold(args: argparse.Namespace) -> int:
+    code, checkout, _ = in_use(args.name)
+    why = " ".join(args.why.split())
+    if not why:
+        raise CodeError("--why says what must not change under it (who runs main, and until when)")
+    again = (code / HOLD).is_file()
+    (code / HOLD).write_text(why + "\n", encoding="utf-8")
+    log_entry(code, "main を止めた（./hub codes hold）", [f"- tidy は main を進めない（{describe(checkout)}）: {why}"])
+    print(f"{'still held, reason replaced' if again else 'held'}: tidy leaves {rel(code)}/main at {describe(checkout)} "
+          f"({rel(code / HOLD)}); ./hub codes unhold {args.name} lets it follow origin again")
+    return 0
+
+
+def cmd_unhold(args: argparse.Namespace) -> int:
+    code = find(args.name)
+    if code is None or code.is_symlink():
+        raise CodeError(f"no code directory {args.name} under codes/")
+    held = hold_reason(code)
+    if not held:
+        raise CodeError(f"{rel(code)}/main is not held")
+    (code / HOLD).unlink()
+    log_entry(code, "main の止めを外した（./hub codes unhold）", [f"- 外した理由: {held}"])
+    print(f"{rel(code)}/main follows origin again at the next ./hub codes tidy --apply")
+    return 0
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     found = entries()
     if not found:
@@ -404,6 +439,9 @@ def cmd_list(args: argparse.Namespace) -> int:
                                       else "(removed; records kept)"))
             continue
         print(f"{rel(code)} -> {checkout}  [{describe(checkout)}{behind_note(checkout)}]")
+        held = "" if code.is_symlink() else hold_reason(code)
+        if held:
+            print(f"    main held ({HOLD}): {held}")
         wt = None if code.is_symlink() else link_target(code / "worktrees")
         if wt is None:
             print("    no worktrees place" + ("" if code.is_symlink() else f" (./hub codes add {code.name} fills it in)"))
@@ -467,38 +505,185 @@ def named_paths(project: Path, data: dict) -> list[Path]:
     return paths
 
 
-def member_refs() -> list[tuple[str, Path, str, list[Path]]]:
-    """(name, real root, text of its config files, paths they name) of every member, set-aside ones too."""
+class Ref(NamedTuple):
+    """A member, a paper or the hub, as tidy reads them."""
+    name: str           # the member's name, papers/NAME, or "the hub"
+    root: Path          # its real directory
+    text: str           # its config files (runops.toml / obsops.toml and the case files), comments included
+    paths: list[Path]   # what its simulators' source_repo / package / executable name
+    mentions: frozenset[str]   # the absolute paths its tracked scripts and settings write out
+
+
+class Uses(NamedTuple):
+    """What may use a checkout or a worktree: the members, papers and hub, and the Python environments
+    in use with the editable installs in each."""
+    refs: list[Ref]
+    envs: dict[Path, list[str]]                  # environment -> who runs it
+    installs: dict[Path, list[tuple[str, Path]]]  # environment -> (distribution, real source directory)
+
+
+SCRIPT_SUFFIXES = frozenset({".py", ".sh", ".bash", ".zsh", ".mk", ".jl", ".r", ".R", ".m", ".ipynb",
+                             ".slurm", ".pbs", ".job"})
+SCRIPT_NAMES = frozenset({"Makefile", "makefile", "GNUmakefile", "Justfile", "justfile"})
+SCRIPT_BYTES = 512 * 1024
+RECORD_PARTS = frozenset({"runs", "results", "_archive", "_retired", ".hub"})   # run records, outputs, set aside
+DOC_SUFFIXES = frozenset({".md", ".rst", ".txt", ".tex", ".pdf", ".html"})     # read by people, not run
+PATH_CHARS = r"[^\s'\"`;,:()\[\]{}<>|&*?$\\=（）「」『』【】、。，．：；]"
+MENTION_RE = re.compile(rf"(?<![A-Za-z0-9._~$}}-])/{PATH_CHARS}+")
+ENV_RE = re.compile(r"(/.+?)/bin/(?:python[0-9.]*|activate|pip[0-9.]*)")
+
+
+def mentions(text: str) -> set[str]:
+    """The absolute paths written out in TEXT (a trailing dot or slash dropped)."""
+    return {m.rstrip("./") for m in MENTION_RE.findall(text) if len(m.rstrip("./")) > 1}
+
+
+def script_mentions(root: Path, skip: set[Path] = frozenset()) -> frozenset[str]:
+    """The absolute paths written out in the scripts ROOT tracks in git (``git ls-files``: ``*.py``, ``*.sh``,
+    Makefiles, notebooks, job scripts): where it may run a checkout's code. Settings and records are left out
+    (a member's config files are read as such; a slide's ``card.toml`` or a paper's source list only records
+    where things came from), as are run records, outputs and what was set aside (``runs/``, ``results/``,
+    ``_archive/``, ``_retired/``, ``.hub/``), files over 512 KiB and the files in SKIP. A directory outside git
+    gives nothing."""
+    res = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        return frozenset()
+    found: set[str] = set()
+    for name in res.stdout.split("\0"):
+        path = Path(name)
+        if (not name or RECORD_PARTS.intersection(path.parts[:-1]) or root / path in skip
+                or not (path.suffix in SCRIPT_SUFFIXES or path.name in SCRIPT_NAMES)):
+            continue
+        try:
+            if (root / path).stat().st_size <= SCRIPT_BYTES:
+                found |= mentions((root / path).read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    return frozenset(found)
+
+
+def member_refs() -> list[Ref]:
+    """Every member (set-aside ones too) with its config files, the paths they name and its scripts; every
+    paper and the hub with their scripts."""
+    hub = hub_root()
     refs = []
-    for link in member_paths(hub_root(), shelved=True):
+    for link in member_paths(hub, shelved=True):
         root = link.resolve()
-        texts, paths = [], []
-        for f in config_files(root):
+        files = config_files(root)
+        texts_, paths = [], []
+        for f in files:
             try:
                 text = f.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            texts.append(text)
+            texts_.append(text)
             try:
                 paths += named_paths(root, tomllib.loads(text))
             except tomllib.TOMLDecodeError:
                 pass
-        refs.append((link.name, root, "\n".join(texts), paths))
+        refs.append(Ref(link.name, root, "\n".join(texts_), paths, script_mentions(root, set(files))))
+    for link in paper_paths(hub, shelved=True):
+        if link.exists():
+            refs.append(Ref(f"papers/{link.name}", link.resolve(), "", [], script_mentions(link.resolve())))
+    refs.append(Ref("the hub", hub.resolve(), "", [], script_mentions(hub)))
     return refs
 
 
-def users(path: Path, refs: list) -> list[str]:
-    """The members that hold, name or mention the worktree at PATH."""
+def uv_tools() -> Path:
+    """Where uv keeps its tools' environments."""
+    if os.environ.get("UV_TOOL_DIR"):
+        return Path(os.environ["UV_TOOL_DIR"])
+    data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(data) / "uv" / "tools"
+
+
+def is_environment(path: Path) -> bool:
+    return (path / "pyvenv.cfg").is_file() or (path / "conda-meta").is_dir()
+
+
+def editable_installs(env: Path) -> list[tuple[str, Path]]:
+    """(distribution, real source directory) of each editable install in the Python environment ENV:
+    ``direct_url.json`` (pip, uv) and the older ``*.egg-link``."""
+    found = []
+    for site_dir in env.glob("lib/python*/site-packages"):
+        for meta in site_dir.glob("*.dist-info/direct_url.json"):
+            try:
+                data = json.loads(meta.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            url = data.get("url", "") if isinstance(data, dict) else ""
+            if (data.get("dir_info") or {}).get("editable") and url.startswith("file://"):
+                source = Path(os.path.realpath(unquote(urlparse(url).path)))
+                found.append((meta.parent.name.removesuffix(".dist-info"), source))
+        for link in site_dir.glob("*.egg-link"):
+            try:
+                first = link.read_text(encoding="utf-8").splitlines()[:1]
+            except OSError:
+                continue
+            if first and first[0].strip():
+                found.append((link.stem, Path(os.path.realpath(first[0].strip()))))
+    return found
+
+
+def read_uses() -> Uses:
+    """The members, papers and hub, and the Python environments in use: the ``.venv`` of each member and
+    paper (``uv run`` uses it), those whose ``bin/python`` (or ``activate``, ``pip``) a config or a script
+    names, the user site (every python the user runs sees it) and uv's tools."""
+    refs = member_refs()
+    envs: dict[Path, list[str]] = {}
+
+    def add(env: Path, who: str) -> None:
+        env = Path(os.path.realpath(env))
+        if who not in envs.setdefault(env, []):
+            envs[env].append(who)
+
+    for ref in refs:
+        if is_environment(ref.root / ".venv"):   # what uv run uses there without naming it
+            add(ref.root / ".venv", ref.name)
+        for path in ref.paths:
+            if path.parent.name == "bin" and is_environment(path.parent.parent):
+                add(path.parent.parent, ref.name)
+        for path in ref.mentions | mentions(ref.text):
+            match = ENV_RE.fullmatch(path)
+            if match and is_environment(Path(match.group(1))):
+                add(Path(match.group(1)), ref.name)
+    add(Path(site.getuserbase()), "the user site")
+    if uv_tools().is_dir():
+        for env in sorted(uv_tools().iterdir()):
+            if env.is_dir():
+                add(env, f"uv tool {env.name}")
+    return Uses(refs, envs, {env: editable_installs(env) for env in envs})
+
+
+def home_short(path: Path) -> str:
+    home = str(Path.home())
+    return "~" + str(path)[len(home):] if str(path) == home or str(path).startswith(home + "/") else str(path)
+
+
+def installed(real: Path, uses: Uses) -> list[str]:
+    """The environments in use that hold an editable install of the code at REAL (or of a directory in it)."""
+    found = []
+    for env, who in uses.envs.items():
+        dists = [d for d, source in uses.installs.get(env, []) if source == real or real in source.parents]
+        if dists:
+            found.append(f"{', '.join(dists)} installed editable in {home_short(env)} (used by {', '.join(who)})")
+    return found
+
+
+def users(path: Path, uses: Uses) -> list[str]:
+    """The members that hold, name or mention the worktree at PATH, the papers and scripts that mention it,
+    and the environments in use that hold an editable install of it."""
     real = Path(os.path.realpath(path))
     forms = {str(path), str(real)}
     pattern = re.compile("|".join(re.escape(f) for f in forms) + r"(?![A-Za-z0-9._-])")
     names = []
-    for name, root, text, paths in refs:
-        inside = real == root or root in real.parents
-        named = any(p == real or real in p.parents or p == path or path in p.parents for p in paths)
-        if inside or named or pattern.search(text):
-            names.append(name + (" (inside it)" if inside else ""))
-    return names
+    for ref in uses.refs:
+        inside = real == ref.root or ref.root in real.parents
+        named = any(p == real or real in p.parents or p == path or path in p.parents for p in ref.paths)
+        written = any(m == f or m.startswith(f + "/") for m in ref.mentions for f in forms)
+        if inside or named or written or pattern.search(ref.text):
+            names.append(ref.name + (" (inside it)" if inside else ""))
+    return names + installed(real, uses)
 
 
 def idle_days(path: Path) -> float:
@@ -512,7 +697,7 @@ def idle_days(path: Path) -> float:
     return (time.time() - stamp) / 86400
 
 
-def judge(checkout: Path, base: str, wt: dict, refs: list, days: float) -> tuple[str, str]:
+def judge(checkout: Path, base: str, wt: dict, uses: Uses, days: float) -> tuple[str, str]:
     """('remove' | 'decide' | 'keep' | 'prune', why) for one worktree. The cheap checks go first, so
     ``git status`` (slow on a large tree) runs only for a worktree that could go."""
     path = wt["path"]
@@ -520,9 +705,9 @@ def judge(checkout: Path, base: str, wt: dict, refs: list, days: float) -> tuple
         return "prune", "its directory is gone (git worktree prune drops the entry)"
     if wt["locked"]:
         return "keep", "locked"
-    used = users(path, refs)
+    used = users(path, uses)
     if used:
-        return "keep", "named by " + ", ".join(used)
+        return "keep", "used by " + ", ".join(used)
     head = wt["head"]
     merged = bool(base) and git(checkout, "merge-base", "--is-ancestor", head, base, check=False).returncode == 0
     if not merged:
@@ -536,7 +721,7 @@ def judge(checkout: Path, base: str, wt: dict, refs: list, days: float) -> tuple
     if changes:
         return "keep", f"{len(changes)} uncommitted change(s)"
     if merged:
-        return "remove", f"in {base}, clean, no project names it, idle {idle:.0f} days"
+        return "remove", f"in {base}, clean, nothing uses it, idle {idle:.0f} days"
     remote = (out(checkout, "branch", "-r", "--contains", head).splitlines() or ["origin"])[0].strip()
     return "decide", f"on {remote} but not in {base or 'the default branch'}; clean, unnamed, idle {idle:.0f} days"
 
@@ -562,43 +747,76 @@ def fetch_all(checkouts: list[Path]) -> dict[Path, str]:
         return {c: why for c, why in pool.map(one, checkouts) if why}
 
 
-def removable_here(checkout: Path, place: Path, skip: Path | None = None) -> list[str]:
+def removable_here(checkout: Path, place: Path, uses: Uses, skip: Path | None = None) -> list[str]:
     """Names of the worktrees in PLACE that tidy would remove now (origin as already fetched)."""
     try:
         base = default_base(checkout)
     except CodeError:
         return []
-    refs = None
     names = []
     for wt in worktree_entries(checkout):
         if wt["path"] == skip or not wt["path"].parent.exists() or wt["path"].parent.resolve() != place:
             continue
-        refs = member_refs() if refs is None else refs
-        if judge(checkout, base, wt, refs, IDLE_DAYS)[0] == "remove":
+        if judge(checkout, base, wt, uses, IDLE_DAYS)[0] == "remove":
             names.append(wt["path"].name)
     return names
 
 
-def main_users(checkout: Path, refs: list) -> list[str]:
-    """The members whose config values name CHECKOUT, or a path in it that the checkout's branch carries:
-    not in one of its linked worktrees (``.worktrees/X`` has a HEAD of its own) and not ignored by git (a
-    worktree removed since, a build directory). A comment names no source, so it does not count here."""
+HOLD = "main.hold"   # codes/NAME/main.hold: tidy leaves main where it is, for the reason written in it
+
+
+def hold_reason(code: Path | None) -> str:
+    if code is None:
+        return ""
+    try:
+        return " ".join((code / HOLD).read_text(encoding="utf-8").split()) or "no reason written"
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+
+
+def main_users(checkout: Path, uses: Uses, links: tuple[Path, ...] = ()) -> list[str]:
+    """What runs the code of CHECKOUT, so that advancing it changes what they get:
+    - a member whose config value names the checkout, or a path in it that the branch carries (not in one of
+      its linked worktrees, which have a HEAD of their own, and not ignored by git: a worktree removed since,
+      a build or a cache). A comment names no source, so it does not count here;
+    - a member, paper or the hub whose scripts name such a path inside the checkout (as CHECKOUT, its real
+      path or one of LINKS, such as ``codes/NAME/main``) that is there and is not a document. The checkout
+      alone does not count: lists of directories name it without running it;
+    - a Python environment in use that holds an editable install of the checkout (or of a directory in it).
+    A build in the checkout does not count: it changes only when built again."""
     real = Path(os.path.realpath(checkout))
     inner = [Path(os.path.realpath(wt["path"])) for wt in worktree_entries(checkout)]
+    seen: dict[Path, bool] = {}
 
     def carried(named: Path) -> bool:
-        if named == real:
-            return True
-        if real not in named.parents or any(named == w or w in named.parents for w in inner):
-            return False
-        return git(checkout, "check-ignore", "--quiet", str(named.relative_to(real)), check=False).returncode != 0
+        if named not in seen:
+            if named == real:
+                seen[named] = True
+            elif real not in named.parents or any(named == w or w in named.parents for w in inner):
+                seen[named] = False
+            else:
+                seen[named] = git(checkout, "check-ignore", "--quiet", str(named.relative_to(real)),
+                                  check=False).returncode != 0
+        return seen[named]
 
-    return [name for name, _root, _text, paths in refs
-            if any(carried(Path(os.path.realpath(path))) for path in paths)]
+    forms = {str(checkout), str(real), *map(str, links)}
+    names = []
+    for ref in uses.refs:
+        if any(carried(Path(os.path.realpath(path))) for path in ref.paths):
+            names.append(ref.name)
+            continue
+        for mention in sorted(m for m in ref.mentions if any(m.startswith(f + "/") for f in forms)):
+            named = Path(os.path.realpath(os.path.normpath(mention)))
+            if named == real or named.suffix in DOC_SUFFIXES or not named.exists():
+                continue   # the checkout itself (a list of directories), a document, or not a path after all
+            if carried(named):
+                names.append(f"{ref.name} (a script names {named.relative_to(real)})")
+                break
+    return (["named by " + ", ".join(names)] if names else []) + installed(real, uses)
 
 
-def judge_main(checkout: Path, base: str, refs: list) -> tuple[str, str, int]:
-    """('advance' | 'current' | 'hold', why, commits behind) for the checkout itself (``main``)."""
+def judge_main(checkout: Path, base: str, uses: Uses, code: Path | None = None) -> tuple[str, str, int]:
+    """('advance' | 'current' | 'hold', why, commits behind) for the checkout itself (``main``) of CODE."""
     if not base:
         return "hold", "no origin default branch", 0
     branch = out(checkout, "symbolic-ref", "--quiet", "--short", "HEAD")
@@ -611,14 +829,17 @@ def judge_main(checkout: Path, base: str, refs: list) -> tuple[str, str, int]:
         return "hold", f"{ahead} commit(s) on {branch} that {base} lacks", behind
     if not behind:
         return "current", f"up to date with {base}", 0
-    used = main_users(checkout, refs)
+    held = hold_reason(code)
+    if held:
+        return "hold", f"{behind} behind {base}, held ({rel(code / HOLD)}): {held}", behind
+    used = main_users(checkout, uses, (code / "main",) if code is not None else ())
     if used:
-        return "hold", f"{behind} behind {base}, but named by " + ", ".join(used), behind
+        return "hold", f"{behind} behind {base}, but " + "; ".join(used), behind
     changes = git(checkout, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no",
                   check=False).stdout.splitlines()
     if changes:
         return "hold", f"{behind} behind {base}, but {len(changes)} uncommitted change(s)", behind
-    return "advance", f"{behind} commit(s) behind {base}, clean, no project names it", behind
+    return "advance", f"{behind} commit(s) behind {base}, clean, nothing uses it", behind
 
 
 def cmd_tidy(args: argparse.Namespace) -> int:
@@ -633,7 +854,7 @@ def cmd_tidy(args: argparse.Namespace) -> int:
             if not entry.is_symlink() and link_target(entry / "main") and link_target(entry / "worktrees"):
                 codes.append(in_use(entry.name))
     sys.stdout.reconfigure(line_buffering=True)
-    refs = member_refs()
+    uses = read_uses()
     failed = {} if args.no_fetch else fetch_all([checkout for _, checkout, _ in codes])
     removable = advancing = 0
     for code, checkout, place in codes:
@@ -644,13 +865,13 @@ def cmd_tidy(args: argparse.Namespace) -> int:
             base = default_base(checkout)
         except CodeError:
             base = ""
-        head = judge_main(checkout, base, refs)
+        head = judge_main(checkout, base, uses, code)
         rows = []
         for wt in worktree_entries(checkout):
             here = wt["path"].parent.resolve() == place if wt["path"].parent.exists() else False
             if args.topic and not (here and wt["path"].name == args.topic):
                 continue
-            verdict, why = judge(checkout, base, wt, refs, days)
+            verdict, why = judge(checkout, base, wt, uses, days)
             rows.append((verdict, wt, why, here))
         if not rows and args.topic:
             raise CodeError(f"{rel(code)} has no worktree {args.topic} in {place}")
@@ -704,9 +925,10 @@ def cmd_tidy(args: argparse.Namespace) -> int:
               if removable else "nothing to remove in the worktrees places")
         if advancing:
             print(f"{advancing} checkout(s) (main) behind origin to fast-forward with --apply")
-        print("decide: on origin but not merged (ask whoever owns the branch); keep: named by a project, uncommitted, "
-              "commits only here, recent or locked. Worktrees elsewhere go only with --apply --elsewhere. "
-              "(main): advance follows origin with --apply; hold: named by a project, changed, ahead or on another branch.")
+        print("decide: on origin but not merged (ask whoever owns the branch); keep: used by a project, paper, script "
+              "or Python environment, uncommitted, commits only here, recent or locked. Worktrees elsewhere go only "
+              "with --apply --elsewhere. (main): advance follows origin with --apply; hold: used (as above), "
+              f"held by {HOLD} (./hub codes hold), changed, ahead or on another branch.")
     return 0
 
 
@@ -729,7 +951,12 @@ def main(argv: list[str]) -> int:
     p.add_argument("--base", default="", help="where the new branch starts (default origin's default branch)")
     p = sub.add_parser("remove", help="drop the links main and worktrees; the checkout, worktrees and records stay")
     p.add_argument("name", help="NAME of the code")
-    p = sub.add_parser("tidy", help="which worktrees can go (merged, clean, named by no project, idle); --apply removes them")
+    p = sub.add_parser("hold", help=f"keep main where it is: tidy will not advance it ({HOLD} holds the reason)")
+    p.add_argument("name", help="NAME of the code")
+    p.add_argument("--why", required=True, help="what must not change under it (who runs main, until when)")
+    p = sub.add_parser("unhold", help="let tidy advance main again")
+    p.add_argument("name", help="NAME of the code")
+    p = sub.add_parser("tidy", help="which worktrees can go (merged, clean, used by nothing, idle); --apply removes them")
     p.add_argument("name", nargs="?", default="", help="NAME of one code (default: every code)")
     p.add_argument("topic", nargs="?", default="", help="TOPIC: only worktrees/TOPIC (its age does not count)")
     p.add_argument("--apply", action="store_true", help="remove the worktrees marked remove (and prune the gone ones)")
@@ -747,6 +974,10 @@ def main(argv: list[str]) -> int:
             return cmd_remove(args)
         if args.cmd == "tidy":
             return cmd_tidy(args)
+        if args.cmd == "hold":
+            return cmd_hold(args)
+        if args.cmd == "unhold":
+            return cmd_unhold(args)
         return cmd_list(args)
     except CodeError as exc:
         print(f"!! {exc}", file=sys.stderr)

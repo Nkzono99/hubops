@@ -10,8 +10,11 @@ hub から開発する repository（simulator、ライブラリ、ops の道具�
   加えた code にもう一度 `add` すると、欠けているものだけを作る。
 - `main`（checkout）は origin を追う置き場で、読むのと worktree を切る元にだけ使う。そこで作業せず、project からも指さない。
   `./hub codes tidy` が遅れを示し（`advance`）、`--apply` で origin の既定 branch へ fast-forward する（既定 branch にいて、手元の
-  commit と追跡している file の変更が無く、どの project の設定の値も checkout を名指ししていないときだけ。そうでなければ `hold` と
-  理由を示して触らない）。`./hub codes` の一覧は最後に fetch した origin からの遅れを、`./hub codes worktree` は進められる main を示す。
+  commit と追跡している file の変更が無く、checkout の code を使うものが無いときだけ。そうでなければ `hold` と理由を示して触らない）。
+  使うものとして見るのは、project の設定の値、project・論文・hub の script が書く checkout の中の path、使われている Python 環境
+  （project と論文の `.venv`、script が書く `…/bin/python`、user site、uv の tool）への editable な install。判定が見ない使い方が
+  あれば `./hub codes hold NAME --why TEXT` で止める（`codes/NAME/main.hold`。外すのは `unhold`）。`./hub codes` の一覧は止めた理由と、
+  最後に fetch した origin からの遅れを、`./hub codes worktree` は進められる main を示す。
   worktree は fetch した origin から切るので、main の遅れは開発には効かないが、`codes/NAME/main` を読む agent は古い版を読む。
 - 作業する: `main` では作業しない。変更ごとに `./hub codes worktree NAME TOPIC` で `worktrees/TOPIC` に worktree と branch を切る
   （branch は TOPIC、`--branch B` で変える。同じ名前の branch があればそれを checkout する。新しい branch は origin の既定 branch から
@@ -23,8 +26,8 @@ hub から開発する repository（simulator、ライブラリ、ops の道具�
   checkpoint からの継続が黙って新しい版になる。main を origin に進めるたびに、指している系列の版が変わる）。project の中や
   scratch に source の写しを作らない。
 - できた版は、使う project の側で採用する（指し先を新しい版の固定の worktree に替える。継続中の系列は版を固定してから）。
-- 片付ける: `./hub codes tidy [NAME]` が worktree ごとに remove（origin の既定 branch に入り、変更が無く、どの project の設定も
-  名指ししておらず、14 日触られていない）、decide（origin にあるが merge されていない。持ち主が決める）、keep（project が指す、
+- 片付ける: `./hub codes tidy [NAME]` が worktree ごとに remove（origin の既定 branch に入り、変更が無く、project の設定・script も
+  Python 環境も使っておらず、14 日触られていない）、decide（origin にあるが merge されていない。持ち主が決める）、keep（project が指す、
   変更が残る、commit がここにしか無い、新しい）を示す。`--apply` で remove の worktree と branch を消し、`LOG.md` に書く
   （`working/TOPIC/` は空なら消し、記録が入っていれば残す）。merge したら、その worktree を `./hub codes tidy NAME TOPIC --apply`
   で消す（名指しした worktree は日数を見ない。main も merge に追いつく）。`./hub codes worktree` も、置き場に消せるものがあれば名前を挙げる。置き場の外に

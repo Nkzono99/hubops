@@ -15,7 +15,8 @@ project が増えたら `projects/` の下をグループに分けられます�
 | `./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] --desc TEXT` | checkout を `codes/NAME` に加える（link `main`・`worktrees`、`working/`、`AGENTS.md`・`LOG.md` を作って relink） |
 | `./hub codes worktree NAME TOPIC [--branch B] [--base REF]` | 変更 1 つ分の worktree を `worktrees/TOPIC` に切り、`working/TOPIC/` を作る |
 | `./hub codes remove NAME` | link だけを消して relink する（checkout、worktree、記録は残る） |
-| `./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]` | 消してよい worktree（merge 済み、変更なし、どの project も名指ししない、N 日（既定 14）触られていない）と、origin に遅れた `main` を示し、`--apply` で worktree と branch を消し、`main` を fast-forward して `LOG.md` に書く。TOPIC はその worktree だけを日数を見ずに扱う（merge した直後に消す） |
+| `./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]` | 消してよい worktree（merge 済み、変更なし、何も使っていない、N 日（既定 14）触られていない）と、origin に遅れた `main` を示し、`--apply` で worktree と branch を消し、`main` を fast-forward して `LOG.md` に書く。TOPIC はその worktree だけを日数を見ずに扱う（merge した直後に消す） |
+| `./hub codes hold NAME --why TEXT` / `unhold NAME` | tidy が `main` を進めないようにする（理由を `codes/NAME/main.hold` に置き、`LOG.md` に書く）/ 外す |
 | `./hub new NAME SIM... [--group G] --desc TEXT` | `../project_NAME` に新しい project を作って加える（SIM が `obsops` なら `obso init`） |
 | `./hub move NAME GROUP` | project の link をグループ `projects/GROUP/` へ移す（`.` で `projects/` の直下へ戻す） |
 | `./hub detach NAME` | hub から外す（symlink と表の行だけを消す。実体は残る） |
@@ -172,19 +173,31 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
   （`./hub codes worktree NAME v1.2.0 --branch pin/v1.2.0 --base v1.2.0`）、改造と実験は topic の worktree です。`main` は進むので、
   指すと系列の次の build と継続が黙って新しい版になります。
 - `./hub codes tidy` は各 checkout で origin を同時に fetch し（1 つ 60 秒まで。`--no-fetch` で省く）、worktree ごとに remove・decide・keep・prune を示します。remove は、commit が origin の既定
-  branch に入っていて、変更（追跡していない file を含む。ignore されたものは除く）が無く、どの member の `runops.toml`・`obsops.toml`・
-  case の file も名指ししておらず（値でも注釈でも）、`--days`（既定 14）日のあいだ commit も index の変更も無いものです。decide は
-  origin の branch にあるが merge されていないもの、keep は project が名指しする・project の中にある・変更が残る・commit がここに
-  しか無い・新しい・lock されたもの、prune は directory が消えたものです。`--apply` は、置き場（`worktrees`）にある remove を
+  branch に入っていて、変更（追跡していない file を含む。ignore されたものは除く）が無く、何も使っておらず、`--days`（既定 14）日の
+  あいだ commit も index の変更も無いものです。使っているとみなすのは、member の `runops.toml`・`obsops.toml`・case の file が名指しする
+  （値でも注釈でも）、member・論文・hub の script（下の「script と Python 環境」）が書く、使われている Python 環境に editable で入って
+  いる、のどれかです。decide は origin の branch にあるが merge されていないもの、keep は使われている・project の中にある・変更が残る・
+  commit がここにしか無い・新しい・lock されたもの、prune は directory が消えたものです。`--apply` は、置き場（`worktrees`）にある remove を
   `git worktree remove`（force しない）で消して branch も消し、空の `working/TOPIC/` を消し、prune を行い、`LOG.md` に書きます。
   置き場の外の worktree は `--elsewhere` を付けたときだけ消します。`./hub codes tidy NAME TOPIC --apply` は `worktrees/TOPIC` だけを、
   日数を見ずに（`--days` を付けなければ）扱います。merge した agent が自分の worktree をすぐ消すためのものです。
   `./hub codes worktree` は、作った後に、同じ置き場で remove に当たる worktree があれば名前を挙げます（消しはしません）。
 - `./hub codes tidy` は checkout（`main`）も判定します。advance は、origin の既定 branch にいて、それより遅れていて先には進んでおらず、
-  追跡している file の変更が無く、どの member の設定の値（`source_repo`・`package`・`executable`）も checkout かその中の path
-  （中に切った worktree と、git が ignore する path を除く）を名指ししていないもの、current は遅れていないもの、hold はそれ以外です（理由を示します）。`--apply` は
-  advance を `git merge --ff-only` で進め（追跡していない file がぶつかれば止まる）、`LOG.md` に書きます。TOPIC を付けても判定します。
-  project は `main` から build しないので、進めても run は変わりません。`codes/NAME/main` を読む agent が新しい版を読めるようにするためです。
+  追跡している file の変更が無く、`codes/NAME/main.hold` が無く、進めると中身が変わるものを何も使っていないもの、current は遅れていないもの、
+  hold はそれ以外です（理由を示します）。使っているとみなすのは次の 3 つです（どれも、中に切った worktree は数えない。HEAD が別なので）。
+  - member の設定の値（`source_repo`・`package`・`executable`）が、checkout か、その中の git が ignore しない path を名指しする（注釈は数えない）。
+  - member・論文・hub の script が、checkout の中にある path を書く（git が ignore しないもので、文書（`*.md` など）でないもの。checkout
+    そのものは数えない。directory の一覧に載るだけのことが多いため）。
+  - 使われている Python 環境に、checkout（かその中の directory）が editable で入っている。
+  build の出力や cache のように ignore された path を名指しするだけでは数えません。build し直すまで変わらないためです。
+  `--apply` は advance を `git merge --ff-only` で進め（追跡していない file がぶつかれば止まる）、`LOG.md` に書きます。TOPIC を付けても
+  判定します。project は `main` から build しないので、進めても run は変わりません。`codes/NAME/main` を読む agent が新しい版を読めるように
+  するためです。判定が見ない使い方（別の計算機、人が手で打つ command）があるときは `./hub codes hold NAME --why TEXT` で止めます。
+- script と Python 環境: script は member・論文・hub が git で追跡する `*.py`・`*.sh`・Makefile・notebook・job script など（512 KiB
+  まで）で、`runs/`・`results/`・`_archive/`・`_retired/`・`.hub/` の下は記録なので読みません。設定の file（`card.toml`、論文の source の
+  一覧）は出どころの記録なので読みません。使われている Python 環境は、member と論文の `.venv`（`uv run` が使う）、設定か script が
+  `…/bin/python`（`activate`・`pip`）を書く環境、user site（`PYTHONUSERBASE`、既定 `~/.local`。どの python からも見える）、uv の tool
+  （`UV_TOOL_DIR`）です。editable は `direct_url.json`（pip、uv）と古い `*.egg-link` から読みます。
   `./hub codes` の一覧は、最後に fetch した origin からの遅れ（`12 behind origin/main`）を添えます（一覧は fetch しません）。
   `./hub codes worktree` は、fetch の後に main が advance なら、そう示します。
 - `./hub codes remove NAME` は link の `main` と `worktrees` だけを消します。`codes/NAME` の記録は残り、`./hub codes add NAME PATH` で
