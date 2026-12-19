@@ -90,8 +90,8 @@ class TemplateDiffTest(unittest.TestCase):
         shutil.rmtree(self.hub / ".hub/templates-seen")   # a hub from before hubops recorded them
         cli.initialize(self.hub)                          # the current hubops replaces the older one
         report = self.diff()
-        self.assertIn("AGENTS.md (the hub's AGENTS.md): added: 作業の進め方 / 覚えておくことは file に書く。", report)
-        self.assertIn("changed: 作業の進め方 / project と hub の記録は確認なしで commit する。", report)
+        self.assertIn("AGENTS.md (the hub's AGENTS.md): added: 場所と記録 / 覚えておくことは file に書く。", report)
+        self.assertIn("changed: 場所と記録 / project と hub の記録は確認なしで commit する。", report)
         self.assertRegex(report, r"hub-gitignore \(the hub's \.gitignore\): \d+ line\(s\) added or removed")
         self.assertIn("2 changed", self.diff("--brief"))
         self.diff("--seen")
