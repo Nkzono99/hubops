@@ -207,7 +207,8 @@ class CodesTest(unittest.TestCase):
         res = self.codes("tidy", "sim", "--days", "0")
         self.assertEqual(res.returncode, 0, res.stderr)
         lines = {line.split()[1].split("/")[-1]: line.split()[0] for line in res.stdout.splitlines()
-                 if line.startswith("  ")}
+                 if line.startswith("  ") and "(main)" not in line}
+        self.assertRegex(res.stdout, r"current +\(main\)")                # nothing new on origin
         self.assertEqual(lines, {"merged": "remove", "gone": "prune", "pushed": "decide", "local": "keep",
                                  "dirty": "keep", "pinned": "keep", "old": "remove"})
         self.assertIn("named by proj", res.stdout)
@@ -251,6 +252,70 @@ class CodesTest(unittest.TestCase):
         self.assertTrue((self.hub / "codes" / "sim" / "working" / "done" / "README.md").is_file())   # the record stays
         self.assertTrue((self.root / "worktrees" / "sim" / "fresh").is_dir())   # another one, just cut, stays
         self.assertEqual(self.codes("tidy", "sim", "nothing").returncode, 2)
+
+    def commit_upstream(self, name: str) -> None:
+        (self.upstream / name).write_text(name + "\n", encoding="utf-8")
+        git(self.upstream, "add", ".")
+        git(self.upstream, "commit", "-q", "-m", name)
+
+    def test_tidy_fast_forwards_main_only_when_it_is_clean_unnamed_and_behind(self) -> None:
+        self.assertEqual(self.codes("add", "sim", str(self.checkout), "--desc", "x").returncode, 0)
+        first = git(self.checkout, "rev-parse", "HEAD")
+        self.commit_upstream("new.txt")
+        res = self.codes("list")                                           # list does not fetch
+        self.assertNotIn("behind", res.stdout)
+        res = self.codes("tidy", "sim")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertRegex(res.stdout, r"advance +\(main\)  \[main [0-9a-f]+\] 1 commit\(s\) behind origin/main")
+        self.assertIn("1 checkout(s) (main) behind origin", res.stdout)
+        self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), first)    # listing changes nothing
+        self.assertIn("1 behind origin/main", self.codes("list").stdout)   # now fetched
+
+        # a project that builds from the checkout holds it; a comment or a worktree inside it does not
+        project = self.root / "proj"
+        project.mkdir()
+        (self.hub / "projects" / "proj").symlink_to(project)
+        inner = self.checkout / ".worktrees" / "pin"
+        git(self.checkout, "worktree", "add", "-q", "--detach", str(inner), first)
+        (self.checkout / ".git" / "info" / "exclude").write_text("/.worktrees/\n", encoding="utf-8")
+        (project / "runops.toml").write_text(f'# source_repo = "{self.checkout}"\n[simulators.sim]\n'
+                                             f'source_repo = "{inner}"\n[simulators.old]\n'
+                                             f'source_repo = "{self.checkout / ".worktrees" / "gone"}"\n',
+                                             encoding="utf-8")
+        self.assertRegex(self.codes("tidy", "sim").stdout, r"advance +\(main\)")
+        (project / "runops.toml").write_text(f'[simulators.sim]\nsource_repo = "{self.checkout / "src"}"\n',
+                                             encoding="utf-8")                # a path the branch carries
+        res = self.codes("tidy", "sim", "--apply")
+        self.assertRegex(res.stdout, r"hold +\(main\) .*named by proj")
+        self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), first)
+        (project / "runops.toml").write_text("", encoding="utf-8")
+
+        # a change to a tracked file holds it; an untracked file does not
+        (self.checkout / "README.md").write_text("edited\n", encoding="utf-8")
+        self.assertRegex(self.codes("tidy", "sim").stdout, r"hold +\(main\) .*1 uncommitted change")
+        git(self.checkout, "checkout", "--", "README.md")
+        (self.checkout / "scratch.txt").write_text("mine\n", encoding="utf-8")
+
+        res = self.codes("tidy", "sim", "--apply")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("advanced main", res.stdout)
+        self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), git(self.upstream, "rev-parse", "HEAD"))
+        self.assertTrue((self.checkout / "scratch.txt").is_file())
+        log = (self.hub / "codes" / "sim" / "LOG.md").read_text(encoding="utf-8")
+        self.assertIn("main を origin に進めた", log)
+        self.assertRegex(self.codes("tidy", "sim").stdout, r"current +\(main\)")
+
+        # a local commit or another branch holds it; worktree points out a main that can follow
+        self.commit_upstream("later.txt")
+        res = self.codes("worktree", "sim", "next")
+        self.assertIn("main is 1 commit(s) behind origin/main and can follow it", res.stdout)
+        git(self.checkout, "checkout", "-q", "-b", "side")
+        self.assertRegex(self.codes("tidy", "sim").stdout, r"hold +\(main\) .*on side, not main")
+        git(self.checkout, "checkout", "-q", "main")
+        (self.checkout / "local.txt").write_text("local\n", encoding="utf-8")
+        git(self.checkout, "add", "local.txt")
+        git(self.checkout, "commit", "-q", "-m", "local")
+        self.assertRegex(self.codes("tidy", "sim", "--apply").stdout, r"hold +\(main\) .*1 commit\(s\) on main")
 
     def test_a_new_worktree_points_out_the_stale_ones(self) -> None:
         self.assertEqual(self.codes("add", "sim", str(self.checkout), "--desc", "x").returncode, 0)

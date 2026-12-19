@@ -15,7 +15,7 @@ project が増えたら `projects/` の下をグループに分けられます�
 | `./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] --desc TEXT` | checkout を `codes/NAME` に加える（link `main`・`worktrees`、`working/`、`AGENTS.md`・`LOG.md` を作って relink） |
 | `./hub codes worktree NAME TOPIC [--branch B] [--base REF]` | 変更 1 つ分の worktree を `worktrees/TOPIC` に切り、`working/TOPIC/` を作る |
 | `./hub codes remove NAME` | link だけを消して relink する（checkout、worktree、記録は残る） |
-| `./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]` | 消してよい worktree（merge 済み、変更なし、どの project も名指ししない、N 日（既定 14）触られていない）を示し、`--apply` で worktree と branch を消して `LOG.md` に書く。TOPIC はその worktree だけを日数を見ずに扱う（merge した直後に消す） |
+| `./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]` | 消してよい worktree（merge 済み、変更なし、どの project も名指ししない、N 日（既定 14）触られていない）と、origin に遅れた `main` を示し、`--apply` で worktree と branch を消し、`main` を fast-forward して `LOG.md` に書く。TOPIC はその worktree だけを日数を見ずに扱う（merge した直後に消す） |
 | `./hub new NAME SIM... [--group G] --desc TEXT` | `../project_NAME` に新しい project を作って加える（SIM が `obsops` なら `obso init`） |
 | `./hub move NAME GROUP` | project の link をグループ `projects/GROUP/` へ移す（`.` で `projects/` の直下へ戻す） |
 | `./hub detach NAME` | hub から外す（symlink と表の行だけを消す。実体は残る） |
@@ -158,7 +158,7 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 | 名前 | 中身 |
 |---|---|
-| `main` | checkout への link。checkout はその branch のまま置き、そこでは作業しない |
+| `main` | checkout への link。checkout は origin を追い（`./hub codes tidy --apply` が fast-forward する）、そこでは作業せず、project からも指さない |
 | `worktrees` | worktree の置き場への link（checkout の外）。`--worktrees` が無ければ、既に加えた code の置き場と同じ親の下の `NAME`（初めての code なら checkout の隣の `worktrees/NAME`） |
 | `working/` | 検証と build の出力（topic ごとの directory）。relink は中を見ない |
 | `AGENTS.md` | その code の規則（使う project、触ってはいけないもの、採用の仕方）。`add` は `--desc` と repository の `AGENTS.md` の有無から雛形を書き、agent が書き足す |
@@ -180,6 +180,13 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
   置き場の外の worktree は `--elsewhere` を付けたときだけ消します。`./hub codes tidy NAME TOPIC --apply` は `worktrees/TOPIC` だけを、
   日数を見ずに（`--days` を付けなければ）扱います。merge した agent が自分の worktree をすぐ消すためのものです。
   `./hub codes worktree` は、作った後に、同じ置き場で remove に当たる worktree があれば名前を挙げます（消しはしません）。
+- `./hub codes tidy` は checkout（`main`）も判定します。advance は、origin の既定 branch にいて、それより遅れていて先には進んでおらず、
+  追跡している file の変更が無く、どの member の設定の値（`source_repo`・`package`・`executable`）も checkout かその中の path
+  （中に切った worktree と、git が ignore する path を除く）を名指ししていないもの、current は遅れていないもの、hold はそれ以外です（理由を示します）。`--apply` は
+  advance を `git merge --ff-only` で進め（追跡していない file がぶつかれば止まる）、`LOG.md` に書きます。TOPIC を付けても判定します。
+  project は `main` から build しないので、進めても run は変わりません。`codes/NAME/main` を読む agent が新しい版を読めるようにするためです。
+  `./hub codes` の一覧は、最後に fetch した origin からの遅れ（`12 behind origin/main`）を添えます（一覧は fetch しません）。
+  `./hub codes worktree` は、fetch の後に main が advance なら、そう示します。
 - `./hub codes remove NAME` は link の `main` と `worktrees` だけを消します。`codes/NAME` の記録は残り、`./hub codes add NAME PATH` で
   戻せます。`codes/NAME` 自身が checkout への link のもの（relink が数える形）は一覧と `remove` だけが扱います。
 

@@ -85,7 +85,7 @@
 
 `codes/` の repository は `./hub codes add` で加え、変更ごとに `./hub codes worktree` で切る worktree で開発する。commit は
 確認なしで行い、push・PR・merge・release は依頼に含まれるときだけ行う。project が build する source は進む `main` でなく
-`codes/` の固定の worktree を指す。merge した worktree は `./hub codes tidy` で消す（手順は `codes/README.md`）。
+`codes/` の固定の worktree を指す。merge したら `./hub codes tidy` で worktree を消し main を進める（`codes/README.md`）。
 
 ## 自動運用（hub auto）
 
