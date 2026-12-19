@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from .base import AutoError, SUBMIT_KINDS
 from .jobs import shim
+from . import relay
 from .loop import loop
 from .cmd_people import (
     cmd_approve, cmd_cancel, cmd_claim, cmd_digest, cmd_disable, cmd_enable, cmd_hold, cmd_kick, cmd_log, cmd_pause,
@@ -195,11 +197,23 @@ def main(argv: list[str]) -> int:
     if argv[0] in ("-h", "--help", "help"):
         print(USAGE)
         return 0
+    if relay.relaying() and argv[0] in relay.COMMANDS:
+        try:   # the loop runs it outside the agent's sandbox (relay.py)
+            return relay.ask(argv)
+        except AutoError as exc:
+            print(f"hub auto: {exc}", file=sys.stderr)
+            return 2
     try:
         args = parser().parse_args(argv)
     except SystemExit as exc:
         print(USAGE, file=sys.stderr)
         return int(exc.code or 2)
+    if os.environ.get(relay.RELAYED):
+        mine = os.environ.get("HUB_AUTO_PROJECT", "")
+        if args.command not in relay.COMMANDS or (getattr(args, "project", "") or mine) != mine:
+            print(f"hub auto: the loop runs {', '.join(relay.COMMANDS)} for an agent, in its project {mine} only",
+                  file=sys.stderr)
+            return 2
     commands = {
         "status": cmd_status, "start": cmd_start, "loop": lambda _: loop(), "pause": cmd_pause,
         "resume": cmd_resume, "stop": cmd_stop, "kick": cmd_kick, "tick": cmd_tick, "enable": cmd_enable,

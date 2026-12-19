@@ -46,9 +46,10 @@ push_after_commit = false    # tick とメールの後の commit（project と h
 # digest = ["codex"]           # 毎朝のメール
 
 # 計算機の場所（site）。hubops init --site NAME は、この表を templates/sites/NAME.toml の表に置き換える
-# （kudpc: 京都大学のスパコン）。この表が無い config は、前と同じ Slurm・--rsc・sbatch と tssrun・show_my_time として読む。
+# （kudpc: 京都大学のスパコン、grand: GRAND/HUCC の PBS）。この表が無い config は、前と同じ Slurm・--rsc・sbatch と tssrun・
+# show_my_time として読む。PBS の hub は cores_per_socket・groups・relay_submits も書く（docs/reference.md の「site」）。
 [site]
-scheduler = "slurm"          # slurm | none（job を出さない hub）
+scheduler = "slurm"          # slurm | pbs | none（job を出さない hub）
 resource_style = "standard"  # standard（-n・-c でコアを数える）| rsc（--rsc p=:t=:c=:m=）
 submit_tools = ["sbatch"]    # agent の PATH で見張る投入の command
 allocation = []              # group の割当と残りを "Allocated time : N" と "Remaining time : N" で出す command

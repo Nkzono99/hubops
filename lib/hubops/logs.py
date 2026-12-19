@@ -13,9 +13,11 @@ from .projects import member_paths, paper_paths
 from .site import finished_jobs as site_finished, hub_settings
 
 
-JOB_LOG = re.compile(r".+[-.](?P<job>[0-9]+(?:_[0-9]+)?)\.(?:out|err|log)")
+# NAME-123.out, NAME.123_4.err, ...; PBS's own NAME.o123 and NAME.e123
+JOB_LOG = re.compile(r".+[-.](?P<job>[0-9]+(?:_[0-9]+)?)\.(?:out|err|log)|.+\.[oe](?P<pbs>[0-9]+)")
 def finished_jobs(job_ids):
-    """Of JOB_IDS, those the hub's scheduler reports ended ([site] in auto/config.toml; sacct with Slurm)."""
+    """Of JOB_IDS, those the hub's scheduler reports ended ([site] in auto/config.toml: sacct with Slurm,
+    qstat -x with PBS)."""
     return site_finished(hub_settings(), job_ids)
 
 
@@ -83,7 +85,7 @@ def collect(directory, apply):
             if path.name in tracked:
                 print(f"skip {path.name} (tracked by Git)")
             else:
-                files[path] = match["job"]
+                files[path] = match["job"] or match["pbs"]
 
     finished = finished_jobs(sorted(set(files.values())))
     count = 0

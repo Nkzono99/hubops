@@ -20,14 +20,14 @@ from .base import (
     write_json)
 from .config import enabled, ensure_config, load_config, project_settings, set_project_table, site_settings
 from .members import clean_env, list_runs, manifest, member, members, runo, split_target
-from .ledger import allocation, job_cores, ledger, ledger_add, reserved, usage, walltime_hours
+from .ledger import allocation, ledger, ledger_add, usage
 from .claims import (
     claim, claims, deferred, describe_claim, finish_time, held, holds, is_tick, release, session_hint, tick_time)
 from .control import control, describe_loop, loop_alive, loop_state, running_tick, set_control, stopper
 from .proposals import proposal, proposals, run_states, runs_line, save_proposal, went_ahead
 from .research import research_or_note
 from .triggers import research_line
-from .gate import submit_plans
+from .gate import run_resources, submit_plans
 from .records import describe_event
 from .tick import run_tick
 from .loop import loop, start_loop
@@ -457,24 +457,25 @@ def cmd_approve(args) -> int:
                         f"proposal #{args.number}, so nothing was submitted. Close the proposal with "
                         f"./hub auto reject {args.number} --keep-runs"
                         + (f", then submit {', '.join(rest)} with runo submit if still wanted" if rest else ""))
-    total = 0.0
+    site = site_settings(load_config())
+    plans, problems = [], []
     for rid in item["runs"]:
         run = by_id[rid]
         job = manifest(path, run.get("run_dir", "")).get("job", {})
-        total += reserved(job)
-        print(f"  {rid} {run.get('label', '')}: {job.get('partition')} {job_cores(job)} cores × "
-              f"{walltime_hours(job.get('walltime', '')):g} h = {reserved(job):,.0f} core-h")
+        resources, bad = run_resources(site, path, run.get("run_dir", ""), job)
+        problems += [f"{rid}: {p}" for p in bad]
+        print(f"  {rid} {run.get('label', '')}: {resources['partition']} {resources['cores']} cores × "
+              f"{resources['walltime_h']:g} h = {resources['reserved_core_h']:,.0f} core-h")
+        plans.append({"project": item["project"], "run": rid, "run_dir": run.get("run_dir", ""), "kind": "approved",
+                      "partition": resources["partition"], "cores": resources["cores"],
+                      "walltime_h": round(resources["walltime_h"], 3),
+                      "reserved_core_h": round(resources["reserved_core_h"], 1), "parent": run.get("parent_run", "")})
+    if problems:
+        raise AutoError("nothing submitted:\n  - " + "\n  - ".join(problems))
+    total = sum(plan["reserved_core_h"] for plan in plans)
     if not confirm(f"submit {len(item['runs'])} runs of #{args.number} ({total:,.0f} core-h)?", args.yes):
         print("nothing submitted")
         return 1
-    plans = []
-    for rid in item["runs"]:
-        run = by_id[rid]
-        job = manifest(path, run.get("run_dir", "")).get("job", {})
-        plans.append({"project": item["project"], "run": rid, "run_dir": run.get("run_dir", ""), "kind": "approved",
-                      "partition": job.get("partition", ""), "cores": job_cores(job),
-                      "walltime_h": round(walltime_hours(job.get("walltime", "")), 3),
-                      "reserved_core_h": round(reserved(job), 1), "parent": run.get("parent_run", "")})
     events = submit_plans(item["project"], path, plans, tick="approve", basis=f"proposal #{args.number} approved",
                           number=args.number)
     item["status"] = "approved"

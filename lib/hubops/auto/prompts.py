@@ -9,16 +9,39 @@ from string import Template
 
 from ..hubdir import TEMPLATES, hub_root
 from .base import AutoError, CREATOR, hm, now, parse_time
-from .config import project_settings
+from .config import project_settings, site_settings
 from .members import list_runs, manifest, tool_of
 from .ledger import budget_text
 from .research import brief_message, research_budget_text, research_phase, research_settings, research_state
 from .triggers import DONE, latest_directions, latest_review
 
 
+def submit_words(config: dict) -> dict:
+    """The prompts' words for the site's submit tools: the one an agent must not send a simulation with
+    (``submit_tool``), all of them (``submit_tools``), and how it sends an analysis job (``analysis_submit``)."""
+    site = site_settings(config)
+    tools = site["submit_tools"] or ["sbatch"]
+    words = {"submit_tool": tools[0], "submit_tools": "・".join(tools), "analysis_submit": f"`{tools[0]}`"}
+    if site["scheduler"] == "pbs":
+        groups = " か ".join(site["groups"]) or "（[site] groups に無いので投入できない）"
+        words["analysis_submit"] = (
+            "`qsub SCRIPT`（script の `#PBS` の行に `-q QUEUE`、`-l select=N:nsockets=S[:mpiprocs=M][:ompthreads=T]`、"
+            f"`-l walltime=H:MM:SS`、`-W group_list={groups}` を 1 行に 1 つずつ書き、qsub には option を付けない。"
+            "`-N`・`-j`・`-o`・`-e` も書ける。ほかの `#PBS` の行と GPU は拒否される"
+            + ("。投入は hub auto が sandbox の外で行うので、答えまで数秒待つ）" if site["relay_submits"] else "）"))
+    return words
+
+
+def analysis_limit(config: dict) -> str:
+    limits = config["analysis"]
+    site = site_settings(config)
+    per_socket = (f"（PBS は nodes × nsockets × {site['cores_per_socket']} コアで数える）"
+                  if site["scheduler"] == "pbs" else "")
+    return f"{'/'.join(limits['partitions'])}、{limits['max_cores']} コア以内{per_socket}、{limits['max_hours']:g} 時間以内"
+
+
 def build_prompt(config: dict, work: dict, tick: str) -> str:
     settings = project_settings(config, work["project"]) or {}
-    limits = config["analysis"]
     accepted = "\n".join(
         f"- #{p['id']}（{p.get('kind')}、見積もり {float(p.get('core_h') or 0):,.0f} core-h）{p.get('title')}: {p.get('why')}"
         for p in work["proposals"]
@@ -30,7 +53,7 @@ def build_prompt(config: dict, work: dict, tick: str) -> str:
     mapping = {
         "project": work["project"], "project_dir": work["dir"], "tick": tick,
         "today": now().strftime("%Y-%m-%d"), "hub_auto": f"{hub_root()}/hub auto",
-        "analysis_limit": f"{'/'.join(limits['partitions'])}、{limits['max_cores']} コア以内、{limits['max_hours']:g} 時間以内",
+        "analysis_limit": analysis_limit(config), **submit_words(config),
         "continue_state": "この project では有効" if settings.get("continue") and not hold else off,
         "derive_state": "この project では有効" if settings.get("derive") and not hold else off,
         "branch_state": "この project では有効" if settings.get("branch") and not hold else off,

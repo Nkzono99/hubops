@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..projects import member_type
 from .base import AutoError, CREATOR, Locked
-from .config import load_config
+from .config import load_config, site_settings
 from .members import here, list_runs, manifest
 from .ledger import ledger_add, reserved
 from .proposals import add_proposal, close_proposal, proposal, save_proposal, settle_proposals, to_supersede
@@ -71,6 +71,7 @@ def cmd_propose(args) -> int:
     name, path = here(args.project)
     cost = args.core_h
     if args.run:
+        site = site_settings(load_config())
         no_runs_for_obsops(name, path, "a proposal carries no runs; give --core-h with an estimate")
         by_id = {r["id"]: r for r in list_runs(path)}
         total = 0.0
@@ -81,7 +82,7 @@ def cmd_propose(args) -> int:
             data = manifest(path, run.get("run_dir", ""))
             if data.get("origin", {}).get("created_by") != CREATOR:
                 raise AutoError(f"{rid} was not created by hub auto (runo new --created-by {CREATOR})")
-            total += reserved(data.get("job", {}))
+            total += reserved(data.get("job", {}), site)
         cost = cost or round(total, 1)
     elif not cost:
         raise AutoError("without --run, give --core-h with an estimate")

@@ -33,7 +33,8 @@ CREATOR = "hub-auto"  # runo new --created-by of the runs auto may submit
 # template has the agent write "[research T…] ..."); every other obsops run is a person's.
 OBSOPS_OWN = "[research"
 ACTIVE = {"submitted", "running"}
-LAYOUT_KEYS = ("processes", "threads", "cores", "nodes", "ntasks", "cpus_per_task")
+LAYOUT_KEYS = ("processes", "threads", "cores", "nodes", "ntasks", "cpus_per_task",
+               "sockets", "mpiprocs", "ompthreads", "gpus")   # the last four: PBS (select=N:nsockets=...)
 HOST = socket.gethostname()
 
 

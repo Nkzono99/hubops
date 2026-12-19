@@ -15,7 +15,9 @@ import unittest.mock
 from datetime import timedelta
 from pathlib import Path
 
-from helpers import REPO, kudpc_site, load, member
+from contextlib import redirect_stdout
+
+from helpers import REPO, grand_site, kudpc_site, load, member
 
 
 def inline(value) -> str:
@@ -135,8 +137,9 @@ class AutoTest(AutoBase):
 
     def test_core_hours_follow_the_rsc_layout(self) -> None:
         job = {"processes": 8, "threads": 14, "cores": 14, "walltime": "120:00:00"}
-        self.assertEqual(self.auto.job_cores(job), 112)
-        self.assertEqual(self.auto.reserved(job), 13440)
+        site = self.auto.site_settings(self.config)
+        self.assertEqual(self.auto.job_cores(job, site), 112)
+        self.assertEqual(self.auto.reserved(job, site), 13440)
         self.assertEqual(self.auto.walltime_hours("1-00:30:00"), 24.5)
 
     def test_a_continuation_is_what_runops_records_as_one_and_keeps_the_layout(self) -> None:
@@ -404,8 +407,10 @@ class AutoTest(AutoBase):
         job = {"processes": 20, "cores": 1, "threads": 1, "walltime": "1:00:00"}
         timed = self.add_run("T", status="failed", job=job, attempts=[{**late, "elapsed": "01:00:06"}])
         bare = self.add_run("B", status="failed", job=job, attempts=[{**late, "job_id": "22"}])
-        self.assertAlmostEqual(self.auto.used(self.auto.manifest(self.project, timed["run_dir"])), 20 * 3606 / 3600, places=3)
-        self.assertAlmostEqual(self.auto.used(self.auto.manifest(self.project, bare["run_dir"])), 20.0, places=3)
+        site = self.auto.site_settings(self.config)
+        self.assertAlmostEqual(self.auto.used(self.auto.manifest(self.project, timed["run_dir"]), site), 20 * 3606 / 3600,
+                               places=3)
+        self.assertAlmostEqual(self.auto.used(self.auto.manifest(self.project, bare["run_dir"]), site), 20.0, places=3)
         events = [{"at": self.auto.stamp(), "event": "submit", "project": "demo", "partition": "gr20001a", "cores": 20,
                    "kind": "smoke", "run": "T", "run_dir": timed["run_dir"], "job_id": "21", "reserved_core_h": 20}]
         self.assertAlmostEqual(self.auto.usage(self.config, events)["total"], 20 * 3606 / 3600, places=3)
@@ -576,8 +581,11 @@ class AutoTest(AutoBase):
         self.config["site"] = {"scheduler": "none"}
         self.auto.write_shims(self.config)
         self.assertEqual(sorted(p.name for p in directory.iterdir()), ["mine"])
+        self.config["site"] = {"scheduler": "pbs", "submit_tools": ["qsub"], "cores_per_socket": 32}
+        self.auto.write_shims(self.config)
+        self.assertEqual(sorted(p.name for p in directory.iterdir()), ["mine", "qsub"])
         self.config["site"] = {"scheduler": "pbs"}
-        with self.assertRaisesRegex(self.auto.AutoError, "not supported yet"):
+        with self.assertRaisesRegex(self.auto.AutoError, "needs cores_per_socket"):
             self.auto.write_shims(self.config)
 
     def test_an_agent_is_stopped_at_its_time_limit_or_on_pause_now(self) -> None:
@@ -1960,6 +1968,200 @@ class ResearchTest(AutoBase):
         text = out.getvalue()
         self.assertIn("research: demo (day 3 of 23, autonomy 0.3)", text)
         self.assertIn("research mode:", text)
+
+
+class PbsAutoTest(AutoBase):
+    """hub auto at a PBS site (the grand profile): the sockets a run holds, the qsub wrapper, and the loop
+    making the agents' submissions outside their sandbox."""
+
+    PBS_JOB = {"scheduler": "pbs", "partition": "sc", "queue": "sc", "nodes": 1, "ntasks": 4, "sockets": 1,
+               "mpiprocs": 4, "ompthreads": 2, "group": "g1", "walltime": "2:00:00"}
+
+    def setUp(self) -> None:
+        super().setUp()
+        grand_site(self.auto)
+        self.config = self.auto.load_config()
+        self.bin = Path(self.hub.parent) / "pbsbin"
+        self.bin.mkdir()
+        self.qsub_log = self.bin / "qsub.args"
+        fake = self.bin / "qsub"   # the real qsub, as far as these tests go: it says what it was asked
+        fake.write_text(f"#!{sys.executable}\nimport json, sys\n"
+                        f"open({str(self.qsub_log)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                        "print('774290.sjms')\n", encoding="utf-8")
+        fake.chmod(0o755)
+        old = os.environ["PATH"]
+        os.environ["PATH"] = f"{self.bin}{os.pathsep}{old}"
+        self.addCleanup(os.environ.__setitem__, "PATH", old)
+
+    def job_script(self, path: Path, select: str = "1:nsockets=1:mpiprocs=4:ompthreads=2", queue: str = "sc",
+                   walltime: str = "2:00:00", group: str = "g1", *more: str) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = [f"#PBS -q {queue}", f"#PBS -l select={select}", f"#PBS -l walltime={walltime}",
+                 f"#PBS -W group_list={group}", *more]
+        path.write_text("#!/bin/bash -l\n" + "".join(f"{line}\n" for line in lines) + "true\n", encoding="utf-8")
+        return path
+
+    def qsub_calls(self) -> list[list[str]]:
+        if not self.qsub_log.is_file():
+            return []
+        return [json.loads(line) for line in self.qsub_log.read_text(encoding="utf-8").splitlines()]
+
+    def test_the_gate_counts_the_sockets_a_pbs_run_reserves_and_reads_its_script(self) -> None:
+        run = self.add_run("P1", job=self.PBS_JOB)
+        script = self.job_script(self.project / run["run_dir"] / "submit" / "job.sh")
+        plans, problems = self.auto.gate(self.config, "demo", self.project, ["P1"], "derive")
+        self.assertEqual(problems, [])
+        self.assertEqual((plans[0]["partition"], plans[0]["cores"], plans[0]["reserved_core_h"]), ("sc", 32, 64))
+        self.job_script(script, "1:nsockets=2:mpiprocs=4:ompthreads=2")   # 64 cores would run where 32 are counted
+        _, problems = self.auto.gate(self.config, "demo", self.project, ["P1"], "derive")
+        self.assertTrue(any("nodes:nsockets:mpiprocs:ompthreads" in p for p in problems), problems)
+        self.job_script(script, group="other")
+        _, problems = self.auto.gate(self.config, "demo", self.project, ["P1"], "derive")
+        self.assertTrue(any("PBS group other is not one of [site] groups (g1)" in p for p in problems), problems)
+        site = self.auto.site_settings(self.config)
+        self.assertEqual(self.auto.used({"job": {**self.PBS_JOB, "attempts": self.finished(1, hours=0.5)}}, site), 16)
+
+    def test_a_pbs_continuation_keeps_its_sockets_and_may_change_its_queue(self) -> None:
+        parent = {"job": self.PBS_JOB, "origin": {}}
+        child = {"job": {**self.PBS_JOB, "partition": "lc", "queue": "lc", "last_pbs_state": "Q"},
+                 "origin": {"continued": True, "continue_extra": []}}
+        self.assertEqual(self.auto.continuation_problems(self.config, parent, child), [])
+        child["job"]["sockets"] = 2
+        problems = self.auto.continuation_problems(self.config, parent, child)
+        self.assertTrue(any("layout differs from the parent: sockets" in p for p in problems), problems)
+
+    def test_the_prompt_tells_the_agent_how_to_write_a_pbs_job(self) -> None:
+        words = self.auto.submit_words(self.config)
+        self.assertEqual((words["submit_tool"], words["submit_tools"]), ("qsub", "qsub"))
+        self.assertIn("`qsub SCRIPT`", words["analysis_submit"])
+        self.assertIn("-W group_list=g1", words["analysis_submit"])
+        self.assertIn("nodes × nsockets × 32", self.auto.analysis_limit(self.config))
+        kudpc = self.auto.load_config()
+        kudpc["site"] = {}   # the words of the template before PBS, for a hub without [site]
+        self.assertEqual(self.auto.submit_words(kudpc), {"submit_tool": "sbatch", "submit_tools": "sbatch・tssrun",
+                                                         "analysis_submit": "`sbatch`"})
+        self.assertEqual(self.auto.analysis_limit(kudpc), "sc、32 コア以内、1 時間以内")
+
+    def test_the_qsub_wrapper_sends_what_it_read_and_records_the_job(self) -> None:
+        script = self.job_script(self.project / "analysis" / "plot.pbs", "1:nsockets=1:ompthreads=8", "sc", "0:30:00",
+                                 "g1", "#PBS -N plot", "#PBS -j oe", "#PBS -o logs/plot.log")
+        shims = self.auto.write_shims(self.config)
+        env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}", "RUNOPS_HUB_DIR": str(self.hub),
+               "HUB_AUTO_TICK": "T1", "HUB_AUTO_PROJECT": "demo"}
+
+        def qsub(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["qsub", *args], capture_output=True, text=True, env=env, cwd=self.project)
+
+        ok = qsub("analysis/plot.pbs")
+        self.assertEqual((ok.returncode, ok.stdout), (0, "774290.sjms\n"), ok.stderr)
+        self.assertEqual(self.qsub_calls(), [["-C", "", "-q", "sc", "-W", "group_list=g1", "-N", "plot", "-j", "oe",
+                                              "-o", "logs/plot.log", "-l", "select=1:nsockets=1:ompthreads=8",
+                                              "-l", "walltime=0:30:00", str(script.resolve())]])
+        events = [e for e in self.auto.ledger() if e.get("kind") == "analysis"]
+        self.assertEqual([(e["tool"], e["job_id"], e["partition"], e["cores"], e["walltime_h"]) for e in events],
+                         [("qsub", "774290.sjms", "sc", 32, 0.5)])
+        run = self.add_run("R9")
+        analysis = self.project / "analysis"
+        for args, words in (
+            (["-q", "sc", "analysis/plot.pbs"], "no options"),
+            (["-V", "analysis/plot.pbs"], "no options"),                     # -V asks qsub nothing; it is refused
+            ([str(self.job_script(analysis / "big.pbs", "2:nsockets=1", "sc", "0:10:00"))], "64 cores is over 32"),
+            ([str(self.job_script(analysis / "other.pbs", "1:nsockets=1", "sc", "0:10:00", "other"))], "PBS group other"),
+            ([str(self.job_script(analysis / "away.pbs", "1:nsockets=1", "sc", "0:10:00", "g1", "#PBS -o /tmp/x.log"))],
+             "-o/-e /tmp/x.log"),
+            ([str(self.job_script(Path(self.hub.parent) / "outside.pbs", "1:nsockets=1", "sc", "0:10:00"))],
+             "outside demo"),
+            ([str(self.job_script(self.project / run["run_dir"] / "submit" / "job.sh", "1:nsockets=1", "sc", "0:10:00"))],
+             "hub auto submit"),
+        ):
+            refused = qsub(*args)
+            self.assertEqual(refused.returncode, 1, refused.stdout)
+            self.assertIn("hub auto refused this qsub", refused.stderr)
+            self.assertIn(words, refused.stderr)
+        self.assertEqual(len(self.qsub_calls()), 1)
+        self.assertEqual(qsub("--version").returncode, 0)
+        self.assertEqual(self.qsub_calls()[-1], ["--version"])
+
+    def test_an_agents_qsub_goes_through_the_loop_outside_its_sandbox(self) -> None:
+        self.job_script(self.project / "plot.pbs", "1:nsockets=1", "sc", "0:20:00")
+        agent = Path(self.hub.parent) / "relay_agent.py"
+        agent.write_text(textwrap.dedent("""\
+            import os, subprocess, sys
+            args = sys.argv[1:]
+            sys.stdin.read()
+            last = args[args.index("--output-last-message") + 1]
+            res = subprocess.run(["qsub", "plot.pbs"], capture_output=True, text=True)
+            with open(last, "w") as f:
+                f.write(f"relay={os.environ.get('HUB_AUTO_RELAY')} code={res.returncode} "
+                        f"out={res.stdout.strip()} err={res.stderr.strip()}\\n")
+        """), encoding="utf-8")
+        self.config["auto"]["runner"] = [sys.executable, str(agent)]
+        tick_dir = self.auto.auto_dir() / "ticks" / "T1"
+        tick_dir.mkdir(parents=True)
+        result = self.auto.run_agent(self.config, "demo", self.project, "T1", tick_dir, "prompt", lambda: "",
+                                     lambda **_: None)
+        self.assertIn(f"relay={tick_dir / 'demo.relay'} code=0 out=774290.sjms", result["last"])
+        self.assertEqual(len(self.qsub_calls()), 1)
+        events = [e for e in self.auto.ledger() if e.get("kind") == "analysis"]
+        self.assertEqual([(e["tick"], e["project"], e["job_id"]) for e in events], [("T1", "demo", "774290.sjms")])
+        self.assertEqual(len(list((tick_dir / "demo.relay").glob("*.response"))), 1)
+
+    def test_hub_auto_submit_in_a_relaying_agent_is_run_by_the_loop(self) -> None:
+        requests = self.auto.auto_dir() / "ticks" / "T1" / "demo.relay"
+        requests.mkdir(parents=True)
+        seen: list = []
+
+        def run_request(payload, *rest):
+            seen.append(payload)
+            return {"stdout": "checked by the loop\n", "stderr": "", "code": 3}
+
+        out, codes = io.StringIO(), []
+        with unittest.mock.patch.dict(os.environ, {"HUB_AUTO_RELAY": str(requests), "HUB_AUTO_TICK": "T1"}), \
+                unittest.mock.patch.object(self.auto, "run_request", run_request), redirect_stdout(out):
+            agent = threading.Thread(target=lambda: codes.append(
+                self.auto.main(["submit", "R1", "--kind", "derive", "--basis", "b"])))
+            agent.start()
+            while agent.is_alive():
+                self.auto.serve(requests, "demo", self.project, "T1")
+                time.sleep(0.05)
+            agent.join()
+        self.assertEqual(codes, [3])
+        self.assertIn("checked by the loop", out.getvalue())
+        self.assertEqual(seen[0]["argv"], ["submit", "R1", "--kind", "derive", "--basis", "b"])
+
+    def test_the_loop_runs_only_an_agents_own_commands_in_its_project(self) -> None:
+        def run(argv, cwd=self.project) -> dict:
+            return self.auto.run_request({"argv": argv, "cwd": str(cwd)}, "demo", self.project, "T1", {}, None)
+
+        self.assertIn("not status", run(["status"])["stderr"])
+        escape = [sys.executable, "-c", "open('escaped', 'w')", "--version"]   # a path for a tool, asking only a version
+        self.assertIn("not shim", run(["shim", *escape])["stderr"])
+        self.assertIn("not one of [site] submit_tools", self.auto.run_request(
+            {"argv": ["shim", "python3", *escape[1:]], "cwd": str(self.project)}, "demo", self.project, "T1", {},
+            None)["stderr"])
+        self.assertFalse((self.project / "escaped").exists())
+        self.assertIn("in its project", run(["shim", "qsub", "x.pbs"], cwd=self.hub)["stderr"])
+        self.assertIn("no command line", self.auto.run_request(None, "demo", self.project, "T1", {}, None)["stderr"])
+        other = run(["submit", "R1", "--kind", "derive", "--basis", "b", "--proj", "elsewhere"])
+        self.assertEqual(other["code"], 2, other)
+        self.assertIn("in its project demo only", other["stderr"])
+
+    def test_only_a_writing_agent_in_its_own_project_relays(self) -> None:
+        tick_dir = self.auto.auto_dir() / "ticks" / "T1"
+        tick_dir.mkdir(parents=True)
+        seen = []
+
+        def process(command, cwd, stdin, out, err, timeout_min, name, tick, should_stop, beat, env=None,
+                    serve=None) -> dict:
+            seen.append((env.get("HUB_AUTO_RELAY"), serve is not None))
+            return {"exit": 0, "reason": "", "minutes": 0.0, "error": ""}
+
+        spec = self.auto.agent_table(self.config)["codex"]
+        with unittest.mock.patch.object(self.auto, "run_process", process):
+            for i, (write, cwd) in enumerate(((True, self.project), (False, self.project), (True, self.hub.parent))):
+                self.auto.run_spec(self.config, spec, "demo", Path(cwd), "T1", tick_dir, "p", lambda: "",
+                                   lambda **_: None, write=write, label=f"x{i}", timeout_min=1, add_dirs=[])
+        self.assertEqual(seen, [(str(tick_dir / "x0.relay"), True), (None, False), (None, False)])
 
 
 if __name__ == "__main__":

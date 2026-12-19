@@ -7,7 +7,7 @@ from collections import defaultdict
 from datetime import timedelta
 from pathlib import Path
 
-from ..site import allocation as site_allocation
+from ..site import allocation as site_allocation, pbs_job_cores
 from .base import ACTIVE, AUTONOMOUS_KINDS, AutoError, Locked, auto_dir, now, parse_time, read_json, stamp, write_json
 from .config import load_config, project_settings, site_settings
 from .members import manifest, members
@@ -23,16 +23,19 @@ def walltime_hours(text: object) -> float:
     return days * 24 + hours + minutes / 60 + seconds / 3600
 
 
-def job_cores(job: dict) -> int:
-    """Physical cores of a run's job, as runops counts them for --rsc: processes × cores."""
+def job_cores(job: dict, site: dict) -> int:
+    """Physical cores of a run's job: processes × cores as runops counts them for --rsc (ntasks × cpus per
+    task), or for a PBS job the CPU sockets it reserves ([site] cores_per_socket each)."""
+    if job.get("scheduler") == "pbs":
+        return pbs_job_cores(job, site["cores_per_socket"])
     processes = int(job.get("processes", job.get("ntasks", 1)) or 1)
     cores = int(job.get("cores", job.get("cpus_per_task", job.get("threads", 1))) or 1)
     return max(processes * cores, 1)
 
 
-def reserved(job: dict) -> float:
+def reserved(job: dict, site: dict) -> float:
     """The most a run's job can use: cores × walltime."""
-    return job_cores(job) * walltime_hours(job.get("walltime", ""))
+    return job_cores(job, site) * walltime_hours(job.get("walltime", ""))
 
 
 def attempt_hours(attempt: dict, job: dict) -> float:
@@ -54,10 +57,10 @@ def attempt_hours(attempt: dict, job: dict) -> float:
     return min(hours, limit) if limit else hours
 
 
-def used(data: dict) -> float:
+def used(data: dict, site: dict) -> float:
     """Core-hours a run has used: cores × the hours of its attempts (a running one up to now)."""
     job = data.get("job", {})
-    return job_cores(job) * sum(attempt_hours(attempt, job) for attempt in job.get("attempts", []) or [])
+    return job_cores(job, site) * sum(attempt_hours(attempt, job) for attempt in job.get("attempts", []) or [])
 
 
 # ---------------------------------------------------------------- ledger
