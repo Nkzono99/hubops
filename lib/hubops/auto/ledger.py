@@ -8,6 +8,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from ..site import allocation as site_allocation, pbs_job_cores
+from ..texts import word
 from .base import ACTIVE, AUTONOMOUS_KINDS, AutoError, Locked, auto_dir, now, parse_time, read_json, stamp, write_json
 from .config import load_config, project_settings, site_settings
 from .members import manifest, members
@@ -176,18 +177,20 @@ def budget_text(config: dict, name: str) -> str:
     spent = usage(config)
     budget = config["budget"]
     settings = project_settings(config, name) or {}
+    research = (config["projects"].get(name) or {}).get("mode") == "research"
     lines = [
-        f"- 合計: {spent['total']:,.0f} / {budget['total']:,}（残り {max(budget['total'] - spent['total'], 0):,.0f}）",
-        f"- うち派生: {spent['derived']:,.0f} / {budget['derived_total']:,}。派生 1 本は {budget['derived_per_run']:,} 以下",
-        f"- 継続 1 本: {budget['continue_per_run']:,} 以下、かつ親 run の実績 × {budget['continue_parent_factor']:g} 以下。"
-        + ("継続の回数の上限は研究モードには無い" if (config["projects"].get(name) or {}).get("mode") == "research"
-           else f"auto の継続が続くのは {config['auto']['max_auto_chain']} 回まで"),
-        "- partition ごと: " + ", ".join(
-            f"{p} {spent['partition'].get(p, 0):,.0f} / {cap:,}" for p, cap in budget["partition"].items()
-        ) + "（ここに無い partition には投入できない）",
-        f"- 承認済みの分岐: 承認に書かれた上限まで（上の合計・partition・コアの枠にも入る）。これまでの分岐 {spent['branch']:,.0f}",
-        f"- auto が投入して待機・実行中のコア: {spent['active_cores']} / {budget['max_cores']}",
+        word("budget.total", spent=f"{spent['total']:,.0f}", cap=f"{budget['total']:,}",
+             left=f"{max(budget['total'] - spent['total'], 0):,.0f}"),
+        word("budget.derived", spent=f"{spent['derived']:,.0f}", cap=f"{budget['derived_total']:,}",
+             per_run=f"{budget['derived_per_run']:,}"),
+        word("budget.continued", per_run=f"{budget['continue_per_run']:,}", factor=f"{budget['continue_parent_factor']:g}",
+             chain=word("budget.chain_research") if research
+             else word("budget.chain", max_chain=config["auto"]["max_auto_chain"])),
+        word("budget.partitions", partitions=", ".join(
+            f"{p} {spent['partition'].get(p, 0):,.0f} / {cap:,}" for p, cap in budget["partition"].items())),
+        word("budget.branch", spent=f"{spent['branch']:,.0f}"),
+        word("budget.cores", active=spent["active_cores"], cap=budget["max_cores"]),
     ]
     if settings.get("total"):
-        lines.append(f"- この project: {spent['project'].get(name, 0):,.0f} / {settings['total']:,}")
+        lines.append(word("budget.project", spent=f"{spent['project'].get(name, 0):,.0f}", cap=f"{settings['total']:,}"))
     return "\n".join(lines)

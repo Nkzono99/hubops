@@ -63,6 +63,7 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
+from . import texts
 from .projects import GROUP_RE, MARKERS, member_paths
 from .hubdir import hub_root
 
@@ -197,24 +198,15 @@ def default_base(repo: Path) -> str:
 # --- records ------------------------------------------------------------------------------------------
 
 def agents_skeleton(name: str, desc: str, checkout: Path) -> str:
-    lines = [f"# {name}（codes）", ""]
-    if desc:
-        lines.append(desc.rstrip("。") + "。")
-    if (checkout / "AGENTS.md").is_file():
-        lines.append("repository 自身の規則は worktree の `AGENTS.md` にあり、そちらにも従う。")
-    lines += [
-        "",
-        f"- `main` の checkout（`{checkout}`）では作業しない。変更ごとに `./hub codes worktree {name} TOPIC` で"
-        " `worktrees/TOPIC` に worktree を切る。",
-        "- build・テストの job script と出力は `working/TOPIC/` に置く。",
-        "",
-    ]
-    return "\n".join(lines)
+    """templates/codes/AGENTS.md: what the code is (--desc) and whether its repository has rules of its own."""
+    intro = ([desc.rstrip("。") + "。"] if desc else []) + (
+        [texts.word("codes.repo_rules")] if (checkout / "AGENTS.md").is_file() else [])
+    return texts.file("codes/AGENTS.md", name=name, checkout=checkout, intro="".join(f"{line}\n" for line in intro))
 
 
 def log_entry(code: Path, title: str, body: list[str]) -> None:
     log = code / "LOG.md"
-    text = log.read_text(encoding="utf-8") if log.is_file() else f"# {code.name} — 依頼・変更・採用の記録\n"
+    text = log.read_text(encoding="utf-8") if log.is_file() else texts.file("codes/LOG.md", name=code.name)
     text = text.rstrip("\n") + f"\n\n## {date.today().isoformat()} — {title}\n\n" + "\n".join(body) + "\n"
     log.write_text(text, encoding="utf-8")
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from string import Template
 
 from ..hubdir import TEMPLATES, hub_root
+from ..texts import word
 from ..projects import member_paths
 from .base import AutoError, auto_dir, hm, now, parse_time, read_json, stamp, write_json
 from .config import enabled, site_settings
@@ -82,7 +83,7 @@ def digest_inputs(folder: Path, since: datetime) -> None:
             continue
         if when >= since:
             reports.append(path.read_text(encoding="utf-8", errors="replace").rstrip())
-    (inputs / "ticks.md").write_text("\n\n---\n\n".join(reports) + "\n" if reports else "（この間に報告のある tick は無い）\n",
+    (inputs / "ticks.md").write_text("\n\n---\n\n".join(reports) + "\n" if reports else word("digest.no_reports") + "\n",
                                      encoding="utf-8")
 
 
@@ -93,12 +94,13 @@ def digest_prompt(config: dict, folder: Path, since: datetime, previous: str) ->
         rs = research_settings(config, name)
         if rs:
             path = next((p.resolve() for p in member_paths(hub_root()) if p.name == name), name)
-            research.append(f"- `{name}`: {path}" + (f"（論文 {rs['paper']}）" if rs.get("paper") else ""))
+            research.append(word("digest.research", name=name, path=path,
+                                 paper=word("digest.paper", paper=rs["paper"]) if rs.get("paper") else ""))
     mapping = {
         "hub": str(hub_root()), "folder": str(folder), "today": now().strftime("%Y-%m-%d %H:%M"),
         "since": since.strftime("%Y-%m-%d %H:%M"), "max_images": int(settings["max_images"]),
-        "max_image_mb": settings["max_image_mb"], "previous": previous or "（まだ無い。今回が初回）",
-        "research": "\n".join(research) or "（研究モードの project は無い）",
+        "max_image_mb": settings["max_image_mb"], "previous": previous or word("digest.first_mail"),
+        "research": "\n".join(research) or word("digest.no_research"),
     }
     return Template((TEMPLATES / "auto_digest.md").read_text(encoding="utf-8")).safe_substitute(mapping)
 

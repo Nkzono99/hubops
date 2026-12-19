@@ -1,0 +1,235 @@
+# Short sentences the code chooses between (lib/hubops/texts.py). Most go into the agents' prompts, in the
+# places of the prompt files (auto_*.md) that the code fills; a few are optional lines of a skeleton file
+# (templates/research/, slides/, codes/). $name is filled by the code; every $name a sentence holds must be
+# one the code gives, or the prompt is not built (the tests render them all). Write $$ for a dollar sign.
+# Change the wording here; change which sentence is chosen, or what fills it, in the code.
+
+[common]
+none = "なし"
+none_item = "- なし"
+not_yet = "（まだ無い）"
+first_time = "（初回なので無い）"
+joiner = "、"
+
+# ---------------------------------------------------------------- the tick prompt (auto_tick.md)
+
+[tick]
+on = "この project では有効"
+off = "この project では無効。必要なら提案に回す"
+hold = "投入は hold 中（$hold）。解析と記録は進め、継続・派生・分岐は作らない。hold の理由に反しない提案と質問はよい"
+accepted = "- #$id（$kind、見積もり $core_h core-h）$title: $why"
+
+# How an agent sends an analysis job, by scheduler ($tool: the first of [site] submit_tools).
+[submit]
+joiner = "・"
+analysis = "`$tool`"
+pbs_analysis = "`qsub SCRIPT`（script の `#PBS` の行に `-q QUEUE`、`-l select=N:nsockets=S[:mpiprocs=M][:ompthreads=T]`、`-l walltime=H:MM:SS`、`-W group_list=$groups` を 1 行に 1 つずつ書き、qsub には option を付けない。`-N`・`-j`・`-o`・`-e` も書ける。ほかの `#PBS` の行と GPU は拒否される$relay）"
+pbs_relay = "。投入は hub auto が sandbox の外で行うので、答えまで数秒待つ"
+pbs_groups_joiner = " か "
+pbs_no_groups = "（[site] groups に無いので投入できない）"
+analysis_limit = "$partitions、$max_cores コア以内$per_socket、$max_hours 時間以内"
+pbs_per_socket = "（PBS は nodes × nsockets × $cores_per_socket コアで数える）"
+
+# The budget lines of the tick prompt ($budget) and of ./hub auto budget.
+[budget]
+total = "- 合計: $spent / $cap（残り $left）"
+derived = "- うち派生: $spent / $cap。派生 1 本は $per_run 以下"
+continued = "- 継続 1 本: $per_run 以下、かつ親 run の実績 × $factor 以下。$chain"
+chain = "auto の継続が続くのは $max_chain 回まで"
+chain_research = "継続の回数の上限は研究モードには無い"
+partitions = "- partition ごと: $partitions（ここに無い partition には投入できない）"
+branch = "- 承認済みの分岐: 承認に書かれた上限まで（上の合計・partition・コアの枠にも入る）。これまでの分岐 $spent"
+cores = "- auto が投入して待機・実行中のコア: $active / $cap"
+project = "- この project: $spent / $cap"
+
+# ---------------------------------------------------------------- the research prompt (auto_research.md)
+
+# The words of the research prompt that differ between a runops project and an obsops one (analysis jobs only).
+[tool.runo]
+tool_name = "runops"
+context_cmd = "runo context"
+run_writes = '`runo new` で作る run、自分の run と仕事の一覧の run への `runo note RUN "..." --by hub-auto`'
+stop_own = "`cancel-own` で止めるか、"
+
+[tool.obso]
+tool_name = "obsops"
+context_cmd = "obso context"
+run_writes = '`obso run`・`obso rerun` で作る run（`--why` は `[research $tick]` で始める。hub auto はこの頭で自分の run と人の run を見分ける）、自分の run と仕事の一覧の run への `obso note RUN "..." --by hub-auto`'
+stop_own = ""
+
+# Why the research agent woke (one line per trigger kind; an unknown kind is shown as it is).
+[trigger]
+completed = "completed（記録の無い run の完了・失敗。自分の run も人の run も解析する）"
+early = "early（起動後に進捗が動かない run。2 節）"
+plan = "plan（次の実験を計画して投入する。3 節）"
+weekly = "weekly（週の振り返り。7 節）"
+inbox = "inbox（人の書き込み。5 節）"
+people = "people（人が run か LOG の記録を足した。下の「人が足した run と記録」と 5 節）"
+answer = "answer（別の agent の点検・見どころに答える。6 節）"
+final = "final（期間が終わった、または終わりを申告した。8 節の最終報告だけを書く）"
+brief = "brief（結び付いた論文の BRIEF が変わった。9 節）"
+
+[trigger_detail]
+early_run = "  - $id（$label、job $job_id、開始 $started、進捗 $progress）"
+answer_review = "点検"
+answer_directions = "見どころ"
+answer_head = "  - ${what}の file: `$path`。答えていない項目の書き出し:"
+final_active = "  - まだ待機・実行中の自分の run: $runs"
+
+# People's runs and LOG entries that the research agent should know of.
+[people]
+new_run = "- 新しい run $id（$status、$label、作成 $created、$by）: $why"
+new_heading = "- 新しい記録 LOG.md $line 行目: $text"
+run = "- 人の run $id（$status、$label）: $why"
+no_why = "why なし"
+
+# Where the research term stands ($days_left: days to its end).
+[phase]
+running = "進行中（期間の終わりまで $days_left 日。最後の $wrapup_days 日は収束にあて、新しい線を開かない）"
+wrapup = "収束（期間の終わりまで $days_left 日）。新しい問いと新しい線は開かない。結論の幅を確かめる計算と、保存済みの出力の解析を先にする。walltime が期間の終わりを越える run は gate が通さない。`research/RESULTS.md` を最終の形に近づける"
+ending = "終わり（期間が終わった、または終わりを申告した）。投入はできない。残った自分の run の解析と記録だけをし、final が来たら最終報告を書く"
+ended = "最終報告の後。人が延長するか終えるかを決めるまで、遅れて終わった run の解析と INBOX への応答だけをする"
+
+[paper_note]
+none = "なし（この研究に論文は結び付いていない）"
+linked = "`$paper`（読むだけ。書くのは別の agent「書く役」）。$claim"
+claim = "いまの主張: 「$claim」。`$brief` の「主要な発見」「載せないもの」「これから要る計算」を、次の一手を決める前に読む（9 節）"
+no_brief = "BRIEF はまだ書かれていない"
+
+# The research budget lines ($research_budget of the research, review, directions and writer prompts).
+[research_budget]
+autonomy = "- 自律の枠（autonomy $share）: 直近 $window_days 日 $week / $week_cap、期間 $term / $term_cap。残り $left。超える分は提案にする"
+whole = "- この project の全体（承認された提案を含む）: 週 $week / $week_cap、期間 $term / $term_cap"
+per_run = "- 1 本の上限 $per_run（smoke は $smoke）$per_tick"
+per_tick = "、1 回の tick $per_tick（この tick で投入済み $spent）"
+cores = "- partition: $partitions。この project の待機・実行中のコア $active$cap"
+term = "- 期間: $start 〜 $end（残り $days_left 日）"
+
+# The charter's numbers from [research.NAME].
+[numbers]
+base_run = "- 基準 run: $base_run"
+base_unset = "未設定（smoke だけ投入できる）"
+base_unset_short = "（未設定）"
+fixed = "- 固定する値:"
+fixed_none = "  - なし"
+others = "- 固定する値のほかの key は、どれも変えてよい"
+
+# ---------------------------------------------------------------- the readers' and the writer's prompts
+
+# The runs table of the review and directions prompts.
+[runs_table]
+head = """| run | 作成 | 状態 | run_dir | 資源（p×c、walltime） | 親 | why（先頭） |
+|---|---|---|---|---|---|---|"""
+by_auto = "auto"
+by_base = "基準"
+by_people = "人"
+size = "$processes×$cores、$walltime"
+analysis = "解析 $scope"
+
+[review]
+log_since = "前回の点検（$at）の後に足されたのは $line 行目から。そこを中心に、結論が前の見出しに頼っていれば前も読む。"
+first = "初回なので全体の見出しを読む。"
+
+[directions]
+last = "$files（$at）"
+
+# Which turn of the writer (書く役) this is.
+[writer]
+final = "最終。研究の期間が終わり、実験の agent が `research/REPORT.md` を書いた。それも読み、BRIEF を期間の終わりの状態にする（発見の状態、載せないもの、「これから要る計算」は投稿前に要る確認だけを残す）"
+update = "更新。前に書いたのは $by。それより後の結果で BRIEF を直す"
+by_unknown = "対話の session か人"
+first = "初回。BRIEF はまだ雛形なので、いま手元にある結果から初めて書く"
+
+# ---------------------------------------------------------------- the digest prompt (auto_digest.md)
+
+[digest]
+research = "- `$name`: $path$paper"
+paper = "（論文 $paper）"
+no_research = "（研究モードの project は無い）"
+first_mail = "（まだ無い。今回が初回）"
+no_reports = "（この間に報告のある tick は無い）"
+
+# ---------------------------------------------------------------- local rules (./hub rules)
+
+# The lines ./hub relink puts around the local rules in the hub's copy of a skill (the heading itself is a marker in the code).
+[rules]
+copy_head = "末尾に、この hub のローカルルールが $count 件ある（`.hub/rules/`）。同じ事柄では公式の本文より優先する。"
+copy_note = "<!-- ./hub relink が作る写し。ここは直さない。公式の本文は $official、ルールは .hub/rules/<slug>.md -->"
+section_intro = "この hub が `.hub/rules/` に置いた、公式の本文への上乗せ（`./hub rules`）。"
+adds_to = "公式の「$section」への上乗せ。"
+
+# ---------------------------------------------------------------- optional lines of skeleton files
+
+[codes]
+repo_rules = "repository 自身の規則は worktree の `AGENTS.md` にあり、そちらにも従う。"
+
+# ---------------------------------------------------------------- progress slides (./hub slides)
+
+# Words on the slides and in the summary a build prints.
+[slides]
+title = "進捗報告"
+untitled = "（タイトル未記入）"
+agenda = "今回行ったこと"
+front_group = "表紙と今回行ったこと"
+next = "次"
+ai_mark = "生成AI画像"
+mesh_info = "$views 図、三角形 $triangles"
+frames_info = "コマ $frames"
+frame_param = "コマ"
+colour_bar = "$name [$unit]（${shared}±$linear $unit は線形）"
+colour_bar_shared = "図で共通。"
+built = "$deck: $pages 枚 -> $pdf"
+agenda_scaled = "  「今回行ったこと」は2列に収めるため文字を${scale}にした"
+no_point = "  「今回行ったこと」に要点の無い節: $sections（INDEX.md の節に「- 要点: 今回の結果を 1 行で」）"
+html = "  HTML -> $page（$mb MB$movies$frames）"
+html_movies = "、動画は $pages 枚目"
+html_frames = "、触れる図は $pages 枚目"
+page_row = "  $page $layout 図$share 文${chars}字  $id$notes"
+page_notes = "  ※ $notes"
+ai_marked = "  「$mark」の印: $pages 枚目"
+status_built = "$pages 枚, built $built"
+
+# What a build finds wrong with a card or a slide (check.json problems and notes, and the build's output).
+[slides_check]
+no_card = "$ref: card.toml が無い（$dir）"
+no_title = "$ref: タイトルが空"
+layout = "$id: layout は full か bleed（$layout）"
+stage = "$id: stage「$stage」がこの節の段階（$stages）に無い"
+inset_at = "$id: inset_at は title か $corners（$inset_at）"
+inset_h = "$id: inset_h は pt の数"
+no_figure = "$id: 図が無い（$path）"
+movie_type = "$id: 動画は mp4・webm・gif・webp（$file）"
+no_movie = "$id: 動画が無い（$path）"
+movie_still = "$id: 動画には PDF に出す静止画（file）も要る"
+frame_type = "$id: 触れる図は 1 つの HTML の file（$file）"
+no_frame = "$id: 触れる図が無い（$path）"
+frame_still = "$id: 触れる図には PDF に出す静止画（file）も要る"
+movie_and_frame = "$id: movie と interactive は 1 枚にどちらか一方"
+one_view = "$id: movie・interactive・mesh3d・frames は 1 枚にどれか一つ"
+no_table = "$id: 表が無いか、見出しだけ（$path）"
+no_inset = "$id: 隅に置く図が無い（$path）"
+frame_still_type = "PDF に出すコマ $file は PNG か JPEG にする（still = か file =）"
+view_failed = "$id: $kind を作れない（$error）"
+frame_reads = "触れる図が別の file を読む（$files）。deck.html には入らないので、1 つの HTML にまとめる"
+frame_size = "触れる図が $mb MB。deck.html が重くなる"
+frames_size = "コマの画像が合わせて $mb MB。deck.html が重くなる（コマか解像度を減らす）"
+mesh_stale = "run の出力が $snapshot を作った後に変わっている（$files file）。読み直すなら $snapshot を消す"
+movie_aspect = "動画（$movie）と静止画（$still）の縦横比が違う。HTML では動画の周りに余白が出る"
+movie_size = "動画が $mb MB。deck.html が重くなる（webp か mp4 にするか、コマを減らす）"
+agenda_full = "「今回行ったこと」が2列で文字を${scale}にしても収まらない。$advice"
+agenda_cards = "新規の card のタイトルを短くするか、節をまとめる"
+agenda_sections = "節の要点を短くする"
+trail = "INDEX.md の「現在地」は 右下 か なし（$asked）"
+inset_to = "$id: inset_to の枚が無い（$inset_to）。card の名前か「card#番号」"
+layout_text = 'layout = "$layout" の文が 1 行を超える。図を大きく見せる枚なので 1 行にするか、文を外す'
+table_small = "表の字が $pt pt。行か列を減らすか、表を分けると読みやすい"
+table_full = "$id: 表が収まらない。行か列を減らすか、表を分ける"
+text_full = "$id: 文が収まらない（${chars}字）。文を削るか、card を分ける"
+title_long = "$id: タイトルが1行に収まらない（${chars}字）"
+text_long = "文が${chars}字（目安${limit}字）"
+numbers = "文に数値が${numbers}個（目安${limit}個）。図に載せる"
+figure_small = "図が文なしのときの${share}（目安${limit}以上）。文を減らすと図が大きくなる"
+low_res = "図の解像度が低い（幅${px}px を ${shown}px に拡大）"
+stale = "元の図が写しの後に更新されている"
+pages = "ページ数が合わない（$made 枚、予定は $planned 枚）"
+html_pages = "HTML のページ数が PDF と合わない（$html 枚と $pdf 枚）"

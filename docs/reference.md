@@ -306,7 +306,7 @@ hubops が配る skill（`.hub/runtime/skills/`）は `uvx hubops init` のた�
    無ければここで終わり、agent は起動しません。
 2. **判断（agent）**: project ごとに run を予約（`auto/claims/`、期限付き）し、`[roles] experiment` の agent（既定は `codex exec`）を
    project で起動します。codex の sandbox は workspace-write で、書けるのは project と `auto/` だけです（ほかの agent は下の「agent と役」）。
-   指示は `templates/auto_tick.md`
+   指示は `templates/auto_tick.md`、code が場合に応じて埋める短い文は `templates/words.toml`
    （`auto/ticks/ID/PROJECT.prompt.md` に実際の文面が残ります）。
 3. **投入（gate）**: agent は `hub auto submit RUN --kind continue|derive|branch` で投入し、script が予算、継続の条件、重複、
    hold、claim、`[site] allocation`（KUDPC は show_my_time）の残りを調べてから `runo submit` します。継続の条件は、`runo new --from RUN --continue` で
@@ -495,7 +495,7 @@ at = "06:00"
 - **charter と枠の保護**: 研究モードの agent の前後で `auto/config.toml` と charter を比べ、変わっていれば元に戻して hub auto を
   pause し、報告に出します（変わった方は `auto/ticks/ID/NAME.changed.*` に残る）。agent の実行中に変わると、その後の投入はすべて
   拒否されます。**人がこの 2 つを直すときは、先に `./hub auto pause --wait`（tick と agent が終わるまで待って戻る。`pause` だけでは動いている agent を待たない）、直したら `resume`。**
-- **人の command**: `./hub auto research finish|extend|close NAME`（上の「期間の段と終わり方」）、`./hub auto research init NAME`（`research/CHARTER.md` の雛形、`PLAN.md`、`INBOX.md`、`weekly/` を作る。
+- **人の command**: `./hub auto research finish|extend|close NAME`（上の「期間の段と終わり方」）、`./hub auto research init NAME`（`research/CHARTER.md` の雛形、`PLAN.md`、`INBOX.md`、`weekly/` を作る。雛形は `templates/research/`。
   既にある file は上書きしない。member の AGENTS.md に研究モードの注記を足す）、`./hub auto research status NAME`、
   `./hub auto tell NAME "..."`（INBOX に日付付きの 1 行を足す）。`./hub auto status` と `usage` に研究モードの行が出ます。
 - `./hub auto enable NAME` をやり直しても `mode` は残ります。研究モードを終えるときは `./hub auto research close NAME` を使います。

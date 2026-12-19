@@ -1,0 +1,10 @@
+[[figures]]
+file = $file
+from = $origin        # 元の図（実体の path）
+sha256 = $sha256
+# layout = "full"          # 図を頁いっぱいに見せる枚（文は 1 行まで）。"bleed" は題も出さない
+# stage = "全体像"          # 節の中の位置（設定・全体像・測る場所・指標）。ページ番号の左に小さく出る
+# inset = "cards/x/inset.png"   # 測った場所などの小さな図。inset_at = "top-right" などで図の隅に大きく置ける
+# ai_image = "道具の名前"   # 画像生成 AI で作った絵なら書く（スライドに印が出る）
+# movie = "x.webp"         # HTML 版で図の場所に流す動画（mp4・webm・gif・webp）。PDF には file の静止画が出る
+# interactive = "x.html"   # HTML 版で図の場所に置く触れる図（1 つの HTML）。PDF には file の静止画が出る

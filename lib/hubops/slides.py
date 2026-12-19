@@ -84,6 +84,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from . import slide_views as sv
+from . import texts
 from .projects import descriptions
 from .hubdir import hub_root
 
@@ -118,7 +119,7 @@ NUMBER_CELL = re.compile(r"^[+\-−]?\d+(?:[.,]\d+)?\s*%?$")
 FONTS = ("Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 DECK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
-AI_MARK = "生成AI画像"          # shown on a figure whose card says ai_image
+AI_MARK = texts.word("slides.ai_mark")   # shown on a figure whose card says ai_image
 KINDS = {"new": "新規", "recap": "おさらい"}
 MOVIE_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".gif": "image/gif", ".webp": "image/webp"}
 MOVIE_WARN = 30e6              # bytes of one movie; the whole deck.html is loaded at once
@@ -278,10 +279,10 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
             cdir = card_dir(deck, ref)
             card = load_card(deck, ref)
             if card is None:
-                problems.append(f"{ref}: card.toml が無い（{cdir}）")
+                problems.append(texts.word("slides_check.no_card", ref=ref, dir=cdir))
                 continue
             if not str(card.get("title", "")).strip():
-                problems.append(f"{ref}: タイトルが空")
+                problems.append(texts.word("slides_check.no_title", ref=ref))
             figures = card.get("figures") or [{}]
             for n, fig in enumerate(figures):
                 page = {
@@ -300,15 +301,17 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                     "inset_at": str(fig.get("inset_at", "title")), "inset_h": fig.get("inset_h"), "inset_to": str(fig.get("inset_to", "")),
                 }
                 if page["layout"] not in LAYOUTS:
-                    problems.append(f"{page['id']}: layout は full か bleed（{page['layout']}）")
+                    problems.append(texts.word("slides_check.layout", id=page["id"], layout=page["layout"]))
                     page["layout"] = ""
                 if page["stage"] and page["stage"] not in page["stages"]:
-                    problems.append(f"{page['id']}: stage「{page['stage']}」がこの節の段階（{'、'.join(page['stages'])}）に無い")
+                    problems.append(texts.word("slides_check.stage", id=page["id"], stage=page["stage"],
+                                         stages=texts.word("common.joiner").join(page["stages"])))
                 if page["inset_at"] != "title" and page["inset_at"] not in INSET_CORNERS:
-                    problems.append(f"{page['id']}: inset_at は title か {'・'.join(INSET_CORNERS)}（{page['inset_at']}）")
+                    problems.append(texts.word("slides_check.inset_at", id=page["id"], corners="・".join(INSET_CORNERS),
+                                         inset_at=page["inset_at"]))
                     page["inset_at"] = "title"
                 if not isinstance(page["inset_h"], (int, float, type(None))) or (page["inset_h"] is not None and page["inset_h"] <= 0):
-                    problems.append(f"{page['id']}: inset_h は pt の数")
+                    problems.append(texts.word("slides_check.inset_h", id=page["id"]))
                     page["inset_h"] = None
                 if fig.get("file"):
                     path = cdir / fig["file"]
@@ -319,32 +322,32 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                         if orig and orig.is_file():
                             page["stale"] = sha256(orig) != sha256(path)
                     else:
-                        problems.append(f"{page['id']}: 図が無い（{path}）")
+                        problems.append(texts.word("slides_check.no_figure", id=page["id"], path=path))
                 if fig.get("movie"):
                     path = cdir / fig["movie"]
                     if path.suffix.lower() not in MOVIE_TYPES:
-                        problems.append(f"{page['id']}: 動画は mp4・webm・gif・webp（{path.name}）")
+                        problems.append(texts.word("slides_check.movie_type", id=page["id"], file=path.name))
                     elif not path.is_file():
-                        problems.append(f"{page['id']}: 動画が無い（{path}）")
+                        problems.append(texts.word("slides_check.no_movie", id=page["id"], path=path))
                     elif not fig.get("file"):
-                        problems.append(f"{page['id']}: 動画には PDF に出す静止画（file）も要る")
+                        problems.append(texts.word("slides_check.movie_still", id=page["id"]))
                     else:
                         page["movie"], page["loop"] = path, bool(fig.get("loop", True))
                 if fig.get("interactive"):
                     path = cdir / fig["interactive"]
                     if path.suffix.lower() not in (".html", ".htm"):
-                        problems.append(f"{page['id']}: 触れる図は 1 つの HTML の file（{path.name}）")
+                        problems.append(texts.word("slides_check.frame_type", id=page["id"], file=path.name))
                     elif not path.is_file():
-                        problems.append(f"{page['id']}: 触れる図が無い（{path}）")
+                        problems.append(texts.word("slides_check.no_frame", id=page["id"], path=path))
                     elif not fig.get("file"):
-                        problems.append(f"{page['id']}: 触れる図には PDF に出す静止画（file）も要る")
+                        problems.append(texts.word("slides_check.frame_still", id=page["id"]))
                     elif page["movie"]:
-                        problems.append(f"{page['id']}: movie と interactive は 1 枚にどちらか一方")
+                        problems.append(texts.word("slides_check.movie_and_frame", id=page["id"]))
                     else:
                         page["interactive"] = path
                 made = [k for k in ("mesh3d", "frames") if fig.get(k)]
                 if len(made) + bool(page["movie"]) + bool(page["interactive"]) > 1:
-                    problems.append(f"{page['id']}: movie・interactive・mesh3d・frames は 1 枚にどれか一つ")
+                    problems.append(texts.word("slides_check.one_view", id=page["id"]))
                 elif made:
                     page["view"] = (made[0], fig[made[0]], cdir, n)
                 if fig.get("table"):
@@ -354,7 +357,7 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                         with path.open(encoding="utf-8", newline="") as f:
                             rows = [r for r in csv.reader(line for line in f if not line.startswith("#")) if r]
                     if len(rows) < 2:
-                        problems.append(f"{page['id']}: 表が無いか、見出しだけ（{path}）")
+                        problems.append(texts.word("slides_check.no_table", id=page["id"], path=path))
                     else:
                         page["table"] = rows
                 if fig.get("inset"):
@@ -362,7 +365,7 @@ def load_pages(deck: Path, sections: list[dict], problems: list[str]) -> list[di
                     if ipath.is_file():
                         page["inset"] = ipath
                     else:
-                        problems.append(f"{page['id']}: 隅に置く図が無い（{ipath}）")
+                        problems.append(texts.word("slides_check.no_inset", id=page["id"], path=ipath))
                 pages.append(page)
     return pages
 
@@ -393,19 +396,19 @@ def make_views(pages: list[dict], deck: Path, problems: list[str]) -> None:
                     sv.mesh3d_still(data, labels, still)
                     p["figure"], p["px"] = still, (sv.W, sv.H)
                 p["interactive"], p["preload"] = html, bool(spec.get("preload", True))
-                p["view_info"] = f"{len(data['views'])} 図、三角形 {data['triangles']}"
+                p["view_info"] = texts.word("slides.mesh_info", views=len(data["views"]), triangles=data["triangles"])
             else:
                 page, still = sv.frames_page(spec, cdir, notes)
                 html = gen / f"{stem}.html"
                 html.write_text(page, encoding="utf-8")
                 if not p["figure"]:
                     if still.suffix.lower() not in (".png", ".jpg", ".jpeg"):
-                        raise ValueError(f"PDF に出すコマ {still.name} は PNG か JPEG にする（still = か file =）")
+                        raise ValueError(texts.word("slides_check.frame_still_type", file=still.name))
                     p["figure"], p["px"] = still, image_size(still)
                 p["interactive"] = html
-                p["view_info"] = f"コマ {page.count('data:image/')}"
+                p["view_info"] = texts.word("slides.frames_info", frames=page.count("data:image/"))
         except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
-            problems.append(f"{p['id']}: {kind} を作れない（{exc}）")
+            problems.append(texts.word("slides_check.view_failed", id=p["id"], kind=kind, error=exc))
 
 
 # ---------------------------------------------------------------- Typst pieces
@@ -417,7 +420,7 @@ def text_block(t: dict) -> str | None:
     if t.get("found"):
         rows.append(f"[→], [{rich(t['found'])}]")
     if t.get("open"):
-        mark = "？" if t["open"].rstrip().endswith(("？", "?")) else "次"
+        mark = "？" if t["open"].rstrip().endswith(("？", "?")) else texts.word("slides.next")
         rows.append(f"[#text(fill: accent)[{mark}]], [{rich(t['open'])}]")
     if not rows and not t.get("limits"):
         return None
@@ -709,9 +712,9 @@ def agenda_layout(tall: dict[tuple[float, int, int], float], n: int, one: float 
 def front_typst(meta: dict, blocks: list[str], columns: list[list[int]], scale: float = 1.0, gap: float = AGENDA_GAP) -> str:
     """The title page, and the page of what was done this time."""
     out = ["#page[#align(center + horizon)[",
-           f"#text(size: 48pt, weight: \"light\", {lit(meta.get('題', '進捗報告'))})\\",
+           f"#text(size: 48pt, weight: \"light\", {lit(meta.get('題', texts.word('slides.title')))})\\",
            f"#v(6pt)#text(size: 22pt, {lit('　'.join(x for x in (meta.get('日付', ''), meta.get('発表者', '')) if x))})",
-           "]]", "#page[", f"#at({MX}, {TITLE_Y})[#title[今回行ったこと]]"]
+           "]]", "#page[", f"#at({MX}, {TITLE_Y})[#title[{texts.word('slides.agenda')}]]"]
     width = AGENDA_W if len(columns) == 1 else AGENDA_HALF
     for c, members in enumerate(columns):
         x = MX + 10 + c * (AGENDA_HALF + AGENDA_GUTTER)
@@ -744,17 +747,17 @@ def media_entry(page: dict, fig: tuple[float, float, float, float], notes: list[
         local = sorted({m for m in re.findall(r"""(?:src|href)\s*=\s*["']([^"'#][^"']*)""", text)
                         if not re.match(r"(?:data|https?|blob|javascript|mailto):", m)})
         if local:
-            notes.append(f"触れる図が別の file を読む（{', '.join(local[:3])}）。deck.html には入らないので、1 つの HTML にまとめる")
+            notes.append(texts.word("slides_check.frame_reads", files=", ".join(local[:3])))
         if len(text.encode("utf-8")) > MOVIE_WARN:
-            notes.append(f"触れる図が {len(text.encode('utf-8')) / 1e6:.0f} MB。deck.html が重くなる")
+            notes.append(texts.word("slides_check.frame_size", mb=f"{len(text.encode('utf-8')) / 1e6:.0f}"))
         return {"kind": "frame", "html": text, "box": box, "preload": bool(page.get("preload"))}
     path = page["movie"]
     size = path.stat().st_size
     px = movie_size(path)
     if px and abs((px[0] / px[1]) / (page["px"][0] / page["px"][1]) - 1) > 0.03:
-        notes.append(f"動画（{px[0]}×{px[1]}）と静止画（{page['px'][0]}×{page['px'][1]}）の縦横比が違う。HTML では動画の周りに余白が出る")
+        notes.append(texts.word("slides_check.movie_aspect", movie=f"{px[0]}×{px[1]}", still=f"{page['px'][0]}×{page['px'][1]}"))
     if size > MOVIE_WARN:
-        notes.append(f"動画が {size / 1e6:.0f} MB。deck.html が重くなる（webp か mp4 にするか、コマを減らす）")
+        notes.append(texts.word("slides_check.movie_size", mb=f"{size / 1e6:.0f}"))
     mime = MOVIE_TYPES[path.suffix.lower()]
     return {"kind": "image" if mime.startswith("image/") else "video", "mime": mime, "loop": page["loop"], "box": box,
             "data": base64.b64encode(path.read_bytes()).decode("ascii")}
@@ -931,14 +934,14 @@ def cmd_build(argv: list[str]) -> int:
                                     if not sec["meta"].get("要点", "").strip()
                                     and any(p["section"] == sec["meta"].get("表示名", sec["name"]) and p["kind"] != "recap" for p in pages)]
     if not fits:
-        problems.append(f"「今回行ったこと」が2列で文字を{scale:.0%}にしても収まらない。"
-                        + ("新規の card のタイトルを短くするか、節をまとめる" if by_card else "節の要点を短くする"))
+        problems.append(texts.word("slides_check.agenda_full", scale=f"{scale:.0%}",
+                                   advice=texts.word("slides_check.agenda_cards" if by_card else "slides_check.agenda_sections")))
     body, report = [head, front_typst(meta, agendas[scale], columns, scale, agenda_gap)], []
     html_body, media, links = list(body), {}, {}   # the HTML deck differs only on the pages with a movie or an interactive figure
     covers = meta.get("節の表紙", "あり").strip() not in ("なし", "無し", "no", "off")
     asked = meta.get("現在地", "右下").strip()
     if asked not in TRAILS:
-        problems.append(f"INDEX.md の「現在地」は 右下 か なし（{asked}）")
+        problems.append(texts.word("slides_check.trail", asked=asked))
     trail = TRAILS.get(asked, True)
     n, opened = 2, None
     for p in pages:      # the page numbers first: an inset may lead to a later slide
@@ -957,7 +960,7 @@ def cmd_build(argv: list[str]) -> int:
             continue
         target = by_id.get(p["inset_to"]) or first_of.get(p["inset_to"]) if p["inset_to"] else shows.get(p["inset"].resolve())
         if p["inset_to"] and not target:
-            problems.append(f"{p['id']}: inset_to の枚が無い（{p['inset_to']}）。card の名前か「card#番号」")
+            problems.append(texts.word("slides_check.inset_to", id=p["id"], inset_to=p["inset_to"]))
         p["inset_page"] = target if target != p["page"] else None
     opened = None
     for p in pages:
@@ -986,31 +989,32 @@ def cmd_build(argv: list[str]) -> int:
             links[n] = [{"box": [round(100 * box[0] / PAGE_W, 3), round(100 * box[1] / PAGE_H, 3),
                                  round(100 * box[2] / PAGE_W, 3), round(100 * box[3] / PAGE_H, 3)], "to": p["inset_page"] - 1}]
         if p.get("layout") and "text" in lay and heights[p["id"]][aw] > line * 1.6:
-            notes.append(f"layout = \"{p['layout']}\" の文が 1 行を超える。図を大きく見せる枚なので 1 行にするか、文を外す")
+            notes.append(texts.word("slides_check.layout_text", layout=p["layout"]))
         if lay["mode"] == "table" and lay["table"][2] <= TABLE_SMALL:
-            notes.append(f"表の字が {lay['table'][2]} pt。行か列を減らすか、表を分けると読みやすい")
+            notes.append(texts.word("slides_check.table_small", pt=lay["table"][2]))
         if not lay["fits"] and p.get("table"):
-            problems.append(f"{p['id']}: 表が収まらない。行か列を減らすか、表を分ける")
+            problems.append(texts.word("slides_check.table_full", id=p["id"]))
         elif not lay["fits"]:
-            problems.append(f"{p['id']}: 文が収まらない（{chars}字）。文を削るか、card を分ける")
+            problems.append(texts.word("slides_check.text_full", id=p["id"], chars=chars))
         if max(heights[p["id"] + "/title"].values()) > line * 1.3:
-            problems.append(f"{p['id']}: タイトルが1行に収まらない（{plain_len(p['title'])}字）")
+            problems.append(texts.word("slides_check.title_long", id=p["id"], chars=plain_len(p["title"])))
         if chars > TEXT_WARN:
-            notes.append(f"文が{chars}字（目安{TEXT_WARN}字）")
+            notes.append(texts.word("slides_check.text_long", chars=chars, limit=TEXT_WARN))
         numbers = len(re.findall(r"\d+(?:\.\d+)?(?![\d.°])", said))   # an angle such as 60° names a condition
         if numbers > NUMBER_WARN:
-            notes.append(f"文に数値が{numbers}個（目安{NUMBER_WARN}個）。図に載せる")
+            notes.append(texts.word("slides_check.numbers", numbers=numbers, limit=NUMBER_WARN))
         share = None
         if "fig" in lay:
             fw, fh = lay["fig"][2:]
             share = fw * fh / (PAGE_W * PAGE_H)
             alone = contain(*(full_area(p["layout"])[2:] if p.get("layout") else (aw, BOTTOM - TOP)), p["px"][0] / p["px"][1])
             if "text" in lay and fw * fh < FIGURE_WARN * alone[0] * alone[1]:
-                notes.append(f"図が文なしのときの{fw * fh / (alone[0] * alone[1]):.0%}（目安{FIGURE_WARN:.0%}以上）。文を減らすと図が大きくなる")
+                notes.append(texts.word("slides_check.figure_small", share=f"{fw * fh / (alone[0] * alone[1]):.0%}",
+                                       limit=f"{FIGURE_WARN:.0%}"))
             if p["figure"].suffix.lower() != ".svg" and p["px"][0] < fw * 2 * 0.7:
-                notes.append(f"図の解像度が低い（幅{p['px'][0]}px を {fw * 2:.0f}px に拡大）")
+                notes.append(texts.word("slides_check.low_res", px=p["px"][0], shown=f"{fw * 2:.0f}"))
         if p.get("stale"):
-            notes.append("元の図が写しの後に更新されている")
+            notes.append(texts.word("slides_check.stale"))
         notes += p.get("view_notes", [])
         report.append({"page": n, "id": p["id"], "section": p["section"], "kind": p["kind"], "title": p["title"],
                        "layout": lay["mode"], "figure_share": round(share, 3) if share else None,
@@ -1028,25 +1032,25 @@ def cmd_build(argv: list[str]) -> int:
             f.rename(f.with_name(f"{int(f.stem):02d}.png"))
     made = len(list((out / "png").glob("*.png")))
     if made != len(report) + 2:
-        problems.append(f"ページ数が合わない（{made} 枚、予定は {len(report) + 2} 枚）")
+        problems.append(texts.word("slides_check.pages", made=made, planned=len(report) + 2))
     def svg_pages(source: Path) -> list[str]:
         with tempfile.TemporaryDirectory(prefix="hub-slides-") as tmp:
             run(typst + ["compile", "--format", "svg"] + common + [str(source), str(Path(tmp) / "{0p}.svg")])
             return [f.read_text(encoding="utf-8") for f in sorted(Path(tmp).glob("*.svg"), key=lambda f: int(f.stem))]
     svgs = svg_pages(out / "deck-html.typ")
     if len(svgs) != made:
-        problems.append(f"HTML のページ数が PDF と合わない（{len(svgs)} 枚と {made} 枚）")
+        problems.append(texts.word("slides_check.html_pages", html=len(svgs), pdf=made))
     stills = {}
     if media:   # the overview shows these pages as the PDF does
         full = svg_pages(out / "deck.typ")
         rendered = {int(f.stem): f for f in (out / "png").glob("*.png") if f.stem.isdigit()}
         stills = {k: still_entry(full[k - 1], rendered.get(k)) for k in media if k <= len(full)}
-    groups = [{"name": "表紙と今回行ったこと", "pages": [0, 1]}]
+    groups = [{"name": texts.word("slides.front_group"), "pages": [0, 1]}]
     for r in report:
         if len(groups) == 1 or groups[-1]["name"] != r["section"]:
             groups.append({"name": r["section"], "pages": []})
         groups[-1]["pages"].append(r["page"] - 1)
-    title = "　".join(x for x in (meta.get("題", "進捗報告"), meta.get("日付", "")) if x)
+    title = "　".join(x for x in (meta.get("題", texts.word("slides.title")), meta.get("日付", "")) if x)
     pdf, page = write_deck(deck, meta, deck_html(title, svgs, stills, media, groups, links).encode("utf-8"), typst, common)
     movies = sorted(k for k, m in media.items() if m["kind"] != "frame")
     frames = sorted(k for k, m in media.items() if m["kind"] == "frame")
@@ -1057,20 +1061,22 @@ def cmd_build(argv: list[str]) -> int:
         "agenda_scale": scale, "agenda": {"by": "card" if by_card else "section", "columns": len(columns), "no_point": pointless},
         "problems": problems, "slides": report}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    print(f"{deck.name}: {made} 枚 -> {pdf}")
+    print(texts.word("slides.built", deck=deck.name, pages=made, pdf=pdf))
     if scale < 1.0:
-        print(f"  「今回行ったこと」は2列に収めるため文字を{scale:.0%}にした")
+        print(texts.word("slides.agenda_scaled", scale=f"{scale:.0%}"))
     if pointless:
-        print(f"  「今回行ったこと」に要点の無い節: {'、'.join(pointless)}（INDEX.md の節に「- 要点: 今回の結果を 1 行で」）")
-    print(f"  HTML -> {page}（{page.stat().st_size / 1e6:.1f} MB"
-          + (f"、動画は {', '.join(str(k) for k in movies)} 枚目" if movies else "")
-          + (f"、触れる図は {', '.join(str(k) for k in frames)} 枚目" if frames else "") + "）")
+        print(texts.word("slides.no_point", sections=texts.word("common.joiner").join(pointless)))
+    print(texts.word("slides.html", page=page, mb=f"{page.stat().st_size / 1e6:.1f}",
+                     movies=texts.word("slides.html_movies", pages=", ".join(str(k) for k in movies)) if movies else "",
+                     frames=texts.word("slides.html_frames", pages=", ".join(str(k) for k in frames)) if frames else ""))
     for r in report:
         share = f"{r['figure_share']:.0%}" if r["figure_share"] else " - "
-        print(f"  {r['page']:>2} {r['layout']:<7} 図{share:>4} 文{r['text_chars']:>4}字  {r['id']}" + ("  ※ " + "、".join(r["notes"]) if r["notes"] else ""))
+        print(texts.word("slides.page_row", page=f"{r['page']:>2}", layout=f"{r['layout']:<7}", share=f"{share:>4}",
+                         chars=f"{r['text_chars']:>4}", id=r["id"],
+                         notes=texts.word("slides.page_notes", notes=texts.word("common.joiner").join(r["notes"])) if r["notes"] else ""))
     marked = [r["page"] for r in report if r.get("ai_image")]
     if marked:
-        print(f"  「{AI_MARK}」の印: {', '.join(str(n) for n in marked)} 枚目")
+        print(texts.word("slides.ai_marked", mark=AI_MARK, pages=", ".join(str(n) for n in marked)))
     for msg in problems:
         print(f"  !! {msg}")
     return 1 if problems else 0
@@ -1095,17 +1101,9 @@ def cmd_new(argv: list[str]) -> int:
     day = re.match(r"(\d{4})(\d{2})(\d{2})", args.deck)
     (deck / "cards").mkdir(parents=True)
     (deck / "logs").mkdir()
-    (deck / "INDEX.md").write_text(
-        f"# 進捗スライド {args.deck}\n\n"
-        f"- 題: {args.title or '進捗報告'}\n"
-        f"- 日付: {'/'.join(day.groups()) if day else date.today().strftime('%Y/%m/%d')}\n"
-        f"- 発表者: {presenter}\n"
-        "- 節の表紙: あり\n\n"
-        "この表がスライドの並び順です。節は project ごとで、追加日に関係なくその project の節に入れます。\n"
-        "内容の正本は各 card の `card.toml` で、タイトルと区分の列はその写しです。\n"
-        "`_library/` で始まる card は使い回す素材、それ以外は `cards/` にあります。\n"
-        "各節の前に、表示名と説明の表紙が 1 枚入ります（「節の表紙: なし」で入れない）。\n"
-        "2 枚目の「今回行ったこと」には、新規の card がある節の表示名と、その節の「要点」（今回の結果を 1 行で）が出ます。\n", encoding="utf-8")
+    (deck / "INDEX.md").write_text(texts.file(
+        "slides/INDEX.md", deck=args.deck, title=args.title or texts.word("slides.title"),
+        date="/".join(day.groups()) if day else date.today().strftime("%Y/%m/%d"), presenter=presenter), encoding="utf-8")
     print(f"created {deck}")
     if active:
         print("other decks in progress: " + ", ".join(p.name for p in active))
@@ -1199,26 +1197,14 @@ def cmd_add(argv: list[str]) -> int:
             name = f"{Path(name).stem}-{len(blocks) + 1}{Path(name).suffix}"
         shutil.copy2(path, cdir / name)
         origin = origin_of(path)
-        blocks.append(f"[[figures]]\nfile = {toml_str(name)}\nfrom = {toml_str(origin)}        # 元の図（実体の path）\n"
-                      f"sha256 = {toml_str(sha256(path))}\n"
-                      '# layout = "full"          # 図を頁いっぱいに見せる枚（文は 1 行まで）。"bleed" は題も出さない\n'
-                      '# stage = "全体像"          # 節の中の位置（設定・全体像・測る場所・指標）。ページ番号の左に小さく出る\n'
-                      '# inset = "cards/x/inset.png"   # 測った場所などの小さな図。inset_at = "top-right" などで図の隅に大きく置ける\n'
-                      '# ai_image = "道具の名前"   # 画像生成 AI で作った絵なら書く（スライドに印が出る）\n'
-                      '# movie = "x.webp"         # HTML 版で図の場所に流す動画（mp4・webm・gif・webp）。PDF には file の静止画が出る\n'
-                      '# interactive = "x.html"   # HTML 版で図の場所に置く触れる図（1 つの HTML）。PDF には file の静止画が出る\n')
+        blocks.append(texts.file("slides/figure.toml", file=toml_str(name), origin=toml_str(origin),
+                                 sha256=toml_str(sha256(path))))
     kind = "recap" if args.recap or args.library else "new"
-    card = (f"section = {toml_str(args.section)}\nkind = {toml_str(kind)}          # new（新規）| recap（おさらい）\n"
-            + f"title = {toml_str(args.title)}        # 1 行に収まる短い語句。結果が言えるなら結果の形で\nadded = {toml_str(today)}\n\n"
-            + "[text]              # 主張を 1〜2 文で。合わせて 80 字、数値は 2 個までが目安\n"
-            + 'look = ""           # 図の見方のうち、図に書けないことだけ\n'
-            + 'found = ""          # 分かったこと。**鍵になる語句** は色が付く\n'
-            + 'open = ""           # 疑問、または次にやること\n'
-            + 'limits = ""         # 単一 seed など、結果の限界（小さく出る）\n\n'
-            + ("\n".join(blocks) if blocks else "# [[figures]]\n# file = \"fig.png\"\n")
-            + "\n# 出どころ（スライドには出さない）\n[source]\n")
+    card = texts.file("slides/card.toml", section=toml_str(args.section), kind=toml_str(kind),
+                      title=toml_str(args.title), added=toml_str(today),
+                      figures="\n".join(blocks) if blocks else '# [[figures]]\n# file = "fig.png"\n')
     (cdir / "card.toml").write_text(card, encoding="utf-8")
-    append_row(deck, args.section, ref, kind, args.title or "（タイトル未記入）", today,
+    append_row(deck, args.section, ref, kind, args.title or texts.word("slides.untitled"), today,
                descriptions(hub_root()).get(args.section, ""))
     print(f"created {cdir / 'card.toml'}" + (f" with {len(figures)} figure(s)" if figures else ""))
     print("next: write title and [text] in card.toml, build, then open the PNG of the new slide")
@@ -1242,7 +1228,7 @@ def cmd_status(argv: list[str]) -> int:
             data = json.loads(check.read_text(encoding="utf-8"))
             files = data.get("files", {})
             newer = any(p.stat().st_mtime > check.stat().st_mtime for p in [deck / "INDEX.md", *deck.glob("cards/*/card.toml")])
-            state = f"{data['pages']} 枚, built {data.get('built', '?')[:16]}" + (f", {len(data['problems'])} problem(s)" if data["problems"] else "") + (", cards changed since" if newer else "")
+            state = texts.word("slides.status_built", pages=data["pages"], built=data.get("built", "?")[:16]) + (f", {len(data['problems'])} problem(s)" if data["problems"] else "") + (", cards changed since" if newer else "")
         print(f"  {deck.name}  {meta.get('題', '')}  ({state})")
         if files:
             print(f"      out/{files['pdf']}  out/{files['html']}")

@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..projects import member_type
+from ..texts import word
 from .base import (
     ACTIVE, AUTONOMOUS_KINDS, AutoError, CREATOR, auto_dir, flat_params, hm, is_number, now, parse_time, read_json,
     same_value, write_json)
@@ -385,15 +386,16 @@ def research_budget_text(config: dict, rs: dict, tick: str = "") -> str:
     share = float(rs["autonomy"])
     days_left = max((rs["end_at"] - now()).total_seconds() / 86400, 0.0)
     return "\n".join([
-        f"- 自律の枠（autonomy {share:g}）: 直近 {config['budget']['window_days']:g} 日 {spent['week_auto']:,.0f} / "
-        f"{share * rs['week_core_h']:,.0f}、期間 {spent['term_auto']:,.0f} / {share * rs['term_core_h']:,.0f}。"
-        f"残り {max(autonomous_left(rs, spent), 0):,.0f}。超える分は提案にする",
-        f"- この project の全体（承認された提案を含む）: 週 {spent['week_all']:,.0f} / {rs['week_core_h']:,.0f}、"
-        f"期間 {spent['term_all']:,.0f} / {rs['term_core_h']:,.0f}",
-        f"- 1 本の上限 {rs['per_run_core_h']:,.0f}（smoke は {rs['smoke_core_h']:g}）"
-        + (f"、1 回の tick {rs['per_tick_core_h']:,.0f}（この tick で投入済み {spent['tick']:,.0f}）"
-           if rs["per_tick_core_h"] else ""),
-        f"- partition: {', '.join(rs['partitions'])}。この project の待機・実行中のコア {spent['active_cores']}"
-        + (f" / {rs['max_cores']:g}" if rs["max_cores"] else ""),
-        f"- 期間: {rs['start']} 〜 {rs['end']}（残り {days_left:.1f} 日）",
+        word("research_budget.autonomy", share=f"{share:g}", window_days=f"{config['budget']['window_days']:g}",
+             week=f"{spent['week_auto']:,.0f}", week_cap=f"{share * rs['week_core_h']:,.0f}",
+             term=f"{spent['term_auto']:,.0f}", term_cap=f"{share * rs['term_core_h']:,.0f}",
+             left=f"{max(autonomous_left(rs, spent), 0):,.0f}"),
+        word("research_budget.whole", week=f"{spent['week_all']:,.0f}", week_cap=f"{rs['week_core_h']:,.0f}",
+             term=f"{spent['term_all']:,.0f}", term_cap=f"{rs['term_core_h']:,.0f}"),
+        word("research_budget.per_run", per_run=f"{rs['per_run_core_h']:,.0f}", smoke=f"{rs['smoke_core_h']:g}",
+             per_tick=word("research_budget.per_tick", per_tick=f"{rs['per_tick_core_h']:,.0f}", spent=f"{spent['tick']:,.0f}")
+             if rs["per_tick_core_h"] else ""),
+        word("research_budget.cores", partitions=", ".join(rs["partitions"]), active=spent["active_cores"],
+             cap=f" / {rs['max_cores']:g}" if rs["max_cores"] else ""),
+        word("research_budget.term", start=rs["start"], end=rs["end"], days_left=f"{days_left:.1f}"),
     ])
