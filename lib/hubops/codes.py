@@ -6,12 +6,14 @@
                                                             add a checkout (or clone URL into PATH first)
     codes.py worktree NAME TOPIC [--branch B] [--base REF]  cut a worktree for one change
     codes.py remove NAME                                    drop its links; the checkout, worktrees and records stay
-    codes.py tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]   the worktrees that can go, and remove them
+    codes.py tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]   the worktrees that can go, and remove them;
+                                                            the checkouts that can follow origin, and fast-forward them
     (./hub codes ...; add and remove relink afterwards)
 
 A code is a directory of the hub, ``codes/NAME`` (``codes/GROUP/NAME`` in a group), that holds
 
-    main        link to the checkout (left on its branch; nobody works in it)
+    main        link to the checkout: it follows origin (tidy --apply fast-forwards it); nobody works in it
+                and no project points at it
     worktrees   link to the place where its worktrees are made (outside the checkout, beside the others)
     working/    scratch output of checks and builds, one directory per topic (relink does not look inside)
     AGENTS.md   rules of this code for an agent working from the hub (a skeleton the agent fills in)
@@ -31,11 +33,18 @@ origin's default branch, it has no uncommitted change, no member's config names 
 ``obsops.toml`` and the case files, values and comments alike) and nothing touched it for ``--days``
 (14); **decide** when its branch is on origin but not merged (an open or dropped pull request, a pin of
 an unreleased commit); **keep** otherwise (named by a project, inside a project, uncommitted changes,
-commits only here, recent, locked). With TOPIC, only ``worktrees/TOPIC`` is judged, and its age does not
-count unless ``--days`` is given (the agent that merged it removes it at once). ``--apply`` removes the worktrees marked remove in the code's
+commits only here, recent, locked). With TOPIC, only ``worktrees/TOPIC`` (and the checkout) is judged, and its age does not
+count unless ``--days`` is given (the agent that merged it removes it at once, and ``main`` follows the merge). ``--apply`` removes the worktrees marked remove in the code's
 ``worktrees`` place (``--elsewhere``: also those left elsewhere by older work) with ``git worktree remove``,
 deletes their branches, drops an empty ``working/TOPIC/`` and writes the list in LOG.md. It never forces:
 a worktree that is not clean stays.
+
+``tidy`` also judges each checkout (``main``): **advance** when it is on origin's default branch, behind it
+and not ahead, has no change to a tracked file, and no member's config value (``source_repo``, ``package``,
+``executable``) names the checkout or a path in it that is neither in a linked worktree nor ignored by git; **current** when it is
+up to date; **hold** otherwise. ``--apply`` fast-forwards the checkouts marked advance (``git merge
+--ff-only``; an untracked file in the way stops it) and writes it in LOG.md. Nothing builds from ``main``,
+so following origin changes no run; it keeps what agents read in ``codes/NAME/main`` current.
 
 ``remove`` drops only the links ``main`` and ``worktrees``. The directory of the code keeps its records,
 and ``add NAME PATH`` brings it back. A bare link ``codes/NAME`` to a checkout (allowed by relink) is
@@ -135,6 +144,16 @@ def describe(repo: Path) -> str:
     """'branch abc1234' (or 'detached abc1234') of a checkout."""
     branch = out(repo, "symbolic-ref", "--quiet", "--short", "HEAD") or "detached"
     return f"{branch} {out(repo, 'rev-parse', '--short', 'HEAD')}".strip()
+
+
+def behind_note(repo: Path) -> str:
+    """', 12 behind origin/main' when the checkout's branch is behind origin's default branch (as fetched)."""
+    try:
+        base = default_base(repo)
+    except CodeError:
+        return ""
+    count = out(repo, "rev-list", "--count", f"HEAD..{base}")
+    return f", {count} behind {base}" if count and count != "0" else ""
 
 
 def worktrees_of(repo: Path) -> list[tuple[Path, str]]:
@@ -341,6 +360,13 @@ def cmd_worktree(args: argparse.Namespace) -> int:
     log_entry(code, f"worktree {topic}", [line])
     print(f"worktree {target} ({describe(target)})")
     print(f"working  {code / 'working' / topic}")
+    try:
+        base = default_base(checkout)
+    except CodeError:
+        base = ""
+    verdict, _, behind = judge_main(checkout, base, member_refs())
+    if verdict == "advance":
+        print(f"main is {behind} commit(s) behind {base} and can follow it: ./hub codes tidy {args.name} --apply")
     spare = removable_here(checkout, wt, skip=target)
     if spare:
         print(f"{len(spare)} other worktree(s) in {wt} can go ({', '.join(spare)}): ./hub codes tidy {args.name} --apply")
@@ -385,7 +411,7 @@ def cmd_list(args: argparse.Namespace) -> int:
             print(f"{rel(code)}  " + (f"(main leads nowhere: {os.readlink(main)})" if main.is_symlink()
                                       else "(removed; records kept)"))
             continue
-        print(f"{rel(code)} -> {checkout}  [{describe(checkout)}]")
+        print(f"{rel(code)} -> {checkout}  [{describe(checkout)}{behind_note(checkout)}]")
         wt = None if code.is_symlink() else link_target(code / "worktrees")
         if wt is None:
             print("    no worktrees place" + ("" if code.is_symlink() else f" (./hub codes add {code.name} fills it in)"))
@@ -561,6 +587,48 @@ def removable_here(checkout: Path, place: Path, skip: Path | None = None) -> lis
     return names
 
 
+def main_users(checkout: Path, refs: list) -> list[str]:
+    """The members whose config values name CHECKOUT, or a path in it that the checkout's branch carries:
+    not in one of its linked worktrees (``.worktrees/X`` has a HEAD of its own) and not ignored by git (a
+    worktree removed since, a build directory). A comment names no source, so it does not count here."""
+    real = Path(os.path.realpath(checkout))
+    inner = [Path(os.path.realpath(wt["path"])) for wt in worktree_entries(checkout)]
+
+    def carried(named: Path) -> bool:
+        if named == real:
+            return True
+        if real not in named.parents or any(named == w or w in named.parents for w in inner):
+            return False
+        return git(checkout, "check-ignore", "--quiet", str(named.relative_to(real)), check=False).returncode != 0
+
+    return [name for name, _root, _text, paths in refs
+            if any(carried(Path(os.path.realpath(path))) for path in paths)]
+
+
+def judge_main(checkout: Path, base: str, refs: list) -> tuple[str, str, int]:
+    """('advance' | 'current' | 'hold', why, commits behind) for the checkout itself (``main``)."""
+    if not base:
+        return "hold", "no origin default branch", 0
+    branch = out(checkout, "symbolic-ref", "--quiet", "--short", "HEAD")
+    wanted = base.split("/", 1)[1] if "/" in base else base
+    if branch != wanted:
+        return "hold", f"on {branch or 'a detached HEAD'}, not {wanted}", 0
+    behind = int(out(checkout, "rev-list", "--count", f"HEAD..{base}") or 0)
+    ahead = int(out(checkout, "rev-list", "--count", f"{base}..HEAD") or 0)
+    if ahead:
+        return "hold", f"{ahead} commit(s) on {branch} that {base} lacks", behind
+    if not behind:
+        return "current", f"up to date with {base}", 0
+    used = main_users(checkout, refs)
+    if used:
+        return "hold", f"{behind} behind {base}, but named by " + ", ".join(used), behind
+    changes = git(checkout, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no",
+                  check=False).stdout.splitlines()
+    if changes:
+        return "hold", f"{behind} behind {base}, but {len(changes)} uncommitted change(s)", behind
+    return "advance", f"{behind} commit(s) behind {base}, clean, no project names it", behind
+
+
 def cmd_tidy(args: argparse.Namespace) -> int:
     if args.elsewhere and not args.apply:
         raise CodeError("--elsewhere goes with --apply")
@@ -575,7 +643,7 @@ def cmd_tidy(args: argparse.Namespace) -> int:
     sys.stdout.reconfigure(line_buffering=True)
     refs = member_refs()
     failed = {} if args.no_fetch else fetch_all([checkout for _, checkout, _ in codes])
-    removable = 0
+    removable = advancing = 0
     for code, checkout, place in codes:
         if checkout in failed:
             print(f"!! {rel(code)}: git fetch origin: {failed[checkout]}; judging from what is already fetched",
@@ -584,6 +652,7 @@ def cmd_tidy(args: argparse.Namespace) -> int:
             base = default_base(checkout)
         except CodeError:
             base = ""
+        head = judge_main(checkout, base, refs)
         rows = []
         for wt in worktree_entries(checkout):
             here = wt["path"].parent.resolve() == place if wt["path"].parent.exists() else False
@@ -591,11 +660,10 @@ def cmd_tidy(args: argparse.Namespace) -> int:
                 continue
             verdict, why = judge(checkout, base, wt, refs, days)
             rows.append((verdict, wt, why, here))
-        if not rows:
-            if args.topic:
-                raise CodeError(f"{rel(code)} has no worktree {args.topic} in {place}")
-            continue
+        if not rows and args.topic:
+            raise CodeError(f"{rel(code)} has no worktree {args.topic} in {place}")
         print(f"{rel(code)} -> {checkout}  ({len(rows)} worktree(s))")
+        print(f"  {head[0]:<8}(main)  [{describe(checkout)}] {head[1]}")
         order = {"remove": 0, "prune": 1, "decide": 2, "keep": 3}
         for verdict, wt, why, here in sorted(rows, key=lambda r: (order[r[0]], not r[3], str(r[1]["path"]))):
             name = wt["path"].name if here else f"{wt['path']} (elsewhere)"
@@ -603,8 +671,19 @@ def cmd_tidy(args: argparse.Namespace) -> int:
             print(f"  {verdict:<7}{name}  [{what}] {why}")
         if not args.apply:
             removable += sum(1 for v, _, _, here in rows if v in ("remove", "prune") and here)
+            advancing += head[0] == "advance"
             continue
         removed, body = [], []
+        if head[0] == "advance":
+            before = out(checkout, "rev-parse", "--short", "HEAD")
+            res = git(checkout, "merge", "--ff-only", "--quiet", base, check=False)
+            if res.returncode == 0:
+                after = out(checkout, "rev-parse", "--short", "HEAD")
+                print(f"  advanced main {before} -> {after}")
+                log_entry(code, "main を origin に進めた（./hub codes tidy --apply）",
+                          [f"- `{checkout}` を `{base}` へ fast-forward した（{before} → {after}、{head[2]} commit）。"])
+            else:
+                print(f"  !! left main at {before}: {(res.stderr or res.stdout).strip()}", file=sys.stderr)
         if any(v == "prune" for v, *_ in rows):
             git(checkout, "worktree", "prune", check=False)
             body.append("- 消えていた worktree の記録を `git worktree prune` で外した。")
@@ -631,8 +710,11 @@ def cmd_tidy(args: argparse.Namespace) -> int:
         target = " ".join(x for x in (args.name, args.topic) if x)
         print(f"{removable} to remove or prune in the worktrees places: ./hub codes tidy {target + ' ' if target else ''}--apply"
               if removable else "nothing to remove in the worktrees places")
+        if advancing:
+            print(f"{advancing} checkout(s) (main) behind origin to fast-forward with --apply")
         print("decide: on origin but not merged (ask whoever owns the branch); keep: named by a project, uncommitted, "
-              "commits only here, recent or locked. Worktrees elsewhere go only with --apply --elsewhere.")
+              "commits only here, recent or locked. Worktrees elsewhere go only with --apply --elsewhere. "
+              "(main): advance follows origin with --apply; hold: named by a project, changed, ahead or on another branch.")
     return 0
 
 
