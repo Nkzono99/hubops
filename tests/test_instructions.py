@@ -87,8 +87,7 @@ class InstructionsTest(unittest.TestCase):
         # What every hub session and every member session carries; raise a limit only with a reason
         # (docs/development.md, 指示に何を書くか).
         # AGENTS.md 12000 -> 12400: the rule on working while a job or CI runs (changes the default of only polling).
-        # AGENTS.md 12400 -> 12500: where a hub's own facts and procedures go (docs/; the details are in docs/README.md).
-        for name, limit in (("AGENTS.md", 12500), ("member_section.md", 1500), ("member_section_obsops.md", 2000)):
+        for name, limit in (("AGENTS.md", 12400), ("member_section.md", 1500), ("member_section_obsops.md", 2000)):
             self.assertLessEqual(len((REPO / "templates" / name).read_bytes()), limit, name)
 
 

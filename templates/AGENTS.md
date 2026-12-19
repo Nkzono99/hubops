@@ -11,7 +11,15 @@
 表の「内容」は目的を 1 行で書く。経緯と現状は project の `LOG.md` に置く。project を加える・作る依頼
 （project がまだ無いときを含む）は `projects/README.md` の手順で agent が行う。人が行う準備は hub の `init` と agent の起動までである。
 
+ここには毎回の作業で要る規則と表だけを置く。ある作業のときだけ要る手順は、その作業で読む場所にある（置き場の `README.md`、
+`./hub help`、`./hub auto help`、この hub に固有のことは下の表の `docs/` の file）。
+
+| 読むとき | 場所 |
+|---|---|
+
 ## 作業の進め方
+
+### 場所と記録
 
 - **project を決めてから動く。** run を変える依頼で project が分からなければ、`./hub list` で状況を見せて対象を確かめる。
 - **project の中で作業する。** `runo` は cwd から `runops.toml` を、`obso` は `obsops.toml` を探すので、`cd <dir>` してから使う。
@@ -21,8 +29,8 @@
   run id は project ごとの番号なので、別 project の run は path で参照する。
 - **project と hub の記録は確認なしで commit する。** git repository の project と hub では、一区切りごとに自分が変えた
   file だけを commit する（他の agent が同時に作業している。hub auto の agent が書いたものと hub の `auto/` の記録は
-  hub auto が commit する）。計算の出力と大きな file は `.gitignore` で外す。push は依頼されたときだけ（origin が private で
-  確認なしの push を決めた hub は、この文と `auto/config.toml` の `push_after_commit` を替える）。
+  hub auto が commit する）。計算の出力と大きな file は `.gitignore` で外す。push は依頼されたときだけ（hub で変えるなら、
+  この文と `auto/config.toml` の `push_after_commit` を合わせる）。
 - **覚えておくことは file に書く。** ユーザーの指摘と決めたことは理由と日付を添えてその場所（hub・project・論文）の `LOG.md` に、
   毎回効く規則はこの file に、この hub に固有の環境の事実と手順は `docs/` に書く。agent の memory 機能は Codex と Claude で
   共有されないので使わない。
@@ -32,6 +40,9 @@
   run を投入・継続するなら先に `./hub restore` する（外したままだと sync・status・auto に出ない）。
 - **hub の file から project・論文の中の file を指すときは、実体の絶対 path で書く。** `projects/<name>/…` の
   link は `./hub archive`・`defer`・`move` で動く。
+
+### 聞くこと、聞かずに進めること
+
 - **戻せる判断は agent が決めて報告する。** 解析の方法と図、LOG・note・解析 README の結論、報告の書き方、
   agent が推奨を出せる選択は、推奨で進め、報告の最後に決めたことを 1 行ずつ示す。理由と採らなかった案は `LOG.md` に
   書く。聞くのは、確認が要る simulation の投入、push・release・削除、投稿の論文の主張に関わる変更、
@@ -45,12 +56,13 @@
   `runo note RUN "分岐（承認 YYYY-MM-DD、上限 N core-h）: <条件と投入するもの>"` を残す。条件に当たり、見積もりが上限以内なら
   確認せずに投入して報告する（session が先に終われば、hub auto がこの note を読んで投入する）。当否がはっきりしないときと、
   上限を超えるときは聞く。
+
+### 進み具合と待ち
+
+- **全体の進捗は `./hub sync` → `./hub status` で答える。** 途中経過は `./hub status --peek` で見る。
 - **job や CI を待つ間は、結果に依らない作業を先に進める。** 確認を繰り返すだけにせず、結果がどう出ても要るもの
   （解析 script、記録の下書き、依頼の独立した部分）に着手する。走っている job が読む file と CI 中の branch は
   変えず、依頼に無い作業は足さない。進めるものが無ければ待つだけでよい。
-
-全体の進捗は `./hub sync` → `./hub status` で答える（途中経過は `./hub status --peek` で確認する）。
-一覧は `./hub list`、各 project の入口は `./hub context`、コマンドは `./hub help` と `./hub auto help` で確認する。
 
 ## 論文
 
@@ -61,7 +73,7 @@
 |---|---|---|
 
 表は手で更新し、「内容」は「区分: 投稿。」か「区分: 進捗。」で始まる 1 行にする。区分・題目・source の正本は論文の `paper.toml`。
-論文を加える・外す手順は `papers/README.md`。
+論文を加える・外す・区分を替える手順は `papers/README.md`。
 
 - **論文の作業は論文の中で行う。** `cd papers/<name>` し、その `AGENTS.md` と `pops context` に従う。主張・図・本文の
   決定は論文の `LOG.md` と `BRIEF.md` に書く。
@@ -73,9 +85,6 @@
     確認は BRIEF の「これから要る計算」に「投稿前」として積む。
     BRIEF の状態が `approved` のときは、主張・発見・載せないものを変える案だけ、反映の前に著者に確認する
     （`approved` は著者が主張を固定した状態で、区分より優先する）。
-
-  論文を加えるときに区分を決める（分からなければ聞く）。投稿すると決めたら `submission` に替え、積んだ確認を BRIEF に
-  並べて見せる。どちらの区分でも、simulation の投入、push、release は事前に確認する。
 - **論文が求める計算は、hub が source の project へ運ぶ。** `pops context` の「残っている予想」や図に足りない解析が出たら、
   source の project で計画を作り、論文のどの発見・図のためかを添えて投入を確認する。source の `LOG.md` には
   依頼元の論文を path で書く。source の結果が予想に答えたら、区分に従って答え合わせにつなぐ。
@@ -93,24 +102,24 @@
 hub auto は対象 project を定期的に同期し、未記録の run を解析する。通常は runops の継続・小規模な派生・
 承認済みの分岐を週の予算内で投入する。
 
-- **対象は人が決める。** `./hub auto enable NAME` / `disable NAME`。obsops は研究モード専用で、先に
-  `mode = "research"` と `[research.NAME]` を設定する。人が作る obsops の run の `why` は `[research` で始めない。
+- **対象は人が決める。** `./hub auto enable NAME` / `disable NAME`。obsops project は研究モードでだけ扱う。
+  人が作る obsops の run の `why` は `[research` で始めない。
 - **auto の枠内の投入は承認済み。** 有効な project で `hub auto submit` の検査（`auto/config.toml` の予算、継続の条件、
   重複、承認済みの分岐の上限）を通った投入は、事前確認の規則の例外とする。枠を超えるものは提案に積まれ、
   `./hub auto approve N` で投入する。
 - **作業 agent は auto の予約を避け、自分の予約は最小にする。** `./hub status` と `./hub auto status` に出る claim の run には
-  触らない。急ぐなら `./hub auto release PROJECT/RUN`。run を作った直後にまとめて claim しない。auto に解析を誤られそうな
-  run は、claim ではなく `why` か `runo note` に解析の手順（使う script・README・注意する列）を書く。claim は、この session で
-  自分が記録する run だけに `--why` を付けて使う。
+  触らない（急ぐなら `./hub auto release PROJECT/RUN`）。auto に解析を誤られそうな run は、claim せずに `why` か `runo note` に
+  解析の手順（使う script・README・注意する列）を書く。claim は、この session で自分が記録する run だけに `--why` を付けて使い、
+  run を作った直後にまとめて claim しない。
 - **hold は理由を付けて、範囲を選ぶ。** 方針を変えた系列で古い入力からの投入だけを止めるなら
   `./hub auto hold TARGET --submits-only --why ...`（解析は続く）。auto に一切触らせないなら `--submits-only` なし。
-- **研究モードの project は agent が進め、人も run と解析を足せる。** `auto/config.toml` で `mode = "research"` の
-  project は、agent が `research/CHARTER.md`（人が書く）と `[research.NAME]` の枠の中で次の計算まで決め、研究の gate を通った
-  投入は承認済みとする。人の session もほかの project と同じ規則で run を作って投入し、解析してよい（研究の枠には数えない）。
-  run の `why` に答える問いを、結果は `LOG.md` に `[research]` を付けない日付入りの見出しで書くと、agent が次の tick で読んで計画と
-  `research/RESULTS.md` に取り込む。`research/PLAN.md` と `RESULTS.md` への注文は `./hub auto tell NAME "..."`
-  （`research/INBOX.md`）に書き、agent を止めたいときだけ `./hub auto hold NAME --why ...` する。charter と
-  `auto/config.toml` を直すのは `./hub auto pause --wait` の後で、直したら `resume`（agent が動いている間の変更は戻される）。役の分担と設定は
+- **研究モードの project は agent が進め、人も run と解析を足せる。** `mode = "research"` の project では、agent が
+  `research/CHARTER.md`（人が書く）と `[research.NAME]` の枠の中で次の計算まで決め、研究の gate を通った投入は承認済みとする。
+  人の session もほかの project と同じ規則で run を作って投入し、解析してよい（研究の枠には数えない）。問いは run の `why` に、
+  結果は `LOG.md` の `[research]` を付けない日付入りの見出しに書くと、agent が次の tick で取り込む。`research/PLAN.md` と
+  `RESULTS.md` は agent が書き直すので、注文は `./hub auto tell NAME "..."`（`research/INBOX.md`）に書き、agent を止めたい
+  ときだけ `./hub auto hold NAME --why ...` する。charter と `auto/config.toml` は `./hub auto pause --wait` の後に直して
+  `resume` する（agent が動いている間の変更は戻される）。役の分担と設定は
   <https://github.com/Nkzono99/hubops/blob/main/docs/research-mode.md>。
 - **止める・再開する**: `./hub auto pause [--now] [--wait]`、`resume`、`stop [--now]`。どの ssh session・login node からでも効く。
 
