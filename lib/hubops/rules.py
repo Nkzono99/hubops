@@ -51,6 +51,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from . import texts
 from .hubdir import CODE, hub_root
 
 REPO = CODE   # the hubops tree: hub, lib/, templates/, skills/
@@ -319,10 +320,8 @@ def render(skill: str, rules: list[Rule]) -> str:
     where = os.path.relpath(official(skill), hub_root())
     where = where if not where.startswith("..") else str(official(skill))
     parts = [front, ""] if front else []
-    parts += [f"末尾に、この hub のローカルルールが {len(rules)} 件ある（`.hub/rules/`）。同じ事柄では公式の本文より優先する。",
-              f"<!-- ./hub relink が作る写し。ここは直さない。公式の本文は {where}、ルールは .hub/rules/<slug>.md -->", "",
-              body, "", RULES_HEADING, "",
-              "この hub が `.hub/rules/` に置いた、公式の本文への上乗せ（`./hub rules`）。"]
+    parts += [texts.word("rules.copy_head", count=len(rules)), texts.word("rules.copy_note", official=where), "",
+              body, "", RULES_HEADING, "", texts.word("rules.section_intro")]
     for rule in rules:
         text = rule.body
         lines = text.splitlines()
@@ -330,7 +329,7 @@ def render(skill: str, rules: list[Rule]) -> str:
         if first is not None and HEADING_RE.match(lines[first]):
             text = "\n".join(lines[first + 1:]).strip("\n")
         section = rule.meta.get("section", "")
-        on = f"公式の「{section}」への上乗せ。" if section else ""
+        on = texts.word("rules.adds_to", section=section) if section else ""
         parts += ["", f"### {rule.title}", ""]
         if text.strip():
             parts += [demote(text), ""]
@@ -484,7 +483,7 @@ def cmd_add(args) -> int:
             "since": date.today().isoformat(), "hubops": hubops_version(), "base": base,
             "source": args.source, "upstream": ""}
     path = rules_dir() / f"{slug}.md"
-    write(path, meta, f"# {args.title}\n\n<!-- 規則を 1〜3 行（何を、どの条件で）と、理由を 1 行。書いたら ./hub relink -->")
+    write(path, meta, texts.file("rules/rule.md", title=args.title).rstrip("\n"))
     refresh()
     print(f"wrote {path}; write the rule's body under its heading, then ./hub relink "
           f"(it goes at the end of {copies_dir() / skill / 'SKILL.md'}, which .claude/skills/{skill} now points at)")

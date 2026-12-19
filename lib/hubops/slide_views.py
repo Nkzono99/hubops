@@ -24,6 +24,8 @@ import re
 import tomllib
 from pathlib import Path
 
+from .texts import word
+
 HERE = Path(__file__).resolve().parent
 W, H = 1600, 800                       # the design size of every generated page (scaled to the figure box)
 FOV = 28.0                             # degrees, vertical
@@ -191,7 +193,7 @@ def mesh3d_data(spec: dict, card_dir: Path, snapshot: Path, notes: list[str]) ->
         if data.get("spec") == want:
             changed = [s for s, h in data["sources"].items() if not Path(s).is_file() or sha256(Path(s)) != h]
             if changed:
-                notes.append(f"run の出力が {snapshot.name} を作った後に変わっている（{len(changed)} file）。読み直すなら {snapshot.name} を消す")
+                notes.append(word("slides_check.mesh_stale", snapshot=snapshot.name, files=len(changed)))
             return data
     if not runs:
         raise ValueError("mesh3d needs runs = [\"/path/to/run\", ...]")
@@ -397,8 +399,8 @@ def _esc(s: str) -> str:
 
 
 def _bar_label(data: dict, n: int) -> str:
-    common = "（図で共通。" if n > 1 else "（"
-    return f"{data['name']} [{data['unit']}]{common}±{_tick(data['scale']['linear'])} {data['unit']} は線形）"
+    return word("slides.colour_bar", name=data["name"], unit=data["unit"], linear=_tick(data["scale"]["linear"]),
+                shared=word("slides.colour_bar_shared") if n > 1 else "")
 
 
 def mesh3d_page(data: dict, labels: list[str], note: str) -> str:
@@ -446,7 +448,7 @@ def frames_page(spec: dict, card_dir: Path, notes: list[str]) -> tuple[str, Path
         labels = spec.get("labels") or [p.stem for p in paths]
         if len(labels) != len(paths):
             raise ValueError(f"{len(labels)} labels for {len(paths)} frames")
-        params.append({"name": spec.get("name", "コマ"), "values": [str(x) for x in labels]})
+        params.append({"name": spec.get("name", word("slides.frame_param")), "values": [str(x) for x in labels]})
         frames = [(p, [i]) for i, p in enumerate(paths)]
     if not frames:
         raise ValueError("frames: no images (files = \"frames/*.png\" or index = \"frames.csv\")")
@@ -460,7 +462,7 @@ def frames_page(spec: dict, card_dir: Path, notes: list[str]) -> tuple[str, Path
         total += len(raw)
         out.append({"src": f"data:{IMAGE_TYPES[path.suffix.lower()]};base64," + base64.b64encode(raw).decode("ascii"), "keys": keys})
     if total > 30e6:
-        notes.append(f"コマの画像が合わせて {total / 1e6:.0f} MB。deck.html が重くなる（コマか解像度を減らす）")
+        notes.append(word("slides_check.frames_size", mb=f"{total / 1e6:.0f}"))
     still = card_dir / spec["still"] if spec.get("still") else frames[0][0]
     start = [0] * len(params)
     if spec.get("still"):

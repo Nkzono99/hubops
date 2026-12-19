@@ -30,6 +30,18 @@ pbs_no_groups = "（[site] groups に無いので投入できない）"
 analysis_limit = "$partitions、$max_cores コア以内$per_socket、$max_hours 時間以内"
 pbs_per_socket = "（PBS は nodes × nsockets × $cores_per_socket コアで数える）"
 
+# The budget lines of the tick prompt ($budget) and of ./hub auto budget.
+[budget]
+total = "- 合計: $spent / $cap（残り $left）"
+derived = "- うち派生: $spent / $cap。派生 1 本は $per_run 以下"
+continued = "- 継続 1 本: $per_run 以下、かつ親 run の実績 × $factor 以下。$chain"
+chain = "auto の継続が続くのは $max_chain 回まで"
+chain_research = "継続の回数の上限は研究モードには無い"
+partitions = "- partition ごと: $partitions（ここに無い partition には投入できない）"
+branch = "- 承認済みの分岐: 承認に書かれた上限まで（上の合計・partition・コアの枠にも入る）。これまでの分岐 $spent"
+cores = "- auto が投入して待機・実行中のコア: $active / $cap"
+project = "- この project: $spent / $cap"
+
 # ---------------------------------------------------------------- the research prompt (auto_research.md)
 
 # The words of the research prompt that differ between a runops project and an obsops one (analysis jobs only).
@@ -84,6 +96,15 @@ linked = "`$paper`（読むだけ。書くのは別の agent「書く役」）�
 claim = "いまの主張: 「$claim」。`$brief` の「主要な発見」「載せないもの」「これから要る計算」を、次の一手を決める前に読む（9 節）"
 no_brief = "BRIEF はまだ書かれていない"
 
+# The research budget lines ($research_budget of the research, review, directions and writer prompts).
+[research_budget]
+autonomy = "- 自律の枠（autonomy $share）: 直近 $window_days 日 $week / $week_cap、期間 $term / $term_cap。残り $left。超える分は提案にする"
+whole = "- この project の全体（承認された提案を含む）: 週 $week / $week_cap、期間 $term / $term_cap"
+per_run = "- 1 本の上限 $per_run（smoke は $smoke）$per_tick"
+per_tick = "、1 回の tick $per_tick（この tick で投入済み $spent）"
+cores = "- partition: $partitions。この project の待機・実行中のコア $active$cap"
+term = "- 期間: $start 〜 $end（残り $days_left 日）"
+
 # The charter's numbers from [research.NAME].
 [numbers]
 base_run = "- 基準 run: $base_run"
@@ -128,11 +149,87 @@ no_research = "（研究モードの project は無い）"
 first_mail = "（まだ無い。今回が初回）"
 no_reports = "（この間に報告のある tick は無い）"
 
+# ---------------------------------------------------------------- local rules (./hub rules)
+
+# The lines ./hub relink puts around the local rules in the hub's copy of a skill (the heading itself is a marker in the code).
+[rules]
+copy_head = "末尾に、この hub のローカルルールが $count 件ある（`.hub/rules/`）。同じ事柄では公式の本文より優先する。"
+copy_note = "<!-- ./hub relink が作る写し。ここは直さない。公式の本文は $official、ルールは .hub/rules/<slug>.md -->"
+section_intro = "この hub が `.hub/rules/` に置いた、公式の本文への上乗せ（`./hub rules`）。"
+adds_to = "公式の「$section」への上乗せ。"
+
 # ---------------------------------------------------------------- optional lines of skeleton files
 
 [codes]
 repo_rules = "repository 自身の規則は worktree の `AGENTS.md` にあり、そちらにも従う。"
 
+# ---------------------------------------------------------------- progress slides (./hub slides)
+
+# Words on the slides and in the summary a build prints.
 [slides]
 title = "進捗報告"
 untitled = "（タイトル未記入）"
+agenda = "今回行ったこと"
+front_group = "表紙と今回行ったこと"
+next = "次"
+ai_mark = "生成AI画像"
+mesh_info = "$views 図、三角形 $triangles"
+frames_info = "コマ $frames"
+frame_param = "コマ"
+colour_bar = "$name [$unit]（${shared}±$linear $unit は線形）"
+colour_bar_shared = "図で共通。"
+built = "$deck: $pages 枚 -> $pdf"
+agenda_scaled = "  「今回行ったこと」は2列に収めるため文字を${scale}にした"
+no_point = "  「今回行ったこと」に要点の無い節: $sections（INDEX.md の節に「- 要点: 今回の結果を 1 行で」）"
+html = "  HTML -> $page（$mb MB$movies$frames）"
+html_movies = "、動画は $pages 枚目"
+html_frames = "、触れる図は $pages 枚目"
+page_row = "  $page $layout 図$share 文${chars}字  $id$notes"
+page_notes = "  ※ $notes"
+ai_marked = "  「$mark」の印: $pages 枚目"
+status_built = "$pages 枚, built $built"
+
+# What a build finds wrong with a card or a slide (check.json problems and notes, and the build's output).
+[slides_check]
+no_card = "$ref: card.toml が無い（$dir）"
+no_title = "$ref: タイトルが空"
+layout = "$id: layout は full か bleed（$layout）"
+stage = "$id: stage「$stage」がこの節の段階（$stages）に無い"
+inset_at = "$id: inset_at は title か $corners（$inset_at）"
+inset_h = "$id: inset_h は pt の数"
+no_figure = "$id: 図が無い（$path）"
+movie_type = "$id: 動画は mp4・webm・gif・webp（$file）"
+no_movie = "$id: 動画が無い（$path）"
+movie_still = "$id: 動画には PDF に出す静止画（file）も要る"
+frame_type = "$id: 触れる図は 1 つの HTML の file（$file）"
+no_frame = "$id: 触れる図が無い（$path）"
+frame_still = "$id: 触れる図には PDF に出す静止画（file）も要る"
+movie_and_frame = "$id: movie と interactive は 1 枚にどちらか一方"
+one_view = "$id: movie・interactive・mesh3d・frames は 1 枚にどれか一つ"
+no_table = "$id: 表が無いか、見出しだけ（$path）"
+no_inset = "$id: 隅に置く図が無い（$path）"
+frame_still_type = "PDF に出すコマ $file は PNG か JPEG にする（still = か file =）"
+view_failed = "$id: $kind を作れない（$error）"
+frame_reads = "触れる図が別の file を読む（$files）。deck.html には入らないので、1 つの HTML にまとめる"
+frame_size = "触れる図が $mb MB。deck.html が重くなる"
+frames_size = "コマの画像が合わせて $mb MB。deck.html が重くなる（コマか解像度を減らす）"
+mesh_stale = "run の出力が $snapshot を作った後に変わっている（$files file）。読み直すなら $snapshot を消す"
+movie_aspect = "動画（$movie）と静止画（$still）の縦横比が違う。HTML では動画の周りに余白が出る"
+movie_size = "動画が $mb MB。deck.html が重くなる（webp か mp4 にするか、コマを減らす）"
+agenda_full = "「今回行ったこと」が2列で文字を${scale}にしても収まらない。$advice"
+agenda_cards = "新規の card のタイトルを短くするか、節をまとめる"
+agenda_sections = "節の要点を短くする"
+trail = "INDEX.md の「現在地」は 右下 か なし（$asked）"
+inset_to = "$id: inset_to の枚が無い（$inset_to）。card の名前か「card#番号」"
+layout_text = 'layout = "$layout" の文が 1 行を超える。図を大きく見せる枚なので 1 行にするか、文を外す'
+table_small = "表の字が $pt pt。行か列を減らすか、表を分けると読みやすい"
+table_full = "$id: 表が収まらない。行か列を減らすか、表を分ける"
+text_full = "$id: 文が収まらない（${chars}字）。文を削るか、card を分ける"
+title_long = "$id: タイトルが1行に収まらない（${chars}字）"
+text_long = "文が${chars}字（目安${limit}字）"
+numbers = "文に数値が${numbers}個（目安${limit}個）。図に載せる"
+figure_small = "図が文なしのときの${share}（目安${limit}以上）。文を減らすと図が大きくなる"
+low_res = "図の解像度が低い（幅${px}px を ${shown}px に拡大）"
+stale = "元の図が写しの後に更新されている"
+pages = "ページ数が合わない（$made 枚、予定は $planned 枚）"
+html_pages = "HTML のページ数が PDF と合わない（$html 枚と $pdf 枚）"
