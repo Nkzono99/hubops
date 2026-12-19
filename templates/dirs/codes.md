@@ -8,7 +8,7 @@ hub から開発する repository（simulator、ライブラリ、ops の道具�
   `working/`、その code に固有の規則を書く `AGENTS.md`（雛形）、依頼・変更・採用の記録 `LOG.md` を作り、relink する。worktree の
   置き場は、既に加えた code と同じ親の下（初めてなら checkout の隣の `worktrees/NAME`）。`--worktrees DIR` で変えられる。
   加えた code にもう一度 `add` すると、欠けているものだけを作る。
-- `main`（checkout）は origin を追う置き場で、読むのと worktree を切る元にだけ使う。そこで作業せず、project からも指さない。
+- `main`（checkout）は origin（fork では upstream）を追う置き場で、読むのと worktree を切る元にだけ使う。そこで作業せず、project からも指さない。
   `./hub codes tidy` が遅れを示し（`advance`）、`--apply` で origin の既定 branch へ fast-forward する（既定 branch にいて、手元の
   commit と追跡している file の変更が無く、checkout の code を使うものが無いときだけ。そうでなければ `hold` と理由を示して触らない）。
   使うものとして見るのは、project の設定の値、project・論文・hub の script が書く checkout の中の path、使われている Python 環境
@@ -20,6 +20,12 @@ hub から開発する repository（simulator、ライブラリ、ops の道具�
   （branch は TOPIC、`--branch B` で変える。同じ名前の branch があればそれを checkout する。新しい branch は origin の既定 branch から
   切り、`--base REF` で変える）。`working/TOPIC/` も作るので、そこに出力を置く（`working/` の中は relink が見ない）。どこまで
   確認なしで進めるか（commit、push、release、build の job）は hub の `AGENTS.md` に書く。
+- 他人の repository（研究室で共有する simulator など）は fork にして使う: `./hub codes fork NAME --apply`（加えるときは
+  `add ... --fork`。`--apply` なしでは何をするかを示すだけ）。自分の写しが origin、元が upstream になる。そのうえで次のように動く。
+  - `git push` はどの worktree からも写しへ行く。
+  - worktree は元の既定 branch から切る。
+  - main は元を追う。
+  - 元への PR は依頼されたときだけ、`gh pr create --repo 元 --head 自分:BRANCH` で出す。
 - project が build する source（`runops.toml` の `source_repo`）は、その code の worktree の実体の path を指す。release の版は
   動かさない固定の worktree（`./hub codes worktree NAME v1.2.0 --branch pin/v1.2.0 --base v1.2.0`。commit しない・進めない。
   同じ版を使う project で共有する）、改造と実験は topic の worktree。`main` は進むので指さない（進めると、系列の次の build と

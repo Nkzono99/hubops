@@ -22,10 +22,12 @@
 #   ./hub rules check [--seen [SLUG...]]   the rules whose official section changed (or hubops's version);
 #       --seen marks them reviewed      ./hub rules retire SLUG --why TEXT   move it to .hub/rules/retired/ (lib/hubops/rules.py)
 #   ./hub codes [list]       the repositories developed from the hub (codes/): checkout, branch, worktrees
-#   ./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] --desc TEXT
+#   ./hub codes add NAME [PATH] [--group G] [--worktrees DIR] [--clone URL] [--fork [URL]] --desc TEXT
 #       add a checkout as codes/NAME: links main and worktrees, working/, AGENTS.md, LOG.md, then relink
 #       (again on a code already added: make what is missing)
 #   ./hub codes worktree NAME TOPIC [--branch B] [--base REF]   a worktree for one change, and working/TOPIC/
+#   ./hub codes fork NAME [--owner O] [--url URL] [--apply]   make the checkout a fork: git push goes to your copy
+#       (origin), main follows the original (upstream); prints the plan unless --apply
 #   ./hub codes remove NAME  drop its links and relink; the checkout, worktrees and records stay (lib/hubops/codes.py)
 #   ./hub codes tidy [NAME [TOPIC]] [--apply [--elsewhere]] [--days N] [--no-fetch]   which worktrees can go (merged, clean, used
 #       by nothing, idle) and which checkouts can follow origin; --apply removes them and their branches, fast-forwards main
