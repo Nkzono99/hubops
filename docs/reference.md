@@ -273,14 +273,29 @@ hubops が配る skill（`.hub/runtime/skills/`）は `uvx hubops init` のた�
 - **site（`[site]`）**: job の scheduler、job がコアを求める書き方、agent の PATH で見張る投入の command、group の割当を出す command、
   メールを送る command を書きます。`hubops init --site NAME` は `templates/sites/NAME.toml` の表を `auto/config.toml` に入れます
   （新しい config なら雛形から作り、`[site]` の無い config には足し、`[site]` のある config はそのままにします）。
-  - `scheduler`: `slurm`、または `none`（job を出さない hub。見張る command も無くなります）。PBS はまだありません。
-  - `resource_style`: `standard`（`-n`・`--ntasks` × `-c`・`--cpus-per-task` でコアを数える）か `rsc`（`--rsc p=:t=:c=` の p × c）。
-  - `submit_tools`: tick の間 `auto/bin/` に wrapper を置く command（例: `["sbatch"]`。KUDPC は `tssrun` も）。
+  - `scheduler`: `slurm`、`pbs`（PBS Professional）、または `none`（job を出さない hub。見張る command も無くなります）。
+  - `resource_style`: Slurm で、`standard`（`-n`・`--ntasks` × `-c`・`--cpus-per-task` でコアを数える）か `rsc`（`--rsc p=:t=:c=` の p × c）。
+  - `submit_tools`: tick の間 `auto/bin/` に wrapper を置く command（例: `["sbatch"]`。KUDPC は `tssrun` も、PBS は `["qsub"]`）。
   - `allocation`: group の割当と残りを `Allocated time : N`・`Remaining time : N` の形で出す command（KUDPC は `show_my_time`）。
     空なら `floor_partitions` への投入は止まります（残りが分からないので）。
   - `mailer`: 毎朝のメールを送る command。空なら `[digest] sendmail`（既定 `/usr/sbin/sendmail -t -i`）。
-  - profile は `kudpc`（京都大学のスパコン: Slurm、`--rsc`、sbatch と tssrun、show_my_time）。partition 名は group ごとに違うので、
-    profile は partition を書きません。`[site]` の無い config は、この表ができる前と同じ（kudpc と同じ値）として読みます。
+  - `cores_per_socket`（PBS では必須）: CPU 1 ソケットの物理コア数。PBS の CPU job は `select=N:nsockets=S` でソケット単位に
+    割り当てられるので、run の job は nodes × sockets × この数のコア（mpiprocs × ompthreads の方が多ければそちら）として数えます。
+  - `groups`（PBS）: job が `-W group_list` に書いてよい group。空のあいだ auto は PBS の job を出さず、agent の qsub も拒否します
+    （`./hub doctor` が知らせます）。
+  - `relay_submits`: agent の投入（`hub auto submit`・`cancel-own`・解析 job の qsub）を、ループが agent の sandbox の外で代わりに行います。
+    PBS の qsub・qdel は setuid の認証を使うので、codex の sandbox の中からは通りません。agent はその command を tick の
+    directory に依頼として書いて待ち、ループは同じ `./hub auto` command を agent の project で、agent の tick と project だけを
+    渡して実行し、出力と終了コードを返します（`lib/hubops/auto/relay.py`）。
+  - PBS の job script は、hub auto が数えられる形だけを読みます: `#PBS -q QUEUE`、`-W group_list=GROUP`、CPU の chunk 1 つ
+    `-l select=N:nsockets=S[:mpiprocs=M][:ompthreads=T]`、`-l walltime=H:MM:SS`、それに `-N`・`-j`・`-o`・`-e`。
+    agent の解析 job は `qsub SCRIPT`（option なし）で、hub auto はこれらを qsub の引数に書き、script の行は読ませずに
+    （`qsub -C ""`）投入するので、数えたものがそのまま走ります。run の投入では、`submit/job.sh` の `#PBS` の行が manifest
+    （queue、group、walltime、nodes・sockets・mpiprocs・ompthreads）と食い違えば gate が拒否します。GPU の job（`ngpus`）は数えないので、
+    人が投入します。待ち・実行中の job は `qstat -w -u USER`、終わった job は `qstat -x -f` で調べます。
+  - profile は `kudpc`（京都大学のスパコン: Slurm、`--rsc`、sbatch と tssrun、show_my_time）と `grand`（GRAND/HUCC: PBS、qsub、
+    1 ソケット 32 コア、relay_submits）。partition（PBS の queue）と group は利用者ごとに違うので、profile はそれを書きません。
+    `[site]` の無い config は、この表ができる前と同じ（kudpc と同じ値）として読みます。
 `./hub auto start` でループを起動し、`./hub auto status` で状態を確認します。
 
 安全網では 1 回の定期処理（tick）を次の順に進めます。

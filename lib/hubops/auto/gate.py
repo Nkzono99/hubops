@@ -10,7 +10,8 @@ from pathlib import Path
 
 from .. import status as hubstatus
 from ..hubdir import hub_root
-from ..projects import shelved_projects
+from ..projects import RUNOPS, member_type, shelved_projects
+from ..site import pbs_run_problems
 from .base import ACTIVE, AUTONOMOUS_KINDS, CREATOR, LAYOUT_KEYS, RESEARCH_KINDS, SUBMIT_KINDS, hm, now, parse_time
 from .config import project_settings, site_settings
 from .members import clean_env, list_runs, manifest, runo
@@ -58,12 +59,30 @@ def continuation_problems(config: dict, parent: dict, child: dict) -> list[str]:
     if layout:
         problems.append(f"the MPI/thread layout differs from the parent: {', '.join(layout)}")
     allowed = set(config["continue"]["job_keys"]) | set(LAYOUT_KEYS)
+    if "partition" in allowed:
+        allowed.add("queue")   # a PBS job's queue, which runops writes as its partition too
     runtime = {"scheduler", "job_id", "attempt", "attempts", "submitted_at", "finished_at",
-               "last_slurm_state", "exit_code", "pending_reason"}
+               "last_slurm_state", "last_pbs_state", "exit_code", "pending_reason"}
     job = [k for k in set(pj) | set(cj) if k not in (allowed | runtime) and pj.get(k) != cj.get(k)]
     if job:
         problems.append(f"job settings other than {', '.join(sorted(allowed - set(LAYOUT_KEYS)))} differ: {', '.join(sorted(job))}")
     return problems
+
+
+def run_resources(site: dict, project: Path, run_dir: str, job: dict) -> tuple[dict, list[str]]:
+    """The partition (a PBS job's queue), cores, walltime and cores × walltime of a run's job, as its manifest
+    has them, and why its job script does not ask for that (PBS: the ``#PBS`` lines and ``[site] groups``)."""
+    hours, cores = walltime_hours(job.get("walltime", "")), job_cores(job, site)
+    found = {"partition": job.get("partition") or job.get("queue", ""), "cores": cores, "walltime_h": hours,
+             "reserved_core_h": cores * hours}
+    problems = []
+    if job.get("scheduler") == "pbs":
+        script = (project / run_dir / (member_type(project) or RUNOPS).run_job).resolve()
+        if not script.is_relative_to(project.resolve()):
+            problems.append("its job script is outside the project")
+        else:
+            problems += pbs_run_problems(site, script, job)
+    return found, problems
 
 
 def chain_depth(project: Path, by_id: dict[str, dict], run: dict) -> int:
@@ -121,7 +140,7 @@ def approvals_in(rid: str, data: dict, before: datetime | None = None) -> list[d
 
 
 def branch_problems(name: str, project: Path, by_id: dict[str, dict], run_ids: list[str], branch_of: str,
-                    holder: str, before: datetime | None = None) -> tuple[dict | None, set[str], list[str]]:
+                    holder: str, site: dict, before: datetime | None = None) -> tuple[dict | None, set[str], list[str]]:
     """The approval a branch submission rests on, the runs it may submit though others made them, and problems.
 
     The approval is looked for in ``--branch-of RUN`` first, then in the runs themselves (all of them
@@ -161,11 +180,12 @@ def branch_problems(name: str, project: Path, by_id: dict[str, dict], run_ids: l
     approval = found[-1]  # the latest note wins over the why and earlier notes
     if approval["date"] > now().strftime("%Y-%m-%d"):
         problems.append(f"the approval is dated {approval['date']}, after today")
-    approval["spent_runs"] = spent_under(project, by_id, set(run_ids), approval, branch_of)
+    approval["spent_runs"] = spent_under(project, by_id, set(run_ids), approval, branch_of, site)
     return approval, named, problems
 
 
-def spent_under(project: Path, by_id: dict[str, dict], asked: set[str], approval: dict, branch_of: str) -> dict[str, float]:
+def spent_under(project: Path, by_id: dict[str, dict], asked: set[str], approval: dict, branch_of: str,
+                site: dict) -> dict[str, float]:
     """Runs already sent under an approval, by anyone, with their cores × walltime.
 
     They are the runs auto submitted under it (the ledger), and the runs that were submitted since
@@ -187,7 +207,7 @@ def spent_under(project: Path, by_id: dict[str, dict], asked: set[str], approval
             n.get("text", "") or "" for n in data.get("notes", []) or [] if isinstance(n, dict)]
         names_source = bool(branch_of) and any(branch_of in hubstatus.run_ids_in(t) for t in texts)
         if names_source or words in {a["key"] for a in approvals_in(rid, data)}:
-            spent[rid] = reserved(data.get("job", {}))
+            spent[rid] = reserved(data.get("job", {}), site)
     return spent
 
 
@@ -197,6 +217,7 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
     """The submissions RUN_IDS would make, and every reason they may not. Submits nothing."""
     problems: list[str] = []
     settings = project_settings(config, name)
+    site = site_settings(config)
     rs, bad = research_or_note(config, name)
     if bad:
         problems.append(bad)
@@ -229,7 +250,7 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
     budget = config["budget"]
     approval, named = None, set()
     if kind == "branch":
-        approval, named, more = branch_problems(name, project, by_id, run_ids, branch_of, holder,
+        approval, named, more = branch_problems(name, project, by_id, run_ids, branch_of, holder, site,
                                                 before=tick_time(holder) if is_tick(holder) else None)
         problems += more
     plans = []
@@ -240,7 +261,9 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
             continue
         data = manifest(project, run.get("run_dir", ""))
         job = data.get("job", {})
-        cost, hours, cores = reserved(job), walltime_hours(job.get("walltime", "")), job_cores(job)
+        resources, bad = run_resources(site, project, run.get("run_dir", ""), job)
+        problems += [f"{rid}: {p}" for p in bad]
+        cost, hours, cores = resources["reserved_core_h"], resources["walltime_h"], resources["cores"]
         parent = run.get("parent_run", "") or ""
         if run.get("status") != "created":
             problems.append(f"{rid} is {run.get('status')}; only created runs are submitted")
@@ -275,7 +298,7 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
                 if other:
                     problems.append(f"{rid}: its parent {parent} is {other}")
                 limit = float(budget["continue_per_run"])
-                spent = used(parent_data)
+                spent = used(parent_data, site)
                 if spent > 0:
                     limit = min(limit, spent * float(budget["continue_parent_factor"]))
                 if cost > limit:
@@ -292,7 +315,7 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
             problems += research_gate_problems(config, rs, project, by_id, run, data, kind, cost, smoke)
         plan = {
             "project": name, "run": rid, "run_dir": run.get("run_dir", ""), "kind": kind,
-            "partition": job.get("partition", ""), "cores": cores, "walltime_h": round(hours, 3),
+            "partition": resources["partition"], "cores": cores, "walltime_h": round(hours, 3),
             "reserved_core_h": round(cost, 1), "parent": parent,
         }
         if approval is not None:
@@ -338,7 +361,7 @@ def gate(config: dict, name: str, project: Path, run_ids: list[str], kind: str,
                             f"of max_cores {budget['max_cores']} cores")
     floors = {p["partition"] for p in plans} & set(budget["floor_partitions"])
     if floors:
-        asked = site_settings(config)["allocation"]
+        asked = site["allocation"]
         what = asked[0] if asked else "[site] allocation (not set)"
         left = allocation(fresh=True) or allocation(fresh=False)
         if left is None:

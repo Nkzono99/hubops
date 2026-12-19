@@ -10,8 +10,10 @@ from pathlib import Path
 
 from ..hubdir import hub_root
 from .base import POLL, auto_dir
+from .config import site_settings
+from .members import members
 from .ledger import ledger_add
-from . import backends
+from . import backends, relay
 from .roster import agent_table, pick_agents, reader_block, reader_copy, reader_table, role_agents
 from .jobs import write_shims
 
@@ -31,8 +33,9 @@ def stop_group(proc: subprocess.Popen) -> None:
 
 
 def run_process(command: list[str], cwd: Path, stdin: str, out: Path, err: Path, timeout_min: float,
-                name: str, tick: str, should_stop, beat, env: dict | None = None) -> dict:
-    """Run one agent's command line to its end, a stop request or the time limit; stdout and stderr go to files."""
+                name: str, tick: str, should_stop, beat, env: dict | None = None, serve=None) -> dict:
+    """Run one agent's command line to its end, a stop request or the time limit; stdout and stderr go to files.
+    SERVE, when given, is called every 2 s meanwhile (the requests of an agent whose submissions the loop makes)."""
     start = time.monotonic()
     reason = ""
     with open(out, "w", encoding="utf-8") as stdout, open(err, "w", encoding="utf-8") as stderr:
@@ -54,8 +57,10 @@ def run_process(command: list[str], cwd: Path, stdin: str, out: Path, err: Path,
                     stop_group(proc)
                     break
                 beat(state="agent", project=name, tick=tick, agent_pid=proc.pid)
+                if serve is not None:
+                    serve(lambda: beat(state="agent", project=name, tick=tick, agent_pid=proc.pid))
                 try:
-                    proc.wait(timeout=POLL)
+                    proc.wait(timeout=min(POLL, 2) if serve is not None else POLL)
                 except subprocess.TimeoutExpired:
                     pass
         except BaseException:
@@ -71,8 +76,10 @@ def run_spec(config: dict, spec: dict, name: str, cwd: Path, tick: str, tick_dir
     """Run the agent SPEC (a row of roster.agent_table) on PROMPT in CWD, writing or only reading.
 
     Its output goes to ``tick_dir/LABEL.events.jsonl`` and ``LABEL.stderr.txt``, its final message to
-    ``LABEL.last.md``. A writing agent, and codex in either mode, has the sbatch and tssrun wrappers
-    first on PATH. Returns exit, reason (a stop request or "timeout"), minutes, last and error.
+    ``LABEL.last.md``. A writing agent, and codex in either mode, has the wrappers of the submit tools
+    (sbatch, tssrun, qsub) first on PATH. Where the loop makes the agents' submissions ([site] relay_submits),
+    a writing agent in its member project sends them to ``tick_dir/LABEL.relay`` (relay.py).
+    Returns exit, reason (a stop request or "timeout"), minutes, last and error.
     """
     kind = spec["kind"]
     out, err = tick_dir / f"{label}.events.jsonl", tick_dir / f"{label}.stderr.txt"
@@ -83,12 +90,22 @@ def run_spec(config: dict, spec: dict, name: str, cwd: Path, tick: str, tick_dir
            **(extra_env or {})}
     if write or kind == "codex":
         env["PATH"] = f"{write_shims(config)}{os.pathsep}{os.environ.get('PATH', '')}"
+    serve = None
+    home = members().get(name)
+    if write and site_settings(config)["relay_submits"] and home is not None and home.resolve() == cwd.resolve():
+        requests = tick_dir / f"{label}.relay"
+        requests.mkdir(exist_ok=True)
+        env[relay.ENV] = str(requests)
+
+        def serve(alive, requests=requests) -> None:
+            relay.serve(requests, name, cwd, tick, extra_env, alive)
     call = backends.call(spec, task)
     try:
         if call.copy is not None:
             shutil.rmtree(call.copy, ignore_errors=True)
             reader_copy(cwd, call.copy)
-        result = run_process(call.argv, call.cwd, call.stdin, out, err, timeout_min, name, tick, should_stop, beat, env)
+        result = run_process(call.argv, call.cwd, call.stdin, out, err, timeout_min, name, tick, should_stop, beat, env,
+                             serve)
         raw = out.read_text(encoding="utf-8", errors="replace") if out.is_file() else ""
         text, bad = backends.answer(spec, raw, task)
         if call.copy is not None:

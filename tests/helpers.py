@@ -87,6 +87,23 @@ def kudpc_site(auto) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def grand_site(auto, groups: tuple[str, ...] = ("g1",)) -> None:
+    """auto/config.toml as kudpc_site left it, with the GRAND profile's [site] in place of KUDPC's: PBS, qsub, 32 cores
+    a socket, the loop making the agents' submissions; GROUPS for -W group_list, and the queues sc and lc in place
+    of the KUDPC partitions (sc also for analysis jobs)."""
+    import re
+    from hubops import site
+    path = auto.ensure_config()
+    text = site.apply_profile(path.read_text(encoding="utf-8"), "grand")
+    for pattern, value in ((r"^groups = \[\][^\n]*$", "groups = [" + ", ".join(f'"{g}"' for g in groups) + "]"),
+                           (r'^floor_partitions = \["gr20001a"\]$', "floor_partitions = []"),
+                           (r"^\[budget\.partition\]\n(?:\w+ = \d+\n)+", "[budget.partition]\nsc = 20000\nlc = 30000\n"),
+                           (r'^partitions = \["gr10451a"\]$', 'partitions = ["sc"]')):
+        text, count = re.subn(pattern, value, text, count=1, flags=re.M)
+        assert count == 1, f"the config has no {pattern}"
+    path.write_text(text, encoding="utf-8")
+
+
 def member(hub: Path, name: str, marker: str = "runops.toml") -> Path:
     """A member project: a real directory beside the hub, linked into it.
 

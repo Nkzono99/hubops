@@ -104,8 +104,9 @@ def manifest(project: Path, run_dir: str) -> dict:
 
 
 def clean_env() -> dict:
-    """The environment without auto's wrappers: for runo submit and the real sbatch."""
+    """The environment without auto's wrappers: for runo submit and the real submit tools (sbatch, qsub)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("HUB_AUTO_")}
+    env.pop("PBS_DPREFIX", None)   # another prefix of the #PBS lines than the one hub auto read
     shims = (auto_dir() / "bin").resolve()
     env["PATH"] = os.pathsep.join(
         p for p in env.get("PATH", "").split(os.pathsep) if p and Path(p).resolve() != shims

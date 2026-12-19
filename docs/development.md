@@ -17,8 +17,9 @@ cd hubops
   `hubops init` は `hub`・`lib/`・`templates/`・`skills/` を hub の `.hub/runtime/` に写します。
 - hub directory は `RUNOPS_HUB_DIR`（`./hub` が設定する。無ければ cwd）で、各 module は import のときではなく使うときに
   `hubops.hubdir.hub_root()` で読みます。試験は `tests/helpers.py` の `load` が `use_hub` で一時 hub を指し、module を読み込み直します。
-- 計算機の場所に依る処理（Slurm の引数の読み取り、squeue・sacct、割当の command、メールの command）は `hubops.site` に集め、
-  `auto/config.toml` の `[site]` で選びます。profile は `templates/sites/NAME.toml`（`hubops init --site NAME`）。
+- 計算機の場所に依る処理（Slurm の引数と PBS の `#PBS` の行の読み取り、squeue・sacct・qstat、割当の command、メールの command）は
+  `hubops.site` に集め、`auto/config.toml` の `[site]` で選びます。profile は `templates/sites/NAME.toml`（`hubops init --site NAME`）。
+  agent の sandbox の中で scheduler の command が通らない場所（PBS）では、agent の投入をループが代わりに行います（`hubops.auto.relay`）。
   agent の CLI ごとの呼び方は `hubops.auto.backends`、どの役にどの agent を使うかは `hubops.auto.roster`（`[agents]`・`[roles]`）。
 - member の種類（runops・obsops）で違うこと（simulation の run の有無、安全網、`list` の flag、skill、run の job script、
   manifest の `origin`、hub 節の写し）は `hubops.projects.MemberType` の表に名前を付けて置き、ほかの module は `member_type(path)` の

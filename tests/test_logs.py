@@ -84,6 +84,25 @@ class LogTest(unittest.TestCase):
         self.assertNotEqual(self.logs("..", "--apply").returncode, 0)
         self.assertTrue((run / "work/stdout.101.log").exists())
 
+    def test_a_pbs_hub_moves_the_logs_of_jobs_qstat_reports_finished(self):
+        (self.hub / "auto").mkdir(exist_ok=True)
+        (self.hub / "auto/config.toml").write_text(
+            '[site]\nscheduler = "pbs"\nsubmit_tools = ["qsub"]\ncores_per_socket = 32\n')
+        qstat = Path(self.env["PATH"].split(os.pathsep)[0]) / "qstat"
+        qstat.write_text("#!/bin/sh\nprintf '%s\\n' 'Job Id: 201.sjms' '    job_state = F' "
+                         "'Job Id: 202.sjms' '    job_state = R'\n")
+        qstat.chmod(0o755)
+        for name in ("plot.o201", "plot.e201", "plot.201.out", "run.o202", "lib.o"):
+            (self.directory / name).write_text(name)
+        subprocess.run(["git", "-C", str(self.project), "init", "-q"], check=True)
+        target = "projects/column/analysis/with spaces"
+        applied = self.logs(target, "--apply")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertIn("moved 3", applied.stdout)
+        self.assertEqual(sorted(p.name for p in (self.directory / "logs").iterdir()),
+                         ["plot.201.out", "plot.e201", "plot.o201"])
+        self.assertTrue((self.directory / "run.o202").exists())
+
     def test_existing_vscode_preferences_survive_init(self):
         settings = self.hub / ".vscode/settings.json"
         self.assertIn("files.exclude", json.loads(settings.read_text()))

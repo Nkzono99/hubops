@@ -17,7 +17,7 @@ what it printed. What each kind does:
 
 A kind without an OS sandbox (``CONFINED``) takes a writing role only where ``[agents.NAME]`` says
 ``allow_unconfined_write = true`` (roster.role_agents checks it). hub auto's own guards hold for
-every kind: the sbatch and tssrun wrappers on PATH, the gate of ``hub auto submit``, the protected
+every kind: the wrappers of the submit tools on PATH, the gate of ``hub auto submit``, the protected
 files put back after the agent, and the commit of what changed.
 """
 from __future__ import annotations

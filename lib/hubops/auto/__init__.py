@@ -26,7 +26,7 @@ the same state and can pause, resume or stop the loop:
                         people's runs and LOG entries the agent was shown
     ticks/ID/           worklist, prompt, agent events and final message of one tick
     loop.log            the loop's own output
-    bin/                sbatch and tssrun wrappers put first on the agent's PATH
+    bin/                wrappers of [site] submit_tools (sbatch, tssrun, qsub) put first on the agent's PATH
 
 A project with ``mode = "research"`` (and a ``[research.NAME]`` table) is one where the agent
 leads the work within the person's charter: see the "research mode" section below.
@@ -45,7 +45,8 @@ The modules, from the bottom up (each imports only from those above it):
     research      research mode: settings, term, budget, the gate's research checks
     triggers      what wakes a research agent; the files it must not change
     gate          the checks of ``hub auto submit``
-    jobs          the sbatch and tssrun wrappers on an agent's PATH
+    relay         the submissions the loop makes for an agent whose sandbox keeps the scheduler out (PBS)
+    jobs          the wrappers of the submit tools (sbatch, tssrun, qsub) on an agent's PATH
     agents        running an agent in a writing or a reading role, the next one when it fails
     worklist      what a tick hands to one project's agent
     prompts       the agents' prompts from templates/auto_*.md

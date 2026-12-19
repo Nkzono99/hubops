@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .. import status as hubstatus
 from .base import ACTIVE, CREATOR, ago, now, parse_time
-from .config import project_settings
+from .config import project_settings, site_settings
 from .members import clean_env, manifest, runo
 from .ledger import ledger_add, used
 from .claims import claimed_by_other, deferred, held, tries
@@ -38,6 +38,7 @@ def worklist(config: dict, name: str, project: Path, runs: list[dict], events: l
     hand its old, unrecorded runs to the agent). The work also lists why the agent wakes and what people added.
     """
     settings = project_settings(config, name) or {"analyze": False}
+    site = site_settings(config)
     limits = config["auto"]
     quiet = timedelta(hours=0 if research is not None else float(limits["quiet_hours"]))
     children: dict[str, list[dict]] = defaultdict(list)
@@ -82,6 +83,7 @@ def worklist(config: dict, name: str, project: Path, runs: list[dict], events: l
             "id": rid, "status": run.get("status"), "label": run.get("label", ""), "case": run.get("case", ""),
             "run_dir": run.get("run_dir", ""), "finished_at": last.get("finished_at", ""),
             "slurm_state": last.get("slurm_state", ""), "why": data.get("run", {}).get("why", ""),
+            **({"pbs_state": last["pbs_state"]} if last.get("pbs_state") else {}),
             "notes": [{"at": n.get("at", ""), "by": n.get("by", ""), "text": (n.get("text", "") or "")[:800]}
                       for n in notes[-5:]],
             "approved_branches": [{k: a[k] for k in ("where", "date", "cap")} for a in approvals_in(rid, data)],
@@ -89,7 +91,7 @@ def worklist(config: dict, name: str, project: Path, runs: list[dict], events: l
             "parent_run": run.get("parent_run", ""),
             "children": [{"id": c["id"], "status": c.get("status"), "label": c.get("label", "")} for c in children[rid]],
             "resources": run.get("resources", {}), "walltime_used": run.get("walltime_used", ""),
-            "core_h_used": round(used(data), 1),
+            "core_h_used": round(used(data, site), 1),
             **({"submit_hold": held(name, rid, submits=True)} if held(name, rid, submits=True) else {}),
         })
     items.sort(key=lambda item: item["finished_at"])
@@ -164,7 +166,8 @@ def reconcile(name: str, runs: list[dict], events: list[dict]) -> list[str]:
             notes.append(f"{name}: {rid} was submitted (job {run['job_id']}) by a tick that stopped before recording it")
         else:
             ledger_add(event="abandoned", **fields)
-            hint = f"; check squeue for a job named {rid}" if event["event"] == "submit-unknown" else ""
+            hint = (f"; check the scheduler's queue (squeue, qstat) for a job named {rid}"
+                    if event["event"] == "submit-unknown" else "")
             notes.append(f"{name}: {rid} was planned by {event.get('tick')} but not submitted; left as created{hint}")
     return notes
 

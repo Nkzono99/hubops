@@ -1,0 +1,11 @@
+# GRAND/HUCC（PBS Professional）。hubops init --site grand が auto/config.toml の [site] にする。
+# queue（sc・lc など）と group は利用者ごとに違うので、[budget.partition]・[analysis] partitions と groups は hub で書く。
+[site]
+scheduler = "pbs"
+resource_style = "standard"            # PBS では使わない（コアは select の nodes × nsockets × cores_per_socket）
+submit_tools = ["qsub"]
+cores_per_socket = 32                  # CPU ノードは 2 ソケット × 32 コア。CPU の queue はソケット単位で割り当てる
+groups = []                            # #PBS -W group_list に書いてよい group。例: ["gr12345"]。空の間は job を出さない
+relay_submits = true                   # codex の sandbox の中では qsub・qdel の認証が通らないので、ループが代わりに出す
+allocation = []                        # 割当の残りを出す command は無い（floor_partitions は使えない）
+mailer = []                            # [digest] sendmail（/usr/sbin/sendmail -t -i）

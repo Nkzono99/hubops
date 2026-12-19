@@ -35,7 +35,7 @@ $phase_note
 <!-- tool:runo -->
 - **投入は `$hub_auto submit` だけで行う。** 研究の枠（下の「予算」）の中で gate を通った投入は、人が charter と
   `auto/config.toml` で事前に承認したものとして扱う。`runo submit`、`runo new --submit`、`runo retry`、シミュレーションの
-  `sbatch` は使わない（sbatch は hub auto が見張っていて拒否する）。
+  `$submit_tool` は使わない（$submit_tool は hub auto が見張っていて拒否する）。
 <!-- /tool -->
 <!-- tool:obso -->
 - **計算は解析 job だけ。** この project は観測データの解析（obsops）で、シミュレーションの run は無い。解析は
@@ -53,7 +53,7 @@ $phase_note
   物理として届くかを確かめる。必須の節（固定する条件、決めないこと）を変えたいときだけ、理由と案を報告と PLAN の
   「人の答え待ち」に書く。
 <!-- tool:runo -->
-- **解析 job**: 既存出力の解析・描画は、login node で数分以内に終わる軽い処理か、`sbatch` で $analysis_limit の job にする。
+- **解析 job**: 既存出力の解析・描画は、login node で数分以内に終わる軽い処理か、$analysis_submit で $analysis_limit の job にする。
   job のログは作業場所の `logs/` に出す。
 <!-- /tool -->
 <!-- tool:obso -->

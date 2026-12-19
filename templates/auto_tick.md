@@ -14,9 +14,9 @@
 
 - **投入は `$hub_auto submit` だけで行う。** これを通った投入は、ユーザーが hub auto の設定で事前に
   承認したものとして扱い、AGENTS.md の「投入前に確認する」の代わりになる。`runo submit`、
-  `runo new --submit`、`runo retry`、シミュレーションの `sbatch` は使わない（sbatch は hub auto が見張っていて拒否する）。
-- **解析 job**: 既存出力の解析・描画は、login node で数分以内に終わる軽い処理か、`sbatch` で
-  $analysis_limit の job にする。それを超える sbatch・tssrun は拒否される。job のログは作業場所の `logs/` に出す。
+  `runo new --submit`、`runo retry`、シミュレーションの `$submit_tool` は使わない（$submit_tool は hub auto が見張っていて拒否する）。
+- **解析 job**: 既存出力の解析・描画は、login node で数分以内に終わる軽い処理か、$analysis_submit で
+  $analysis_limit の job にする。それを超える $submit_tools は拒否される。job のログは作業場所の `logs/` に出す。
 - **書いてよいもの**: (1) `LOG.md` への追記（`cat >> LOG.md <<'EOF'`）、(2) 仕事の一覧の run と自分が作った run への
   `runo note RUN "..." --by hub-auto`、(3) 新しく作る解析の script・図・表（その run の `analysis/` か、この project の決まりに
   沿った解析 directory）、(4) `runo new` で作る run。既存の file（notes、解析 README、case、他の run）は

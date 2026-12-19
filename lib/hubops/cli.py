@@ -116,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     init = commands.add_parser("init", help="create or refresh a hub directory; preserve its instructions and state")
     init.add_argument("directory", type=Path, nargs="?", default=Path("."), help="workspace directory (default: .)")
     init.add_argument("--site", metavar="NAME",
-                      help="the computing site's profile for hub auto (templates/sites/NAME.toml, e.g. kudpc): "
+                      help="the computing site's profile for hub auto (templates/sites/NAME.toml, e.g. kudpc, grand): "
                            "its [site] table goes into auto/config.toml")
     args = parser.parse_args(argv)
     templates = runtime_source() / "templates"
