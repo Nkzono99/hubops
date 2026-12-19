@@ -65,6 +65,17 @@ class TemplateDiffTest(unittest.TestCase):
         new = old.replace("after one", "after one, changed")
         self.assertEqual(mod.compare(old, new, True), "changed: A")
 
+    def test_a_rule_moved_under_another_heading_is_a_move_not_a_removal(self) -> None:
+        mod = load("template_diff", self.hub)
+        old = "## A\n\n- **one.** first\n- **two.** second\n- **three.** third\n- **four.** fourth\n"
+        new = ("## A\n\n### B\n\n- **one.** first\n- **two.** second, changed\n\n### C\n\n- **three.** third\n"
+               "- **five.** fourth\n")
+        # one and three moved as they were; two moved and changed, so it is read; four moved and was reworded,
+        # which is too much to pair
+        self.assertEqual(mod.compare(old, new, True),
+                         "added: B; C; C / five. | changed: B / two. (moved from A) | removed: A / four. | "
+                         "moved: one. (A → B); three. (A → C)")
+
     def test_a_reworded_lead_is_one_change(self) -> None:
         mod = load("template_diff", self.hub)
         old = "## A\n\n- **who picks the projects.** `enable NAME` / `disable NAME`.\n- **two.** other\n"
