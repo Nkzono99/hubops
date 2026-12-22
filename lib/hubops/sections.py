@@ -57,12 +57,12 @@ RESEARCH_NOTE = (
     "  project (`runo`, the hub's usual approval rules; they do not count against the research\n"
     "  budget): say in `why` what the run answers, and record results in `LOG.md` under a dated\n"
     "  heading without `[research]`. The agent reads people's new runs and LOG entries at its\n"
-    "  next tick and folds them into its plan and `research/RESULTS.md`. It writes up\n"
-    "  people's finished runs as it does its own (claim one to write it up yourself) but never\n"
-    "  continues or cancels them. `research/PLAN.md` and `RESULTS.md` are the agent's: ask\n"
-    "  through `research/INBOX.md` (`./hub auto tell {name} \"...\"` in the hub), and hold\n"
-    "  (`./hub auto hold {name} --why ...`) only to stop the agent. Nobody but the person edits\n"
-    "  the charter."
+    "  next tick and folds them into its plan and its answers (`research/RESULTS.md` or\n"
+    "  `./hub findings {name}`). It writes up people's finished runs as it does its own (claim one\n"
+    "  to write it up yourself) but never continues or cancels them. `research/PLAN.md` and\n"
+    "  `RESULTS.md` are the agent's: ask through `research/INBOX.md` (`./hub auto tell {name}\n"
+    "  \"...\"` in the hub), and hold (`./hub auto hold {name} --why ...`) only to stop the agent.\n"
+    "  Nobody but the person edits the charter."
 )
 RESEARCH_NOTE_OBSOPS = (
     "- This project runs in hub auto's research mode: auto's agent leads the work within\n"
@@ -73,11 +73,12 @@ RESEARCH_NOTE_OBSOPS = (
     "  hub's usual rules; they do not count against the research budget): say in `why` what the\n"
     "  run answers (not starting with `[research`), and record results in `LOG.md` under a dated\n"
     "  heading without `[research]`. The agent reads people's new runs and LOG entries at its\n"
-    "  next tick and folds them into its plan and `research/RESULTS.md`. It writes up\n"
-    "  people's finished runs as it does its own but never reruns them. `research/PLAN.md` and\n"
-    "  `RESULTS.md` are the agent's: ask through `research/INBOX.md` (`./hub auto tell {name}\n"
-    "  \"...\"` in the hub), and hold (`./hub auto hold {name} --why ...`) only to stop the agent.\n"
-    "  Nobody but the person edits the charter."
+    "  next tick and folds them into its plan and its answers (`research/RESULTS.md` or\n"
+    "  `./hub findings {name}`). It writes up people's finished runs as it does its own but never\n"
+    "  reruns them. `research/PLAN.md` and `RESULTS.md` are the agent's: ask through\n"
+    "  `research/INBOX.md` (`./hub auto tell {name} \"...\"` in the hub), and hold\n"
+    "  (`./hub auto hold {name} --why ...`) only to stop the agent. Nobody but the person edits\n"
+    "  the charter."
 )
 
 

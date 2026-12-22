@@ -157,7 +157,15 @@ class FindingsTest(unittest.TestCase):
         path = self.run_dir("R20260106-0001", ended=later)
         self.run_dir("R20260106-0002", ended=later, status="failed")
         self.run_dir("R20260106-0003", group="inlet", ended=later)
-        os.utime(path / "manifest.toml", (time.time() + 3600,) * 2)
+        trial, other = self.run_dir("R20260106-0004", ended=later), self.run_dir("R20260106-0005", ended=later)
+        for run, was, now in ((trial, "[run]\n", '[run]\nscope = "quick"\n'),
+                              (other, "[run]\n", '[command]\nscript = "analysis/other.py"\n[run]\n')):
+            manifest = run / "manifest.toml"
+            text = manifest.read_text(encoding="utf-8")
+            self.assertIn(was, text)
+            manifest.write_text(text.replace(was, now, 1), encoding="utf-8")
+        for run in (path, trial, other):
+            os.utime(run / "manifest.toml", (time.time() + 3600,) * 2)
         self.assertIn("!newer-run:1", self.call("list")[1])
         self.assertIn("newer-run: R20260106-0001", self.call("show", rid)[1])
         self.assertIn("newer-run: R20260106-0001", self.call("check", "flow")[1])

@@ -26,7 +26,13 @@
 2. 前の回の `BRIEF.md` と論文の `LOG.md` を読む（初回は雛形）。**人が BRIEF を直していたら、それは著者の判断として優先する。**
 3. source を読む。入口は次の順。
    - `$charter`（目的、問い、固定する条件）
+<!-- answers:results -->
    - `research/RESULTS.md`（いまの答えの表。あれば、採用している値と系列の設定はここから取る）と `research/PLAN.md`
+<!-- /answers -->
+<!-- answers:findings -->
+   - 下の「いまの答え」（採用している値はここから取る。条件・数値・限界・出典は `$hub_findings show ID`）、`research/SERIES.md`（系列の設定）、
+     `research/PLAN.md`
+<!-- /answers -->
    - 最新の週報 $weekly_latest と、期間が終わっていれば `research/REPORT.md`
    - `LOG.md` の見出し（`grep -n '^## ' LOG.md` で一覧を見て、前の回より後のものと、結論に効くものを読む）。`[research]` は実験の役、
      期間中の `[research]`・`[auto]` の付かない見出しは人が対話の session で足した run と解析で、どちらも結果として扱う
@@ -49,6 +55,14 @@
 5. 先行研究の本文が要るときは `articles find <著者 年 | 題の語>`（文献庫）で引く。無ければ「未確認」と書く。web は探さなくてよい。
 6. 論文の `LOG.md` に、日付付きで、今回変えたこと・理由・採らなかった主張の案を追記する。
 
+<!-- answers:findings -->
+## いまの答え
+
+実験の役が記録した、置き換えられていない答え（`id 問い | 答え`、新しい順）。
+
+$answers
+
+<!-- /answers -->
 ## 研究の状況
 
 - 期間の段: $phase

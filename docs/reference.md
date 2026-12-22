@@ -523,7 +523,10 @@ at = "06:00"
   commit します。BRIEF が変わると、研究の agent は次の tick で `brief` として読み、「これから要る計算」の各行に採る・採らないを
   LOG に答えて計画に並べます（`templates/auto_research.md` の 9 節）。BRIEF の状態が `approved` なら、書く役は主張を変えず
   「未決」に案を書きます。最終報告の後にもう 1 回、書く役が BRIEF を期間の終わりの状態にします。本文と図は対話の session で作成します。
-  研究の agent は毎回 `research/RESULTS.md`（いまの答えの表: 採用している値、系列の設定、使わなくなった値）も書き直します。
+  研究の agent は、答えが変わるたびに `research/RESULTS.md`（いまの答えの表: 採用している値、系列の設定、使わなくなった値）も書き直します。
+  `[research.NAME]` に `findings = true` と書いた project では、表の代わりに `./hub findings add` で答えを 1 件ずつ記録し、
+  系列の設定だけを `research/SERIES.md` に置きます。いまの答えの一覧は、研究の agent・点検・聞き役・書く役の指示に埋め込まれます
+  （条件・数値・出典は必要なものだけ `show` で開く）。RESULTS.md が大きくなって読む量が増えた project で使います。
   時間は `agent_minutes_per_day` に数え、台帳に `paper` を残します。`paper_hours = 0` で止まります。
 - **agent と役**: 役を受け持つ CLI とモデルを agent と呼び、`auto/config.toml` の `[agents.NAME]` に書きます（前の名前の
   `[readers.NAME]` も同じに読みます）。agent `codex`（`[auto] runner` と `runner_args`）は書かなくても常にあります。

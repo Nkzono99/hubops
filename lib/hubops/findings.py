@@ -21,7 +21,7 @@ differ. ``LOG.md`` keeps why something was decided, what was not adopted and wha
 TARGET is a project's NAME or papers/NAME; without it, the project of the current directory (add) or all.
 What the list prints is bounded (``--max-bytes``) and says what it left out. An answer is marked
 
-    newer-run:N      N runs beside its own (the same run group) completed after it and are in no later record
+    newer-run:N      N runs beside its own (the same run group and script) completed after it and are in no later record
     source-changed   a source file differs from what it was when the record was written
     source-missing   a source file is gone
 """
@@ -35,6 +35,7 @@ import os
 import re
 import secrets
 import sys
+import tomllib
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -45,7 +46,7 @@ from pathlib import Path
 from . import texts
 from .hubdir import hub_root
 from .projects import member_paths, paper_paths
-from .status import finished, run_ids_in
+from .status import run_ids_in
 
 STORE = "findings"
 MAX_BYTES = 6000          # what one list prints unless told otherwise (about 30 answers)
@@ -224,11 +225,17 @@ def last_look(store: Store, finding: dict) -> tuple[str, dict[str, dict]]:
 
 
 def newer_runs(store: Store, finding: dict) -> list[str]:
-    """Runs in the run groups of FINDING's runs that completed after it and that no later record names."""
+    """Runs in the run groups of FINDING's runs that completed after it and that no later record names.
+
+    Trials (scratch, obsops's quick scope) do not count, nor do runs of another script (an obsops topic
+    keeps the runs of all its scripts in one directory).
+    """
     at, _ = last_look(store, finding)
     since = datetime.fromisoformat(at).astimezone()
     named = {run for r in store.records if r["at"] >= finding["at"] for run in r.get("runs", [])}
-    groups = {store.run_dirs[run].parent for run in finding.get("runs", []) if run in store.run_dirs}
+    cited = [store.run_dirs[run] for run in finding.get("runs", []) if run in store.run_dirs]
+    groups = {path.parent for path in cited}
+    scripts: set[str] = set()
     found = []
     for group in groups:
         for run in store.groups[group]:
@@ -240,14 +247,25 @@ def newer_runs(store: Store, finding: dict) -> list[str]:
                     continue      # not touched since, so it did not finish since
             except OSError:
                 continue
-            ended, _notes = finished(store.run_dirs[run])
-            if ended and datetime.fromisoformat(ended).astimezone() > since and completed(manifest):
+            scripts = scripts or {run_facts(path)[1] for path in cited}
+            ended, script = run_facts(store.run_dirs[run])
+            if ended and datetime.fromisoformat(ended).astimezone() > since and script in scripts:
                 found.append(run)
     return sorted(found)
 
 
-def completed(manifest: Path) -> bool:
-    return bool(re.search(r'^status = "completed"', manifest.read_text(encoding="utf-8", errors="replace"), re.M))
+def run_facts(run: Path) -> tuple[str, str]:
+    """When the run completed (empty for a trial, or one that did not), and the script an obsops run ran."""
+    try:
+        data = tomllib.loads((run / "manifest.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return "", ""
+    facts = data.get("run", {})
+    script = str(data.get("command", {}).get("script", ""))
+    if facts.get("status") != "completed" or facts.get("scratch") or facts.get("scope") == "quick":
+        return "", script
+    attempts = data.get("job", {}).get("attempts") or [{}]
+    return attempts[-1].get("finished_at", ""), script
 
 
 def doubts(store: Store, finding: dict) -> dict[str, list[str]]:
@@ -321,8 +339,8 @@ def moved(store: Store, since: str, args) -> list[tuple[str, str]]:
     return sorted(items, reverse=True)
 
 
-def print_bounded(found: list[tuple[str, int, object]], limit: int, narrower: str) -> None:
-    """Print each store's items (made by calling its third part with an index) up to LIMIT bytes in all.
+def bounded(found: list[tuple[str, int, object]], limit: int, narrower: str) -> str:
+    """Each store's items (made by calling its third part with an index) up to LIMIT bytes in all, by store.
 
     The stores take turns, so that a project with many answers does not push out the others.
     """
@@ -342,13 +360,24 @@ def print_bounded(found: list[tuple[str, int, object]], limit: int, narrower: st
             left[name] -= 1
             if not left[name]:
                 open_.remove(entry)
-    for name, lines in shown.items():
-        if lines:
-            print(name)
-            print("\n".join(lines))
+    text = [part for name, lines in shown.items() if lines for part in (name, *lines)]
     rest = {name: n for name, n in left.items() if n}
     if rest:
-        print(f"left out {sum(rest.values())}: {', '.join(f'{k} {v}' for k, v in rest.items())} ({narrower})")
+        text.append(f"left out {sum(rest.values())}: {', '.join(f'{k} {v}' for k, v in rest.items())} ({narrower})")
+    return "\n".join(text)
+
+
+def together(rows: list[dict]) -> list[dict]:
+    """ROWS (newest first) with one question's answers side by side, the question answered last first."""
+    order = {q: i for i, q in enumerate(dict.fromkeys(r["question"] for r in rows))}
+    return sorted(rows, key=lambda r: order[r["question"]])
+
+
+def answers(name: str, top: Path, limit: int, narrower: str) -> str:
+    """The answers of the project NAME at TOP that are in force, as the list prints them, for an agent's prompt."""
+    store = load(name, top)
+    rows = together(store.in_force())
+    return bounded([(name, len(rows), lambda i: line(store, rows[i]))], limit, narrower)
 
 
 def cmd_list(args) -> int:
@@ -367,21 +396,19 @@ def cmd_list(args) -> int:
     if args.since:
         print(f"questions whose answers changed since {args.since}")
         parts = [(store.name, items) for store in found if (items := moved(store, args.since, args))]
-        print_bounded([(name, len(items), lambda i, items=items: items[i][1]) for name, items in parts], args.max_bytes, narrower)
-        if not parts:
-            print("  none")
+        print(bounded([(name, len(items), lambda i, items=items: items[i][1]) for name, items in parts],
+                      args.max_bytes, narrower) or "  none")
         return 0
     parts = []
     for store in found:
         gone = store.replaced() if args.all else {}
         rows = [r for r in (reversed(store.records) if args.all else store.in_force()) if r["kind"] == "finding" and matches(r, args)]
-        order = {q: i for i, q in enumerate(dict.fromkeys(r["question"] for r in rows))}
-        rows.sort(key=lambda r: order[r["question"]])       # one question's answers together, the last answered first
+        rows = together(rows)
         if rows:
             parts.append((store.name, len(rows), lambda i, store=store, rows=rows, gone=gone:
                           line(store, rows[i], f" [replaced by {gone[rows[i]['id']]['id']}]" if rows[i]["id"] in gone else "")))
-    print_bounded(parts, args.max_bytes, narrower)
     if parts:
+        print(bounded(parts, args.max_bytes, narrower))
         print("conditions, numbers and sources: ./hub findings show ID")
     else:
         print("no findings" + (" that match" if args.question or args.paper or args.find else ""))
@@ -430,7 +457,7 @@ def cmd_questions(args) -> int:
         rows = sorted(store.question_texts().items(), key=lambda q: (count[q[0]] > 0, q[0]))
         parts.append((store.name, len(rows), lambda i, rows=rows, count=count:
                       f"  {rows[i][0]} ({count[rows[i][0]] or 'open'}) {rows[i][1]}"))
-    print_bounded(parts, args.max_bytes, "name a TARGET, or raise --max-bytes")
+    print(bounded(parts, args.max_bytes, "name a TARGET, or raise --max-bytes") or "no questions")
     return 0
 
 
@@ -636,8 +663,8 @@ def unnamed_runs(store: Store) -> list[str]:
                 continue
         except OSError:
             continue
-        ended, _ = finished(path)
-        if ended and datetime.fromisoformat(ended).astimezone() > first and completed(manifest):
+        ended, _script = run_facts(path)
+        if ended and datetime.fromisoformat(ended).astimezone() > first:
             found.append(run)
     return sorted(found)
 

@@ -227,6 +227,45 @@ class ObsopsMemberTest(unittest.TestCase):
         self.assertEqual(auto.tool_blocks("a\n<!-- tool:runo -->\nb\n<!-- /tool -->\n<!-- tool:obso -->\nc\n"
                                           "<!-- /tool -->\nd\n", "obso"), "a\nc\nd\n")
 
+    def test_the_prompts_take_the_answers_from_where_the_project_keeps_them(self) -> None:
+        project = member(self.hub, "obs", "obsops.toml")
+        (project / "LOG.md").write_text("# Log\n", encoding="utf-8")
+        auto = load("auto", self.hub)
+        self.research_obs(auto, paper=str(project))
+        config = auto.load_config()
+        self.assertFalse(auto.research_settings(config, "obs")["findings"])
+        self.assertRaisesRegex(auto.AutoError, "findings is true", auto.research_settings,
+                               {**config, "research": {"obs": {**config["research"]["obs"], "findings": "yes"}}}, "obs")
+
+        def prompts() -> dict[str, str]:
+            rs = auto.research_settings(config, "obs")
+            work = {"project": "obs", "dir": str(project), "runs": [], "proposals": [],
+                    "research": {"triggers": [], "people": {}, "notes": []}}
+            args = (config, rs, "obs", project, "T20261203-010101", {})
+            with patch.dict(os.environ, PATH=self.path):
+                return {"research": auto.build_prompt(config, work, "T20261203-010101"),
+                        "review": auto.review_prompt(*args), "directions": auto.directions_prompt(*args),
+                        "paper": auto.paper_prompt(*args, final=False)}
+
+        for name, text in prompts().items():
+            self.assertNotIn("answers:", text, name)
+            self.assertNotIn("いまの答え\n\n", text, name)
+            self.assertNotIn("findings add", text, name)
+        config["research"]["obs"]["findings"] = True
+        body = json.dumps({"question": "q-one", "text": "問い", "claim": "高さは 3 m である", "limits": "1 run だけ",
+                           "sources": ["LOG.md"]}, ensure_ascii=False)
+        done = subprocess.run([str(self.hub / "hub"), "findings", "add", "obs"], input=body, text=True,
+                              capture_output=True, check=False, env={**os.environ, "PATH": self.path})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for name, text in prompts().items():
+            self.assertNotIn("answers:", text, name)
+            self.assertIn("q-one | 高さは 3 m である", text, name)
+            self.assertNotIn("$answers", text, name)
+            self.assertNotIn("$hub_findings", text, name)
+        text = prompts()["research"]
+        self.assertIn(f"{self.hub}/hub findings add", text)
+        self.assertNotIn("いまの答えの表、150 行以内", text)
+
     def test_an_obsops_research_spends_its_analysis_jobs_and_the_shim_stops_at_the_budget(self) -> None:
         project = member(self.hub, "obs", "obsops.toml")
         auto = load("auto", self.hub)
