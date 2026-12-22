@@ -61,7 +61,7 @@ ID_RE = re.compile(r"^F\d{8}-[a-z2-7]{4}$")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,59}$")
 ID_LETTERS = "abcdefghijklmnopqrstuvwxyz234567"
 # Words that point outside the record: it is read alone, so the condition itself has to be there.
-OUTSIDE_RE = re.compile(r"前回|前の版|今回|上記|上の(?:条件|表|図|結果|値)|同上|この条件|その条件|同じ条件|先ほど|前述|下記")
+OUTSIDE_RE = re.compile(r"前回|前の版|今回|上記|(?<![一-龥])上の(?:条件|表|図|結果|値)|同上|この条件|その条件|同じ条件|先ほど|前述|下記")
 GIVEN = ("question", "text", "claim", "limits", "numbers", "runs", "sources", "figures", "papers", "supersedes", "keeps")
 NUMBER_KEYS = ("name", "value", "unit", "at", "err", "ci")
 GROWS = "LOG.md"                                  # only appended to: what was there when it was cited is compared
@@ -466,6 +466,8 @@ def cmd_questions(args) -> int:
 def strings(data: dict, key: str) -> list[str]:
     value = data.get(key, [])
     value = [value] if isinstance(value, str) else value
+    if key == "sources" and isinstance(value, list):    # as a record keeps them, for one written again
+        value = [v.get("path") if isinstance(v, dict) else v for v in value]
     if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
         raise FindingError(f"{key} is a list of strings")
     return [v.strip() for v in value]

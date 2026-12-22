@@ -103,6 +103,16 @@ class FindingsTest(unittest.TestCase):
         self.assertIn("not JSON", self.call("add", "flow", stdin="{")[2])
         self.assertFalse((self.project / "findings").exists())      # a refused record leaves nothing, nor its question
 
+    def test_a_kept_record_can_be_written_again_and_a_word_inside_another_is_no_reference(self) -> None:
+        rid = self.add("地図上の値は、3 以上の条件で半分になる")
+        self.assertIn("「上の値」", self.add("上の値は半分になる", keeps=[rid], expect=2))
+        kept = json.loads(next((self.project / "findings").glob(f"*/{rid}.json")).read_text(encoding="utf-8"))
+        self.assertIsInstance(kept["sources"][0], dict)
+        again = self.add("地図上の値は 3 以上で半分になる", sources=kept["sources"], supersedes=[rid])
+        self.assertNotIn(rid, self.call("list")[1])
+        self.assertIn(again, self.call("list")[1])
+        self.assertIn("list of strings", self.add(sources=[{"file": "x"}], keeps=[again], expect=2))
+
     def test_a_new_question_needs_its_text_and_an_open_one_can_be_asked_first(self) -> None:
         self.assertIn("give text", self.add(text=None, expect=2))
         code, out, _ = self.call("add", "flow", stdin={"question": "inlet-noise", "text": "入口の雑音はどこから来るか"})
