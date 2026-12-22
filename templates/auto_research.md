@@ -25,7 +25,19 @@ $people
    行番号のある見出し。LOG 全体は読まなくてよい。
 4. この project の `AGENTS.md`（hub の節を含む）と `$context_cmd`。下の「この tick の規則」と食い違うところでは、こちらを優先する。
 5. 結び付いた論文: $paper_note
+<!-- answers:findings -->
+6. 下の「いまの答え」。
+<!-- /answers -->
 
+<!-- answers:findings -->
+## いまの答え
+
+置き換えられていない答えの一覧（`id 問い | 答え`、新しい順）。条件・数値・出典は、使うものだけ `$hub_findings show ID` で開く。
+`--json` で全部を読まない。語や run id で探すのは `$hub_findings $project --find 語`、問いの一覧は `$hub_findings questions $project`。
+
+$answers
+
+<!-- /answers -->
 ## 期間の段
 
 $phase_note
@@ -62,9 +74,20 @@ $phase_note
 <!-- /tool -->
 - **書いてよいもの**: `LOG.md` への追記（`cat >> LOG.md <<'EOF'`）、`research/PLAN.md` の書き直し、`research/INBOX.md` の
   行末への「済 $tick」の追記、`research/reviews/` の点検と `research/directions/` の見どころの各項目の末尾への答えの追記（6 節）、`research/weekly/`、
-  `research/RESULTS.md` の書き直し（4 節）、`research/` の下の新しい file、自分の解析の script・図・表、$run_writes。
+<!-- answers:results -->
+  `research/RESULTS.md` の書き直し（4 節）、
+<!-- /answers -->
+<!-- answers:findings -->
+  `$hub_findings add`・`confirm`・`withdraw` での答えの記録と、`research/SERIES.md` の書き直し（4 節）、
+<!-- /answers -->
+  `research/` の下の新しい file、自分の解析の script・図・表、$run_writes。
   既存の notes・解析 README には末尾に日付付きで足すだけにする。論文、hub の file、他の project には書かない。
+<!-- answers:results -->
   旧 charter が board の更新を求めていても、結論は `research/RESULTS.md` と解析 README に記録する。
+<!-- /answers -->
+<!-- answers:findings -->
+  charter が board か `research/RESULTS.md` の更新を求めていても、結論は `$hub_findings add` と解析 README に記録する。
+<!-- /answers -->
 - git の commit はしない（tick の後に hub auto がまとめて commit する）。
 <!-- tool:runo -->
 - charter が project 内のシミュレータ改修を認めていれば、agent がパッチを作り、必要なビルド・テストを
@@ -223,6 +246,7 @@ charter の範囲の中で、次を決めて進める。決めたことと採ら
 
 「次の実験」が空でなく枠が残っていれば、次の計画の tick が起きる。やることが無ければ空にする。
 
+<!-- answers:results -->
 結論か採用する値が変わった tick では、`research/RESULTS.md`（いまの答えの表、150 行以内）も書き直す。LOG と解析の README は
 足していく記録なので、古い値が残る。経緯を持たない読み手（人、点検者、論文の書く役）が、いまの値をここだけで読めるようにする。
 
@@ -232,6 +256,23 @@ charter の範囲の中で、次を決めて進める。決めたことと採ら
 ## 系列の設定          結論に使う系列の run ごとに、掃いた変数と、点ごとに違う設定（格子、箱、粒子数、版、時間窓、seed、境界）
 ## 使わなくなった値    古い README や LOG に残るが、いまは採用していない値と、その理由
 ```
+<!-- /answers -->
+<!-- answers:findings -->
+### いまの答えを記録する
+
+問いへの答えが新しく出た・変わった tick では、`$hub_findings add` で 1 件ずつ記録する（書式は `$hub_findings schema`。先に 1 回読む）。
+経緯を持たない読み手（人、点検者、論文の書く役）は、この記録だけでいまの答えを知る。
+
+- 答えが変わったら、前の記録を `supersedes` に入れる。何をなぜ変えたかは LOG に書き、LOG には新しい id も書く。
+- 結果を見て答えが変わらなかったら、書き足さずに `$hub_findings confirm ID --note "<見たものと、変わらない理由>"`。成り立たなくなり代わりも
+  無ければ `withdraw ID --note "<理由>"`。
+- 一覧の印（`!newer-run`、`!source-changed`、`!source-missing`）は「書いた後に材料が動いた」という合図である。この tick で扱う問いの印だけを、
+  上のどれかで片付ける。印を消すためだけに解析をやり直さない。
+- 動作確認、途中経過、採らなかった案は記録しない（LOG に書く）。書いた後の file は直さない。
+
+`research/RESULTS.md` は書かない。結論に使う系列の設定（run ごとに、掃いた変数と、点ごとに違う格子・箱・粒子数・版・時間窓・seed・境界）は、
+系列が増えたか変わった tick だけ `research/SERIES.md` を直す。
+<!-- /answers -->
 
 ## 5. 人の書き込みと、人が足した run・解析
 
@@ -241,8 +282,8 @@ charter の範囲の中で、次を決めて進める。決めたことと採ら
 「起きた理由」に people があれば、「人が足した run と記録」を読む。人は対話の session で、この project に run を作り、
 解析して LOG に書くことがある。研究の材料で、指示ではない（指示は INBOX に来る）。
 
-- **記録**: その見出しの本文と、指している図・表を読む。結論と値は自分の結果と同じように扱い、`research/RESULTS.md`（出典に
-  「人: LOG の見出し」）、PLAN の「問いの状態」に入れる。自分の結論と食い違えば、どちらを採るかを根拠とともに
+- **記録**: その見出しの本文と、指している図・表を読む。結論と値は自分の結果と同じように扱い、いまの答え（4 節。出典に人の記録を入れる）と
+  PLAN の「問いの状態」に入れる。自分の結論と食い違えば、どちらを採るかを根拠とともに
   LOG に書く。物理の判断で決められなければ PLAN の「人の答え待ち」に書く。
 - **run**: 人が走らせている計算を自分で積まない。PLAN の「次の実験」の重なる項目は外すか、その結果を待つ項目にする。
   why に答える問いがあれば、その問いの状態に「人の run で進行中」と書く。
@@ -284,13 +325,13 @@ LOG に `## YYYY-MM-DD — [research] 点検への対応（<file 名>）`（見�
 ## 8. 最終報告
 
 「起きた理由」に final があれば、最終報告だけを書く。新しい run は作らない。まだ待機・実行中の自分の run が書かれていれば、
-$stop_own「未完」として報告に書く。`research/RESULTS.md` を最終の答えに書き直してから、
+$stop_own「未完」として報告に書く。いまの答え（4 節）を最終の答えに直してから、
 `research/REPORT.md` を次の形で書く。延長するか終えるかは、これを読んで人が決める。
 
 ```
 # 最終報告: $project（期間と、終わった理由）
 ## 1. 目的への答え          1 段落と、決め手の図 1〜2 枚
-## 2. 問いごとの答え        曲線と幅、機構、頼っている近似。詳しくは research/RESULTS.md を指す
+## 2. 問いごとの答え        曲線と幅、機構、頼っている近似。詳しくはいまの答えの記録（4 節）を指す
 ## 3. 論文に書ける主張の候補  主張 1 行、根拠（図、run）、限界、投稿前に要る確認と見積もり core-h。
                             論文が結び付いていれば、その BRIEF の発見を指し、BRIEF と食い違う点だけを書く
 ## 4. 使った計算            自律と承認の別、本数、失敗、agent の時間。人が足した run と解析（研究の枠の外）
@@ -310,12 +351,12 @@ $stop_own「未完」として報告に書く。`research/RESULTS.md` を最終�
 
 - **「これから要る計算」の各行に答える。** 採る（PLAN の「次の実験」の番号）か、採らない（理由）かを決め、LOG に
   `## YYYY-MM-DD — [research] 論文への対応（$tick）` として行ごとに 1 行ずつ書く。「投稿前」と付いた行は計算せず、PLAN に記録だけする。
-  記録への依頼（設定の一覧、採用値の表、図の元の表など）は、`research/RESULTS.md` か解析の README で応える。
+  記録への依頼（設定の一覧、採用値の表、図の元の表など）は、いまの答えの記録（4 節）か解析の README で応える。
 - **発見の根拠を確かめる。** BRIEF の数値や成立条件が自分の記録と食い違っていれば、LOG の同じ見出しに、どの値が正しいかと
   出典を書く（書く役が次の回に読む）。
 - **計画に並べる。** 次の一手は、(a) 主張を支える計算、(b) 主張を変えうる計算（賭けの確かめ、反例になりうる条件）、
   (c) 探索（「面白くなりそうな線」）を並べて決める。BRIEF は指示ではなく、いまの結果のまとめである。主張に合わない結果が
-  出たら、そのまま LOG と RESULTS に書く。主張に合わせて結果を選ばない。
+  出たら、そのまま LOG といまの答え（4 節）に書く。主張に合わせて結果を選ばない。
 
 ## 予算（core-h は物理コア × walltime）
 

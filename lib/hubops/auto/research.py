@@ -29,7 +29,7 @@ RESEARCH_DEFAULTS: dict = {
     "smoke_core_h": 20, "max_cores": 0, "plan_min_hours": 6, "weekly": "Mon 09:00",
     "agent_minutes_per_day": 240, "early_check_min": 30, "wake_min": 0, "review_hours": 24,
     "review_readers": [], "directions_hours": 72, "directions_readers": [], "fixed": {},
-    "paper": "", "paper_hours": 72, "wrapup_days": 3, "final_wait_days": 2,
+    "paper": "", "paper_hours": 72, "wrapup_days": 3, "final_wait_days": 2, "findings": False,
 }
 RESEARCH_REMOVED = ("free", "ranges")  # until 0.6: keys a run might change from the base run, and their ranges
 RESEARCH_NUMBERS = ("autonomy", "week_core_h", "term_core_h", "per_run_core_h", "per_tick_core_h", "smoke_core_h",
@@ -90,6 +90,8 @@ def research_settings(config: dict, name: str) -> dict | None:
         problems.append("base_run and charter are strings")
     if not isinstance(rs["paper"], str) or (rs["paper"] and not Path(rs["paper"]).is_absolute()):
         problems.append("paper is the absolute path of the paper's directory (a paperops project)")
+    if not isinstance(rs["findings"], bool):
+        problems.append("findings is true (answers in ./hub findings) or false (in research/RESULTS.md)")
     start, end = parse_day(rs["start"]), parse_day(rs["end"])
     if rs["start"] and start is None:
         problems.append(f"start {rs['start']!r} is not a date (YYYY-MM-DD)")

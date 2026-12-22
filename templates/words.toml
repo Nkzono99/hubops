@@ -86,9 +86,15 @@ no_why = "why なし"
 # Where the research term stands ($days_left: days to its end).
 [phase]
 running = "進行中（期間の終わりまで $days_left 日。最後の $wrapup_days 日は収束にあて、新しい線を開かない）"
-wrapup = "収束（期間の終わりまで $days_left 日）。新しい問いと新しい線は開かない。結論の幅を確かめる計算と、保存済みの出力の解析を先にする。walltime が期間の終わりを越える run は gate が通さない。`research/RESULTS.md` を最終の形に近づける"
+wrapup = "収束（期間の終わりまで $days_left 日）。新しい問いと新しい線は開かない。結論の幅を確かめる計算と、保存済みの出力の解析を先にする。walltime が期間の終わりを越える run は gate が通さない。$final_answers"
 ending = "終わり（期間が終わった、または終わりを申告した）。投入はできない。残った自分の run の解析と記録だけをし、final が来たら最終報告を書く"
 ended = "最終報告の後。人が延長するか終えるかを決めるまで、遅れて終わった run の解析と INBOX への応答だけをする"
+
+# Where a research project keeps its answers ([research.NAME] findings).
+[answers]
+final_results = "`research/RESULTS.md` を最終の形に近づける"
+final_findings = "いまの答え（`./hub findings`）を最終の形に近づける（古い印の付いた答えを confirm・置き換え・withdraw する）"
+narrower = "残りは --question か --find で引く。shell が無ければ findings/ を Grep で探す"
 
 [paper_note]
 none = "なし（この研究に論文は結び付いていない）"

@@ -72,6 +72,10 @@ class AutoBase(unittest.TestCase):
         self.auto.set_project_table("demo", {"analyze": True, "continue": True, "derive": True})
         kudpc_site(self.auto)
         self.config = self.auto.load_config()
+        self.fake_cli("codex", """
+            import sys
+            sys.exit("a test ran codex without a stand-in of its own")
+        """)    # no test may start the real one: it costs its owner tokens and minutes
 
     def add_run(self, rid: str, status: str = "created", parent: str = "", by: str = "hub-auto",
                 params: dict | None = None, job: dict | None = None, attempts: list | None = None,
@@ -1908,6 +1912,7 @@ class ResearchTest(AutoBase):
 
     def test_a_wake_tick_keeps_the_time_the_full_tick_was_due(self) -> None:
         self.research(wake_min=5)
+        self.configure_fake_agent(0)
         started = self.auto.now() - timedelta(minutes=30)
         self.auto.write_json(self.auto.auto_dir() / "last_tick.json", {"tick": "T0", "started": self.auto.stamp(started),
                                                                   "result": "ok"})

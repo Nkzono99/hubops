@@ -8,6 +8,7 @@ from pathlib import Path
 from string import Template
 
 from ..hubdir import TEMPLATES, hub_root
+from .. import findings
 from ..texts import file, table, word
 from .base import AutoError, CREATOR, hm, now, parse_time
 from .config import project_settings, site_settings
@@ -70,7 +71,7 @@ def build_prompt(config: dict, work: dict, tick: str) -> str:
         tool = tool_of(Path(work["dir"]))
         mapping.update({k: word(f"tool.{tool}.{k}", tick=tick) for k in table(f"tool.{tool}")})
         text = tool_blocks((TEMPLATES / "auto_research.md").read_text(encoding="utf-8"), tool)
-        return Template(text).safe_substitute(mapping)
+        return Template(answer_blocks(text, rs)).safe_substitute(mapping)
     return Template((TEMPLATES / "auto_tick.md").read_text(encoding="utf-8")).safe_substitute(mapping)
 
 
@@ -79,6 +80,26 @@ TOOL_BLOCK = re.compile(r"(?ms)^<!-- tool:(\w+) -->\n(.*?)^<!-- /tool -->\n")
 def tool_blocks(text: str, tool: str) -> str:
     """Keep the ``<!-- tool:TOOL -->`` … ``<!-- /tool -->`` blocks of TOOL (without the markers), drop the others."""
     return TOOL_BLOCK.sub(lambda m: m.group(2) if m.group(1) == tool else "", text)
+
+
+ANSWER_BLOCK = re.compile(r"(?ms)^<!-- answers:(\w+) -->\n(.*?)^<!-- /answers -->\n")
+ANSWERS_BYTES = 24_000    # the list of answers a prompt carries (about 70 of them)
+
+
+def answer_blocks(text: str, rs: dict) -> str:
+    """Keep the ``<!-- answers:findings -->`` or ``<!-- answers:results -->`` blocks, by where [research.NAME] has
+    the answers: ``./hub findings`` (``findings = true``) or ``research/RESULTS.md``."""
+    kept = "findings" if rs["findings"] else "results"
+    return ANSWER_BLOCK.sub(lambda m: m.group(2) if m.group(1) == kept else "", text)
+
+
+def answers_mapping(rs: dict, project: Path) -> dict:
+    """The answers in force, in the prompt itself: a reader without a shell cannot run ./hub findings."""
+    if not rs["findings"]:
+        return {}
+    return {"hub_findings": f"{hub_root()}/hub findings",
+            "answers": findings.answers(rs["name"], project.resolve(), ANSWERS_BYTES, word("answers.narrower"))
+            or word("common.none_item")}
 
 
 def people_text(work: dict) -> str:
@@ -124,7 +145,8 @@ def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
     phase = research_phase(rs, state)
     days_left = max((rs["end_at"] - now()).total_seconds() / 86400, 0.0)
     phase_note = word(f"phase.{phase if phase in ('wrapup', 'ending', 'ended') else 'running'}",
-                      days_left=f"{days_left:.1f}", wrapup_days=f"{rs['wrapup_days']:g}")
+                      days_left=f"{days_left:.1f}", wrapup_days=f"{rs['wrapup_days']:g}",
+                      final_answers=word("answers.final_findings" if rs["findings"] else "answers.final_results"))
     brief = Path(rs["paper"]) / "BRIEF.md" if rs["paper"] else None
     claim = brief_message(brief) if brief else ""
     paper_note = word("paper_note.none")
@@ -144,6 +166,7 @@ def research_mapping(config: dict, rs: dict, work: dict, tick: str) -> dict:
         "research_budget": research_budget_text(config, rs, tick), "charter_numbers": numbers,
         "smoke_core_h": f"{rs['smoke_core_h']:g}", "weekly_path": f"research/weekly/{week:%G-W%V}.md",
         "phase_note": phase_note, "paper_note": paper_note, "people": people_text(work),
+        **answers_mapping(rs, Path(work["dir"])),
     }
 
 
@@ -198,8 +221,9 @@ def review_prompt(config: dict, rs: dict, name: str, project: Path, tick: str, s
                       else word("review.first")),
         "research_budget": research_budget_text(config, rs),
         "runs_table": review_runs_table(project, runs, rs["base_run"], start=rs["start_at"]),
+        **answers_mapping(rs, project),
     }
-    return Template((TEMPLATES / "auto_review.md").read_text(encoding="utf-8")).safe_substitute(mapping)
+    return Template(answer_blocks((TEMPLATES / "auto_review.md").read_text(encoding="utf-8"), rs)).safe_substitute(mapping)
 
 
 def directions_prompt(config: dict, rs: dict, name: str, project: Path, tick: str, state: dict) -> str:
@@ -218,8 +242,9 @@ def directions_prompt(config: dict, rs: dict, name: str, project: Path, tick: st
                             if last else word("common.first_time")),
         "research_budget": research_budget_text(config, rs),
         "runs_table": review_runs_table(project, runs, rs["base_run"], start=rs["start_at"]),
+        **answers_mapping(rs, project),
     }
-    return Template((TEMPLATES / "auto_directions.md").read_text(encoding="utf-8")).safe_substitute(mapping)
+    return Template(answer_blocks((TEMPLATES / "auto_directions.md").read_text(encoding="utf-8"), rs)).safe_substitute(mapping)
 
 
 def paper_prompt(config: dict, rs: dict, name: str, project: Path, tick: str, state: dict, final: bool) -> str:
@@ -238,5 +263,6 @@ def paper_prompt(config: dict, rs: dict, name: str, project: Path, tick: str, st
         "weekly_latest": f"`{weekly[-1].relative_to(project)}`" if weekly else word("common.not_yet"),
         "research_budget": research_budget_text(config, rs),
         "phase": research_phase(rs, state),
+        **answers_mapping(rs, project),
     }
-    return Template((TEMPLATES / "auto_paper.md").read_text(encoding="utf-8")).safe_substitute(mapping)
+    return Template(answer_blocks((TEMPLATES / "auto_paper.md").read_text(encoding="utf-8"), rs)).safe_substitute(mapping)

@@ -10,6 +10,10 @@
 #       papers: track, title and sources from each paper.toml; doctor ends with the hub's skill
 #       links and how much instruction text every session carries, lib/hubops/instructions.py)
 #   ./hub status [--peek]    run counts, active runs, changes since the last look, unwritten results
+#   ./hub findings [TARGET...] [--since DATE] [--question Q] [--paper P] [--find WORD...] [--all] [--json]
+#       the answers the projects have (<project>/findings/), one line each; --since: the questions that moved, before and
+#       after. show ID | questions [TARGET] | add [TARGET] (JSON on stdin; schema prints the form) | confirm ID --note TEXT |
+#       withdraw ID --note TEXT | check [TARGET] (lib/hubops/findings.py)
 #   ./hub relink [--check]   link the hub's own skills into .claude/.agents (member skills stay in the members), keep the
 #       real paths of members, papers/* and the repositories linked under codes/ in .claude/settings.json
 #       permissions.additionalDirectories, and write each member's hub section (## runops hub in its AGENTS.md)
@@ -57,7 +61,7 @@
 set -u
 code=$(dirname "$(readlink -f "$0")")
 cmd=${1:-}
-usage='usage: ./hub {help|list|context|sync|doctor|update|status|relink|templates|rules|codes|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
+usage='usage: ./hub {help|list|context|sync|doctor|update|status|findings|relink|templates|rules|codes|new|attach|detach|move|shelf|defer|archive|restore|term|sessions|logs|slides|auto} [args]
        <repo>/hub init DIR'
 
 # lib/hubops (run through lib/hubcmd.py) needs Python >= 3.11. Prefer the interpreter recorded by uvx init, then
@@ -190,6 +194,7 @@ case "$cmd" in
   rules) shift; "$PY" "$code/lib/hubcmd.py" rules "$@"; exit $? ;;
   sessions) "$PY" "$code/lib/hubcmd.py" sessions; exit $? ;;
   status) shift; "$PY" "$code/lib/hubcmd.py" status "$@"; exit $? ;;
+  findings) shift; HUB_CALLER_DIR=${HUB_CALLER_DIR:-$PWD} "$PY" "$code/lib/hubcmd.py" findings "$@"; exit $? ;;
   logs) shift; "$PY" "$code/lib/hubcmd.py" logs "$@"; exit $? ;;
   slides) shift; "$PY" "$code/lib/hubcmd.py" slides "$@"; exit $? ;;
   auto) shift; "$PY" "$code/lib/hubcmd.py" auto "$@"; exit $? ;;

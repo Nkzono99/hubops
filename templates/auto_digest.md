@@ -26,7 +26,7 @@ hub には複数の simulation の project と論文の project があり、一�
 そこに出てきた project と論文について、必要な分だけ元の記録を読む。
 
 - project（`$hub/projects/<group>/<name>/`）: `LOG.md` の末尾（期間内の見出し）、`analysis/README.md`
-- 研究モードの project: `research/RESULTS.md`、`research/PLAN.md`、`research/reviews/` と `research/directions/` の新しいもの
+- 研究モードの project: `research/RESULTS.md`（`findings/` がある project は `$hub/hub findings NAME --since DATE` で動いた答え）、`research/PLAN.md`、`research/reviews/` と `research/directions/` の新しいもの
 $research
 - 論文（`$hub/papers/<name>/`）: `BRIEF.md`（主張、未決、これから要る計算）、`LOG.md` の末尾
 - 提案: `$hub/auto/proposals/*.json`

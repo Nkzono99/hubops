@@ -13,14 +13,29 @@ agent が自分では出しにくい点を挙げる。
 ## 読むもの
 
 1. charter `$charter`: 目的、問い、「必須」の節。目的と問いが挙げる範囲（パラメータの範囲、対象、求める量）を控える。
+<!-- answers:results -->
 2. `research/PLAN.md`（いまの計画と、agent 自身の「点検」）、`research/RESULTS.md`（いまの答えの表。あれば）、最新の週報 $weekly_latest。
    期間の終わりが近ければ、RESULTS の値が LOG と図・表で支えられているか、限界が値の近くに書いてあるかも見る。
+<!-- /answers -->
+<!-- answers:findings -->
+2. `research/PLAN.md`（いまの計画と、agent 自身の「点検」）、下の「いまの答え」、最新の週報 $weekly_latest。
+   期間の終わりが近ければ、答えが LOG と図・表で支えられているか、限界が書いてあるかも見る。
+<!-- /answers -->
 3. `LOG.md` の見出し（`grep -n '^## ' LOG.md`）。`[research]` は研究の agent の記録で、期間中の `[research]`・`[auto]` の付かない
    見出しは人が対話の session で足した run と解析。$log_since
    結論の根拠は、図・表・csv まで辿ってよい（開いて数値を確かめる）。
 4. 前回の点検 $last_review と、その各項目の行末にある agent の答え（「→ 済 …」）。
 5. 下の run の一覧と予算。
 
+<!-- answers:findings -->
+## いまの答え
+
+研究の agent が記録した、置き換えられていない答え（`id 問い | 答え`、新しい順）。条件・数値・限界・出典は `findings/*/<id>.json` に 1 行の JSON で入っている。
+同じ場所には置き換えられた古い記録もあるので、一覧に無い id の答えは使わない。`!newer-run` などの印は、書いた後に run や出典が動いたことを示す。
+
+$answers
+
+<!-- /answers -->
 ## 見る観点
 
 どれも目安で、当てはまる点だけを挙げる。

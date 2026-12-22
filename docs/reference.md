@@ -28,6 +28,7 @@ project が増えたら `projects/` の下をグループに分けられます�
 | `./hub help` | command の一覧を表示する（agent が使う一覧。hub の `AGENTS.md` には毎回使うものだけを書きます） |
 | `./hub sync` / `list [--json]` / `context` / `doctor` / `update` | 全 project で同じ `runo`（obsops project では `obso`）を実行する（`update` は runops project だけ。`list`・`context` の最後に、論文ごとの区分・題目・source を `paper.toml` から表示。`doctor` の最後に、skill link と hub 節の検査、下の「毎回読み込まれる指示の量」、雛形の変更の 1 行） |
 | `./hub status [--peek]` | 全 project の件数と active run、前回の確認以降に状態が変わった run、完了後に記録が無い run |
+| `./hub findings [TARGET...] [--since DATE]` / `show` / `questions` / `add` / `confirm` / `withdraw` / `check` / `schema` | project と論文が得た答えを 1 件 1 行で引く・書く（下の「結果の記録」） |
 | `./hub slides [status\|new\|add\|build\|archive]` | 進捗スライドを `slides/` で管理し、Typst で PDF と 1 枚ごとの PNG、動画や触れる図を動かせる HTML 版にする |
 | `./hub logs [DIR [--apply]]` | hub・各 project・論文のジョブログを場所別に数え、`--apply` で `logs/` に集める |
 | `./hub relink [--check] [-v]` | hub 自身の skill の link と、project・論文の実体 directory に対する Claude Code 設定を揃え、各 project の `AGENTS.md` の hub 節を hub の写しから書き直す（下の「`./hub relink` と旧形式の互換」） |
@@ -127,6 +128,40 @@ archive/projects/NAME, archive/papers/NAME     完了・停止（./hub archive�
 
 - **前回の確認以降に状態が変わった run**: 状態は実行のたびに `.hub/status_seen.json` に残ります。`--peek` は残さないため、エージェントが作業の途中で状態を見ても、人への報告の差分が消えません。
 - **完了後に記録が無い run**: 完了した日以降の `LOG.md` の項目、`notes/*.md`、解析 topic の `.md`・`.csv`・`.json`、`runo note` のどこにも run id が出てこない run を数えます。見出しに「進捗確認」を含む LOG の項目は記録に数えません。run id がファイルに載っているかだけを見る粗い目安で、結論が書かれたことまでは確かめません。
+
+## 結果の記録（`./hub findings`）
+
+agent が、`LOG.md` や解析の README を読み直さずに「何が分かっているか」「ある日から何が変わったか」を引くための記録です。
+人が直接読むことは想定していません。人が読むもの（報告、スライド、メール）は、agent がここから引いて作ります。
+
+- **1 件は、問い 1 つへの答え 1 つ**です。`<project>/findings/YYYY-MM/<id>.json`（論文だけで出した結果は `papers/NAME` の中）に、
+  1 行の JSON で入ります。答えが新しく出た・変わったときだけ書き、判断の理由、採らなかった案、失敗は `LOG.md` に残します。
+- **書いた記録は直しません。** 新しい記録が古い記録を `supersedes` で名指しし、置き換えられても取り下げられてもいないものが「いまの答え」です。
+  同じ問いに答えがあるときは、それぞれを `supersedes`（置き換える）か `keeps`（両立する）に入れるまで `add` が受け付けません。
+- **`add` が確かめること**: run id と file が実在するか、問いが既にあるものか（新しい問いは `text` に 1 文で書く）、`claim`・`limits` があるか、
+  「前回」「上記」のように記録の外を指す語が無いか。断るときは直し方を返し、何も書きません。書式は `./hub findings schema`。
+  研究モードの `research/RESULTS.md`・`PLAN.md` は毎回書き直されるので、出典にできません。
+
+| command | 出るもの |
+|---|---|
+| `./hub findings [TARGET...]` | いまの答えを 1 件 1 行で。TARGET は project の `NAME` か `papers/NAME`（無ければ全部） |
+| `… --since 2026-12-16` | その日から答えが変わった問いと、その前（`was`）と後（`now`） |
+| `… --question Q`・`--paper P`・`--find 語...` | 絞り込み。`--find` は全部の欄を見る（run id でもよい） |
+| `… --all`・`--json` | 置き換えられたものも・記録の全文を 1 行 1 件で（量の上限なし） |
+| `./hub findings show ID...` | 記録の全文、置き換えた記録、古いかもしれない理由 |
+| `./hub findings confirm ID --note TEXT` / `withdraw ID --note TEXT` | 後の run や出典の変化を見て答えは変わらない / もう成り立たず、代わりも無い |
+| `./hub findings check [TARGET...]` | 壊れた記録（あれば終了 code 1）、見直しの要る答え、どの記録にも出てこない完了 run |
+
+一覧は 6,000 バイト（`--max-bytes`）で止まり、出さなかった件数を project ごとに示します。project どうしは順番に 1 件ずつ出るので、
+答えの多い project がほかを押し出しません。
+
+答えの後ろの印は、書いた後か最後に `confirm` した後に起きたことです。どれも「見直す」という合図で、誤りという判定ではありません。
+
+| 印 | 意味 |
+|---|---|
+| `!newer-run:N` | 引いた run と同じ組（同じ directory）の run が N 本、後から完了し、後の記録のどれにも出てこない |
+| `!source-changed` | 出典の file の中身が変わった（`LOG.md` は追記だけなら付かない） |
+| `!source-missing` | 出典の file が無い |
 
 ## 進捗スライド（`./hub slides`）
 
@@ -488,7 +523,10 @@ at = "06:00"
   commit します。BRIEF が変わると、研究の agent は次の tick で `brief` として読み、「これから要る計算」の各行に採る・採らないを
   LOG に答えて計画に並べます（`templates/auto_research.md` の 9 節）。BRIEF の状態が `approved` なら、書く役は主張を変えず
   「未決」に案を書きます。最終報告の後にもう 1 回、書く役が BRIEF を期間の終わりの状態にします。本文と図は対話の session で作成します。
-  研究の agent は毎回 `research/RESULTS.md`（いまの答えの表: 採用している値、系列の設定、使わなくなった値）も書き直します。
+  研究の agent は、答えが変わるたびに `research/RESULTS.md`（いまの答えの表: 採用している値、系列の設定、使わなくなった値）も書き直します。
+  `[research.NAME]` に `findings = true` と書いた project では、表の代わりに `./hub findings add` で答えを 1 件ずつ記録し、
+  系列の設定だけを `research/SERIES.md` に置きます。いまの答えの一覧は、研究の agent・点検・聞き役・書く役の指示に埋め込まれます
+  （条件・数値・出典は必要なものだけ `show` で開く）。RESULTS.md が大きくなって読む量が増えた project で使います。
   時間は `agent_minutes_per_day` に数え、台帳に `paper` を残します。`paper_hours = 0` で止まります。
 - **agent と役**: 役を受け持つ CLI とモデルを agent と呼び、`auto/config.toml` の `[agents.NAME]` に書きます（前の名前の
   `[readers.NAME]` も同じに読みます）。agent `codex`（`[auto] runner` と `runner_args`）は書かなくても常にあります。

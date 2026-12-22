@@ -69,7 +69,7 @@ project の記録から論文の `BRIEF.md` を更新します。研究担当は
   研究途中から既存の論文を指定することもできます。
 - 主張や「載せないもの」を修正したいときは BRIEF に直接書きます。執筆担当は次回の更新時に著者の変更を優先します。
   主張を固定したいときは BRIEF の状態を `approved` にします。
-- 研究担当は、結論と根拠を `research/RESULTS.md` にまとめ、執筆担当が実験の経緯をたどれるようにします。
+- 研究担当は、結論と根拠を `research/RESULTS.md`（`findings = true` の project では `./hub findings` の記録）にまとめ、執筆担当が実験の経緯をたどれるようにします。
 - 執筆担当が更新するのは論文の `BRIEF.md` と `LOG.md` です。本文と図は対話の session で作成します。
 
 ## 期間の終わり
@@ -106,11 +106,12 @@ charter や予算を変更するときは、`./hub auto pause --wait` の後で�
 ## 実験への参加と一時停止
 
 - **BRIEF と週報を読む。** 論文を結び付けていれば、その `BRIEF.md` がいまの主張です。`research/weekly/` に週ごとの振り返り
-  （問いごとの進展、使った計算、次の週の配分）、`research/RESULTS.md` にいまの答えの表が出ます。
+  （問いごとの進展、使った計算、次の週の配分）、`research/RESULTS.md` にいまの答えの表が出ます
+  （`findings = true` の project では `./hub findings NAME`）。
 - **伝えたいことは INBOX に書く。** `./hub auto tell NAME "..."` で 1 行足すと、次の tick で agent が読み、LOG に対応を書きます。
 - **実験や解析を追加する。** project で `runo` または `obso` を使い、hub の承認規則に従って投入します。
   人が投入した分は研究予算に含みません。run の `why` に問いを書き、結果は `LOG.md` に日付入りの見出しで記録します。
-  見出しには `[research]` や `[auto]` を付けません。エージェントが新しい run と記録を読み、計画と `research/RESULTS.md` に反映します。
+  見出しには `[research]` や `[auto]` を付けません。エージェントが新しい run と記録を読み、計画といまの答えに反映します。
   - 人の run も未記録なら解析の対象です。自分で解析する場合は `./hub auto claim NAME/RUN --why "理由"` で予約します。
     エージェントは人の run を継続・再投入・取り消ししません。
   - `research/PLAN.md` と `RESULTS.md` はエージェントが更新します。修正の依頼は INBOX に書きます。

@@ -29,7 +29,7 @@ LOG に書いてから使う。
 
 ## 成果物
 
-LOG、notes、解析 README、いまの答えの表（`research/RESULTS.md`）、週報（`research/weekly/`）、
+LOG、notes、解析 README、いまの答え（`research/RESULTS.md` か `./hub findings`）、週報（`research/weekly/`）、
 最終報告（`research/REPORT.md`）。論文は agent が書かない。論文を結び付けたとき（`[research.$name]` の `paper`）は、
 別の agent（書く役）が論文の `BRIEF.md` を結果から書き、研究の agent はそれを読んで計画に反映する。
 

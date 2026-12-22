@@ -111,6 +111,7 @@ job_keys = ["walltime", "partition", "pre_commands", "memory", "job_name"]
 # review_hours = 24             # この時間ごとに（LOG が変わっていれば）別の agent が読み取りだけで研究を点検し、研究の agent が答える（0 で止める）
 # review_readers = ["codex"]    # 点検者。複数なら利用可能な中から 1 つ選ぶ。追加の agent は [agents.NAME] に登録する
 # directions_hours = 72         # この時間ごとに（LOG が変わっていれば）聞き役に「どこへ進むと面白い成果になるか」を聞き、研究の agent が答える（0 で止める）
+# findings = true               # いまの答えを ./hub findings の記録に置く（無ければ agent が research/RESULTS.md を書き直す）
 # directions_readers = ["codex"]  # 聞き役。登録した agent のうち、ここに指定した利用可能な全員に別々に聞く
 #
 # [research.NAME.fixed]          # 固定値（問いを決める値だけ）。run の入力（flat な key）と照合し、違えば投入しない。
