@@ -22,7 +22,7 @@ TARGET is a project's NAME or papers/NAME; without it, the project of the curren
 What the list prints is bounded (``--max-bytes``) and says what it left out. An answer is marked
 
     newer-run:N      N runs beside its own (the same run group and script) completed after it and are in no later record
-    source-changed   a source file differs from what it was when the record was written
+    source-changed   a source file differs from what it was when the record was written (a note that only grew does not)
     source-missing   a source file is gone
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 from . import texts
@@ -61,10 +61,9 @@ ID_RE = re.compile(r"^F\d{8}-[a-z2-7]{4}$")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,59}$")
 ID_LETTERS = "abcdefghijklmnopqrstuvwxyz234567"
 # Words that point outside the record: it is read alone, so the condition itself has to be there.
-OUTSIDE_RE = re.compile(r"前回|前の版|今回|上記|上の(?:条件|表|図|結果|値)|同上|この条件|その条件|同じ条件|先ほど|前述|下記")
+OUTSIDE_RE = re.compile(r"前回|前の版|今回|上記|(?<![一-龥])上の(?:条件|表|図|結果|値)|同上|この条件|その条件|同じ条件|先ほど|前述|下記")
 GIVEN = ("question", "text", "claim", "limits", "numbers", "runs", "sources", "figures", "papers", "supersedes", "keeps")
 NUMBER_KEYS = ("name", "value", "unit", "at", "err", "ci")
-GROWS = "LOG.md"                                  # only appended to: what was there when it was cited is compared
 REWRITTEN = ("research/RESULTS.md", "research/PLAN.md")     # hub auto's agents write these anew every tick
 
 
@@ -202,10 +201,28 @@ def here() -> str:
 
 # ---------------------------------------------------------------- is an answer still good
 
-def digest(path: Path, size: int | None = None) -> str:
-    """The hash of the file, or of its first SIZE bytes."""
-    with path.open("rb") as handle:
-        return hashlib.sha256(handle.read(-1 if size is None else size)).hexdigest()[:12]
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+
+
+@lru_cache(maxsize=None)
+def earlier_digests(path: Path, _mtime: int, _size: int) -> frozenset[str]:
+    """The hash of the file as it was after each of its lines, with and without the line's end."""
+    running, found = hashlib.sha256(), set()
+    for part in path.read_bytes().splitlines(keepends=True):
+        text = part.rstrip(b"\r\n")
+        for piece in (text, part[len(text):]):
+            running.update(piece)
+            found.add(running.copy().hexdigest()[:12])
+    return frozenset(found)
+
+
+def same_source(path: Path, sha: str) -> bool:
+    """The file is as it was at SHA. Notes (.md) grow at the end; one that only grew still says what was cited."""
+    if path.suffix != ".md":
+        return digest(path) == sha
+    now = path.stat()
+    return sha in earlier_digests(path, now.st_mtime_ns, now.st_size)
 
 
 def locate(store: Store, text: str) -> Path:
@@ -214,7 +231,7 @@ def locate(store: Store, text: str) -> Path:
 
 
 def last_look(store: Store, finding: dict) -> tuple[str, dict[str, dict]]:
-    """When FINDING was written or last confirmed, and its sources (path, sha, size) as they were then."""
+    """When FINDING was written or last confirmed, and its sources (path, sha) as they were then."""
     at = finding["at"]
     known = {s["path"]: s for s in finding.get("sources", [])}
     for r in store.records:
@@ -283,7 +300,7 @@ def doubts(store: Store, finding: dict) -> dict[str, list[str]]:
         except OSError:
             found.setdefault("source-missing", []).append(text)
             continue
-        if source.get("sha") and not untouched and path.is_file() and digest(path, source.get("size")) != source["sha"]:
+        if source.get("sha") and not untouched and path.is_file() and not same_source(path, source["sha"]):
             found.setdefault("source-changed", []).append(text)
     return found
 
@@ -466,6 +483,8 @@ def cmd_questions(args) -> int:
 def strings(data: dict, key: str) -> list[str]:
     value = data.get(key, [])
     value = [value] if isinstance(value, str) else value
+    if key == "sources" and isinstance(value, list):    # as a record keeps them, for one written again
+        value = [v.get("path") if isinstance(v, dict) else v for v in value]
     if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
         raise FindingError(f"{key} is a list of strings")
     return [v.strip() for v in value]
@@ -573,8 +592,7 @@ def with_hashes(store: Store, paths: list[str]) -> list[dict]:
     for text in paths:
         path, source = locate(store, text), {"path": text}
         if path.is_file():
-            size = path.stat().st_size if path.name == GROWS else None
-            source.update(sha=digest(path, size), **({"size": size} if size is not None else {}))
+            source["sha"] = digest(path)
         found.append(source)
     return found
 

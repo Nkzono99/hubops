@@ -160,7 +160,7 @@ agent が、`LOG.md` や解析の README を読み直さずに「何が分かっ
 | 印 | 意味 |
 |---|---|
 | `!newer-run:N` | 引いた run と同じ組（同じ directory）の run が N 本、後から完了し、後の記録のどれにも出てこない |
-| `!source-changed` | 出典の file の中身が変わった（`LOG.md` は追記だけなら付かない） |
+| `!source-changed` | 出典の file の中身が変わった（LOG や解析 README などの `.md` は、末尾への追記だけなら付かない） |
 | `!source-missing` | 出典の file が無い |
 
 ## 進捗スライド（`./hub slides`）

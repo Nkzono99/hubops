@@ -19,6 +19,6 @@ JSON
 - numbers: 比べる値。value は数（条件を変えた系列なら数の並び）、at は条件、err は誤差、ci は区間 [下, 上]。区間や分母を value に混ぜない。
 - runs: この project の run id。範囲（0001〜0005）でもよい。別の project の結果は sources に path で書く。
 - sources: 答えを確かめられる file（必須。解析の README、表、LOG.md）。project からの相対か絶対の path。毎回書き直される research/RESULTS.md・PLAN.md は受け付けない。
-- 同じ問いに答えがあれば、置き換えるものを supersedes、両立するものを keeps に書く（どちらかに必ず入れる）。
+- 同じ問いのいまの答えは、置き換えるものを supersedes、両立するものを keeps に、1 件残らずどちらかに書く。
 - 後の run や出典の変化を見て答えが変わらなければ ./hub findings confirm ID --note "…"、成り立たなくなり代わりも無ければ withdraw ID --note "…"。
 - 書いた file は、同じ作業の LOG.md や解析と一緒に path を指定して commit する。書いた後の file は直さない。

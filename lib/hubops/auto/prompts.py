@@ -83,7 +83,7 @@ def tool_blocks(text: str, tool: str) -> str:
 
 
 ANSWER_BLOCK = re.compile(r"(?ms)^<!-- answers:(\w+) -->\n(.*?)^<!-- /answers -->\n")
-ANSWERS_BYTES = 24_000    # the list of answers a prompt carries (about 70 of them)
+ANSWERS_BYTES = 60_000    # the list of answers a prompt carries (about 170 of them)
 
 
 def answer_blocks(text: str, rs: dict) -> str:
